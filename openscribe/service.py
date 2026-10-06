@@ -21,6 +21,34 @@ SPREAD_SIDES = ("left", "right")
 THUMB_SIZE = 900
 SMALL_SIZE = 240
 
+# Valid state transitions with required conditions
+STATE_TRANSITIONS = {
+    "identifier_assigned": {
+        "scribing": lambda s, i: True,  # start capture
+    },
+    "scribing": {
+        "ready_for_packaging": lambda s, i: True,  # finish (validated in finish())
+        "identifier_assigned": lambda s, i: True,  # abort/reset
+    },
+    "ready_for_packaging": {
+        "scribing": lambda s, i: True,  # resume capture
+        "packaging": lambda s, i: True,  # package
+        "identifier_assigned": lambda s, i: True,  # abort
+    },
+    "packaging": {
+        "ready_for_packaging": lambda s, i: True,  # retry on failure
+        "packaging_completed": lambda s, i: True,  # success (handled in package())
+    },
+    "packaging_completed": {
+        "scribing": lambda s, i: True,  # resume capture (re-opens for retakes)
+        "upload_queued": lambda s, i: True,  # queue upload
+        "ready_for_packaging": lambda s, i: True,  # re-package
+    },
+    "upload_queued": {
+        "packaging_completed": lambda s, i: True,  # re-queue
+    },
+}
+
 
 class WorkflowError(Exception):
     def __init__(self, message: str, status: int = 409):
@@ -235,6 +263,42 @@ class Station:
         self.store.set_state(item["id"], "ready_for_packaging")
         self._event(item, "ready_for_packaging")
         return report
+
+    def resume_capture(self, identifier: str) -> dict:
+        """Return item to scribing state to capture more pages or retake existing ones."""
+        item = self._item(identifier)
+        self._require_state(item, ("ready_for_packaging", "packaging_completed"), "resume capture")
+        self.store.set_state(item["id"], "scribing")
+        self._event(item, "capture_resumed")
+        return self.get_item(identifier)
+
+    def transition_state(self, identifier: str, new_state: str) -> dict:
+        """Change item state with validation. Allowed transitions defined in STATE_TRANSITIONS."""
+        item = self._item(identifier)
+        current = item["state"]
+        if current == new_state:
+            return {"state": current, "message": f"Already in state '{current}'"}
+        allowed = STATE_TRANSITIONS.get(current, {})
+        if new_state not in allowed:
+            raise WorkflowError(f"Cannot transition from '{current}' to '{new_state}'. Allowed: {list(allowed.keys())}")
+        # Run condition check
+        if not allowed[new_state](self, item):
+            raise WorkflowError(f"Conditions not met for '{current}' -> '{new_state}'")
+        # Special handling for certain transitions
+        if current == "scribing" and new_state == "ready_for_packaging":
+            # This should go through finish() for QC
+            raise WorkflowError("Use 'finish' endpoint to complete capture")
+        if current == "ready_for_packaging" and new_state == "packaging":
+            # This should go through package()
+            raise WorkflowError("Use 'package' endpoint to create package")
+        if current == "packaging_completed" and new_state == "upload_queued":
+            # This should go through queue_upload()
+            raise WorkflowError("Use 'push' endpoint to queue for Repub")
+        if current == "packaging" and new_state == "packaging_completed":
+            raise WorkflowError("Packaging completes automatically via 'package' endpoint")
+        self.store.set_state(item["id"], new_state)
+        self._event(item, f"state_changed_{current}_to_{new_state}")
+        return self.get_item(identifier)
 
     # ---- package and queue -----------------------------------------------
     def package(self, identifier: str) -> dict:

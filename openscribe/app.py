@@ -110,6 +110,13 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def push(identifier: str):
         return station.queue_upload(identifier)
 
+    @app.post("/api/items/{identifier}/state")
+    def change_state(identifier: str, body: dict):
+        new_state = body.get("state")
+        if not new_state:
+            raise WorkflowError("Missing 'state' in request body", 422)
+        return station.transition_state(identifier, new_state)
+
     @app.get("/api/items/{identifier}/history")
     def history(identifier: str):
         return station.history(identifier)

@@ -247,8 +247,8 @@ function captureTab() {
   let viewers = '';
   if (showShots) {
     viewers = leaves.length
-      ? `<div class="viewers ${leaves.length === 1 ? 'one' : ''}">${leaves.map(shot).join('')}</div>`
-      : `<div class="viewers"><p class="none">Nothing shot yet. The first spread is the color card on the left and the cover on the right.</p></div>`;
+      ? `<div class="viewers full">${leaves.map(shot).join('')}</div>`
+      : `<div class="viewers full"><p class="none">Nothing shot yet. The first spread is the color card on the left and the cover on the right.</p></div>`;
   }
   let controls = '';
   if (isOpen()) controls = `<button class="primary big" id="shoot" ${busy ? 'disabled' : ''}>Shoot spread<kbd>Space</kbd></button>
@@ -258,7 +258,6 @@ function captureTab() {
     ${viewers}
     <div class="controls">${controls}</div>
     <div id="msg" class="msg ${message.err ? 'err' : ''}" role="status">${esc(message.text)}</div>
-    <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted" style="padding:20px">No leaves yet.</span>'}</div>
     <div class="legend">${legend}</div>
     ${l ? inspector(l) : ''}`;
 }
@@ -294,8 +293,28 @@ function render() {
   if (isOpen()) stage = `<button id="finish" ${busy || item.leaves.length < 4 ? 'disabled' : ''}>Finish capture</button>`;
   else if (item.state === 'ready_for_packaging') stage = `<button class="primary" id="package" ${busy ? 'disabled' : ''}>Package</button>`;
   else if (item.state === 'packaging_completed') stage = `<button class="primary" id="push" ${busy ? 'disabled' : ''}>Queue for Repub</button>`;
+  
+  // State transition controls
+  const transitions = {
+    'identifier_assigned': ['scribing'],
+    'scribing': ['ready_for_packaging', 'identifier_assigned'],
+    'ready_for_packaging': ['scribing', 'packaging', 'identifier_assigned'],
+    'packaging': ['ready_for_packaging', 'packaging_completed'],
+    'packaging_completed': ['scribing', 'upload_queued', 'ready_for_packaging'],
+    'upload_queued': ['packaging_completed'],
+  };
+  const allowed = transitions[item.state] || [];
+  let stateControls = '';
+  if (allowed.length && !busy) {
+    stateControls = `<div class="state-controls" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <span class="muted" style="align-self:center">Change state:</span>
+      ${allowed.map(s => `<button id="state-${s}" class="${s === 'identifier_assigned' || s === 'scribing' ? '' : 'primary'}">${s.replace(/_/g, ' ')}</button>`).join('')}
+    </div>`;
+  }
+  
   $('#view').innerHTML = `<div class="top"><button id="back">All items</button><h2>${esc(item.title)}</h2><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span><span class="muted num">${item.leaves.length} leaves</span><span class="spacer"></span>${stage}</div>
     <div class="tabs" role="tablist"><button role="tab" id="t-capture" aria-selected="${tab === 'capture'}">Capture</button><button role="tab" id="t-pages" aria-selected="${tab === 'pages'}">Pages <span class="num muted">${item.leaves.length}</span></button></div>
+    ${stateControls}
     ${tab === 'capture' ? captureTab() : pagesTab()}
     <details id="hist"><summary>Status history</summary><ol id="histlist"></ol></details>`;
   bindAll();
