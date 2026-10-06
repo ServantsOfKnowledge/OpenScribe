@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SOK OpenScribe</title>
+<link rel="icon" type="image/png" href="/assets/sok-logo.png">
+<style>
+/* Design notes
+   Matches the SOK Research Desk (research.servantsofknowledge.in): white page, Inter,
+   near-black primary (#171717), #ededed borders, 8px radius, the golden SOK logo, and the
+   site's highlight yellow (#fff1a8) for what is selected. Page types stay as colour-card
+   patches in the leaf strip: the one colourful element on an otherwise monochrome page.
+   Fonts and logo ship with the app (/assets) because stations may be offline. */
+@font-face{font-family:InterVariable;font-style:normal;font-weight:100 900;font-display:swap;src:url(/assets/InterVariable.woff2) format("woff2")}
+:root{
+  --ink:#171717; --text:#525252; --line:#ededed; --line2:#e2e2e2; --soft:#f3f3f3; --mark:#fff1a8;
+  --ok:#2f6f5e; --bad:#c0392b;
+  --t-normal:#9a9a98; --t-cover:#7a5646; --t-title:#627a9d; --t-index:#8580b1;
+  --t-foldout:#d67e2c; --t-map:#6a8a4c; --t-insert:#2b97b0;
+  --font:InterVariable,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen,Ubuntu,Cantarell,"Fira Sans","Droid Sans","Helvetica Neue",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--text);font:15px/1.55 var(--font)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+h1,h2,h3{margin:0;font-weight:600;color:var(--ink)}
+a{color:var(--ink)}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--text)}
+header.bar{height:49px;display:flex;align-items:center;gap:20px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line2)}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:18px;font-weight:600;color:var(--ink);text-decoration:none}
+.brand img{width:22px;height:22px;border-radius:50%;display:block}
+header.bar .spacer{flex:1}
+.cam{display:inline-flex;align-items:center;gap:6px;margin-left:14px;font-size:13px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
+.dot.ok{background:var(--ok)}
+main{padding:20px 24px;max-width:1500px;margin:0 auto}
+button{background:#fff;border:1px solid var(--line);padding:8px 14px;border-radius:8px;cursor:pointer;color:var(--ink)}
+button:hover:not(:disabled){background:var(--soft)}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+button.primary:hover:not(:disabled){background:var(--ink);filter:brightness(1.25)}
+button.big{font-size:19px;font-weight:600;padding:13px 26px}
+kbd{font:inherit;font-size:12px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:8px;opacity:.7}
+/* items */
+.hero{padding:24px 0 20px}
+.hero img{width:72px;height:72px;border-radius:50%;display:block;margin:0 0 12px}
+.hero h1{font-size:2rem;line-height:1.2}
+.hero p{margin:4px 0 0}
+.items{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:32px}
+.items h2{font-size:1.15rem;margin-bottom:8px}
+.items table{width:100%;border-collapse:collapse}
+.items th{text-align:left;font-weight:500;padding:6px 10px;border-bottom:1px solid var(--line2)}
+.items td{padding:12px 10px;border-bottom:1px solid var(--line)}
+.items td:first-child{color:var(--ink);font-weight:500}
+.items tr.row{cursor:pointer}
+.items tr.row:hover{background:var(--soft)}
+.items .empty{padding:28px 10px}
+form.new{border:1px solid var(--line);border-radius:8px;padding:18px;display:grid;gap:12px;align-content:start}
+form.new label{display:grid;gap:4px;font-size:13px}
+form.new input,form.new select,select{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink)}
+.chip{display:inline-block;padding:1px 8px;border-radius:4px;background:var(--soft);border:1px solid var(--line);font-size:12.5px;color:var(--ink)}
+.chip.scribing{background:var(--mark);border-color:#e6d46c}
+.chip.ready_for_packaging,.chip.packaging_completed,.chip.upload_queued{background:#e7f1ee;border-color:#bcd6ce;color:var(--ok)}
+/* item */
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+.top h2{font-size:1.5rem}
+.top .spacer{flex:1}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line2);margin-bottom:16px}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 16px;margin-bottom:-1px}
+.tabs button:hover{background:none;border-bottom-color:var(--line2)}
+.tabs button[aria-selected=true]{border-bottom-color:var(--ink);font-weight:600}
+.tools{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.seg{display:inline-flex}
+.seg button{padding:4px 12px;border-radius:0;font-size:13px}
+.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.viewers{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.viewers.one{grid-template-columns:minmax(0,760px)}
+.viewers .none{padding:46px 20px;background:var(--soft);border-radius:8px;grid-column:1/-1}
+figure{margin:0}
+.frame{position:relative;aspect-ratio:3/2;background:#e9e9e8;border-radius:6px;display:grid;place-items:center;overflow:hidden;cursor:crosshair}
+.frame.nomag{cursor:default}
+.frame img{width:100%;height:100%;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none}
+figure figcaption{padding:6px 2px;font-size:13px;display:flex;justify-content:space-between}
+figure figcaption span:first-child{color:var(--ink);font-weight:500}
+.lens{position:absolute;width:240px;height:240px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--ink),0 6px 18px rgba(0,0,0,.35);pointer-events:none;background-color:#fff;background-repeat:no-repeat;display:grid;place-items:center;font-size:12px;text-align:center;padding:30px}
+.lens[hidden]{display:none}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0}
+.msg{min-height:24px;margin:0 0 10px}
+.msg.err{color:var(--bad)}
+.strip{display:flex;gap:6px;overflow-x:auto;padding:10px 8px 12px;background:var(--soft);border-radius:8px}
+.tile{flex:0 0 auto;width:52px;height:64px;border:2px solid transparent;border-radius:6px;padding:0;display:grid;grid-template-rows:1fr auto;text-align:center;background:none;cursor:pointer}
+.tile:hover:not(:disabled){background:#e9e9e9}
+.tile[aria-pressed=true]{border-color:var(--ink);background:var(--mark)}
+.tile .patch{background:var(--c);border-radius:3px;margin:3px 3px 0;position:relative}
+.tile .patch.card{background:conic-gradient(#735244 0 25%,#627a9d 0 50%,#576c43 0 75%,#d67e2c 0)}
+.tile .n{font-size:12px;padding:2px 0 3px;color:var(--ink)}
+.tile .redo{position:absolute;right:2px;top:2px;width:7px;height:7px;background:#fff;border-radius:50%;box-shadow:0 0 0 1px var(--ink)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin:10px 0 18px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;background:var(--c);display:inline-block}
+.inspector{border-left:3px solid var(--ink);background:var(--soft);border-radius:0 8px 8px 0;padding:14px 18px;display:flex;gap:22px;align-items:end;flex-wrap:wrap;margin-top:14px}
+label.f{display:grid;gap:4px;font-size:13px}
+.inspector select{min-width:150px}
+.facts{font-size:13px}
+/* pages */
+.pages-wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,520px);gap:24px;align-items:start}
+.pages table{width:100%;border-collapse:collapse}
+.pages th{text-align:left;font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line2);position:sticky;top:0;background:#fff}
+.pages td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.pages td.n{color:var(--ink);font-weight:500}
+.pages tr[aria-selected=true]{background:rgba(255,241,168,.5);box-shadow:inset 3px 0 0 var(--ink)}
+.pages .th{position:relative;width:72px;height:96px;padding:0;border:0;border-radius:4px;background:var(--soft);display:block;overflow:hidden}
+.pages .th img{position:absolute;left:50%;top:50%;object-fit:contain;display:block}
+.pages .sw{display:inline-block;width:12px;height:12px;border-radius:3px;background:var(--c);vertical-align:-1px;margin-right:6px}
+.pages .pv{position:sticky;top:12px}
+.pages .pv .empty{padding:60px 20px;background:var(--soft);border-radius:8px}
+details{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:10px 16px}
+details summary{cursor:pointer;color:var(--ink)}
+details ol{margin:10px 0 0;padding-left:22px;font-size:13px}
+footer.site{max-width:1500px;margin:36px auto 28px;padding:0 24px;font-size:13px}
+@media (max-width:900px){.items,.pages-wrap{grid-template-columns:1fr}.viewers{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#" id="home"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
+  <span class="muted" id="where"></span>
+  <span class="spacer"></span>
+  <span id="cams" aria-live="polite"></span>
+</header>
+<main id="view"></main>
+<footer class="site">OpenScribe, built for <a href="https://archive.org/details/ServantsOfKnowledge">Servants of Knowledge</a>. Packages go to Repub.</footer>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STATE = {scribing:'Scribing', identifier_assigned:'Ready to shoot', ready_for_packaging:'Ready to package',
+  packaging:'Packaging', packaging_completed:'Packaged', upload_queued:'Queued for Repub'};
+const PT_VAR = {Normal:'--t-normal', Cover:'--t-cover', Title:'--t-title', Index:'--t-index',
+  Foldout:'--t-foldout', Map:'--t-map', Insert:'--t-insert'};
+const CARD_BG = 'conic-gradient(#735244 0 25%,#627a9d 0 50%,#576c43 0 75%,#d67e2c 0)';
+const SIDE = {left:'Left', right:'Right', insert:'Insert'};
+let cfg = null, item = null, busy = false, message = {text:'', err:false};
+let sel = null;              // selected leaf number
+let shown = [];              // leaves shown in the capture view
+let tab = 'capture';         // 'capture' or 'pages'
+let mag = localStorage.mag || '1';            // '1' = 100%, '2' = 200%, 'off'
+let showShots = localStorage.showShots !== '0';
+
+async function api(method, url, body) {
+  const res = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed (' + res.status + ')');
+  return data;
+}
+function say(text, err = false) { message = {text, err}; const el = $('#msg'); if (el) { el.textContent = text; el.className = 'msg' + (err ? ' err' : ''); } }
+
+function renderCams() {
+  $('#cams').innerHTML = cfg.cameras.map(c => `<span class="cam" title="${esc(c.model)} ${esc(c.port)} ${esc(c.detail)}"><i class="dot ${c.ok ? 'ok' : ''}"></i>${esc(c.role)}</span>`).join('')
+    + `<span class="cam muted">${esc(cfg.backend)} cameras</span>`;
+}
+
+/* ---------- items ---------- */
+async function showItems() {
+  item = null; sel = null; shown = []; location.hash = ''; message = {text:'', err:false};
+  $('#where').textContent = '';
+  const items = await api('GET', '/api/items');
+  const opts = cfg.collection_sets.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+  $('#view').innerHTML = `<div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><h1>SOK OpenScribe</h1><p>Capture, check and package books for Repub.</p></div><div class="items">
+    <section><h2>Items</h2>
+      <table><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Leaves</th></tr></thead><tbody>
+      ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td>${esc(i.identifier)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span></td><td class="num">${i.leaf_count}</td></tr>`).join('')}
+      </tbody></table>
+      ${items.length ? '' : '<p class="empty">No items yet. Describe the first book on the right to start capturing.</p>'}
+    </section>
+    <form class="new" id="new"><h2>New item</h2>
+      <label>Identifier<input name="identifier" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" placeholder="rkas.1265.religiouslifeofi0000jnfa"></label>
+      <label>Title<input name="title" required></label>
+      <label>Creator<input name="creator"></label>
+      <label>Language<input name="language" value="Eng"></label>
+      <label>Collection set<select name="collection_set">${opts}</select></label>
+      <label>Page progression<select name="page_progression"><option value="lr">Left to right</option><option value="rl">Right to left</option></select></label>
+      <label>Operator<input name="operator" value="${esc(localStorage.operator || '')}"></label>
+      <button class="primary" type="submit">Start capturing</button>
+      <div id="msg" class="msg" role="status"></div>
+    </form></div>`;
+  document.querySelectorAll('tr.row').forEach(r => {
+    const go = () => openItem(r.dataset.id);
+    r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
+  });
+  $('#new').onsubmit = async e => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    localStorage.operator = body.operator;
+    try { const made = await api('POST', '/api/items', body); openItem(made.identifier); }
+    catch (err) { say(err.message, true); }
+  };
+}
+
+/* ---------- item ---------- */
+const base = () => '/api/items/' + encodeURIComponent(item.identifier);
+const leafBy = n => item.leaves.find(l => l.leaf_number === n);
+const isOpen = () => ['identifier_assigned', 'scribing'].includes(item.state);
+const reviewing = () => isOpen() || item.state === 'ready_for_packaging';
+const ver = l => `v=${l.retakes}-${Math.round(l.captured_at)}`;
+const previewUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?${ver(l)}`;
+const smallUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?size=small&${ver(l)}`;
+const fullUrl = l => `${base()}/leaves/${l.leaf_number}/image?${ver(l)}`;
+
+async function openItem(id) {
+  location.hash = id; item = await api('GET', '/api/items/' + encodeURIComponent(id));
+  sel = null; tab = 'capture'; message = {text:'', err:false};
+  const pair = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean);
+  shown = pair.map(l => l.leaf_number); render();
+}
+async function reload() { item = await api('GET', '/api/items/' + encodeURIComponent(item.identifier)); render(); }
+
+function frame(l) {
+  return `<div class="frame ${mag === 'off' ? 'nomag' : ''}" data-full="${fullUrl(l)}"><img alt="Leaf ${l.leaf_number}, ${esc(l.side)} camera" src="${previewUrl(l)}" draggable="false"></div>`;
+}
+function shot(l) {
+  return `<figure>${frame(l)}<figcaption><span>${SIDE[l.side]}</span><span class="num">leaf ${l.leaf_number}, ${esc(l.page_type)}</span></figcaption></figure>`;
+}
+function tile(l) {
+  const card = l.page_type === 'Color Card';
+  const style = card ? '' : `style="--c:var(${PT_VAR[l.page_type] || '--t-normal'})"`;
+  return `<button class="tile" data-n="${l.leaf_number}" aria-pressed="${sel === l.leaf_number}" title="Leaf ${l.leaf_number}, ${esc(l.page_type)}, ${esc(l.side)}">
+    <span class="patch ${card ? 'card' : ''}" ${style}>${l.retakes ? '<i class="redo" title="Retaken"></i>' : ''}</span><span class="n num">${l.leaf_number}</span></button>`;
+}
+/* list thumbnails are turned by the leaf's rotation so pages read upright (the 3:2 frame is 96x64, or 72x48 unturned) */
+function thumbImg(x) {
+  const quarter = Math.abs(x.rotate_degree) % 180 === 90, w = quarter ? 96 : 72, hgt = quarter ? 64 : 48;
+  return `<img loading="lazy" alt="" src="${smallUrl(x)}" style="width:${w}px;height:${hgt}px;margin:-${hgt / 2}px 0 0 -${w / 2}px;transform:rotate(${x.rotate_degree}deg)">`;
+}
+const typeOptions = cur => cfg.page_types.map(t => `<option ${cur === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
+const rotOptions = cur => cfg.rotations.map(r => `<option value="${r}" ${cur === r ? 'selected' : ''}>${r}°</option>`).join('');
+
+function captureTab() {
+  const l = sel !== null ? leafBy(sel) : null;
+  const legend = cfg.page_types.map((t, i) => `<span><i style="${t === 'Color Card' ? 'background:' + CARD_BG : '--c:var(' + PT_VAR[t] + ')'}"></i>${esc(t)}<kbd>${i + 1}</kbd></span>`).join('');
+  const leaves = shown.map(leafBy).filter(Boolean);
+  const magSeg = `<span class="seg" role="group" aria-label="Magnifier">${[['1','100%'],['2','200%'],['off','Off']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span>`;
+  const shotsToggle = `<button id="toggleShots" aria-pressed="${showShots}">${showShots ? 'Hide latest shots' : 'Show latest shots'}</button>`;
+  let viewers = '';
+  if (showShots) {
+    viewers = leaves.length
+      ? `<div class="viewers ${leaves.length === 1 ? 'one' : ''}">${leaves.map(shot).join('')}</div>`
+      : `<div class="viewers"><p class="none">Nothing shot yet. The first spread is the color card on the left and the cover on the right.</p></div>`;
+  }
+  let controls = '';
+  if (isOpen()) controls = `<button class="primary big" id="shoot" ${busy ? 'disabled' : ''}>Shoot spread<kbd>Space</kbd></button>
+      <button id="insert" ${busy || item.leaves.length < 2 ? 'disabled' : ''}>Shoot insert<kbd>I</kbd></button>`;
+  else controls = `<span class="muted">Capture is closed. Retake or retype leaves on this tab or the Pages tab before packaging.</span>`;
+  return `<div class="tools"><span>Latest shots</span>${shotsToggle}<span>Magnifier</span>${magSeg}<span>Hover a shot to check sharpness at full resolution.</span></div>
+    ${viewers}
+    <div class="controls">${controls}</div>
+    <div id="msg" class="msg ${message.err ? 'err' : ''}" role="status">${esc(message.text)}</div>
+    <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted" style="padding:20px">No leaves yet.</span>'}</div>
+    <div class="legend">${legend}</div>
+    ${l ? inspector(l) : ''}`;
+}
+function inspector(l) {
+  return `<div class="inspector"><strong class="num">Leaf ${l.leaf_number}</strong>
+    <label class="f">Page type<select class="f" id="ptype" ${reviewing() ? '' : 'disabled'}>${typeOptions(l.page_type)}</select></label>
+    <label class="f">Rotation<select class="f" id="rot" ${reviewing() ? '' : 'disabled'}>${rotOptions(l.rotate_degree)}</select></label>
+    <button id="retake" ${reviewing() && !busy ? '' : 'disabled'}>Retake leaf<kbd>R</kbd></button>
+    <span class="facts num">${esc(l.side)} camera, ${l.camera_time.toFixed(2)} s, ${l.retakes} retake${l.retakes === 1 ? '' : 's'}</span></div>`;
+}
+
+function pagesTab() {
+  const l = sel !== null ? leafBy(sel) : null;
+  const rows = item.leaves.map(x => `<tr data-n="${x.leaf_number}" aria-selected="${sel === x.leaf_number}">
+      <td><button class="th" data-n="${x.leaf_number}" aria-label="Preview leaf ${x.leaf_number}">${thumbImg(x)}</button></td>
+      <td class="num n">${x.leaf_number}</td><td>${esc(SIDE[x.side])}</td>
+      <td><span class="sw" style="${x.page_type === 'Color Card' ? 'background:' + CARD_BG : '--c:var(' + PT_VAR[x.page_type] + ')'}"></span><select data-edit="page_type" data-n="${x.leaf_number}" aria-label="Page type for leaf ${x.leaf_number}" ${reviewing() ? '' : 'disabled'}>${typeOptions(x.page_type)}</select></td>
+      <td><select data-edit="rotate_degree" data-n="${x.leaf_number}" aria-label="Rotation for leaf ${x.leaf_number}" ${reviewing() ? '' : 'disabled'}>${rotOptions(x.rotate_degree)}</select></td>
+      <td class="num">${x.retakes}</td><td class="num">${x.camera_time.toFixed(2)} s</td>
+      <td><button data-retake="${x.leaf_number}" ${reviewing() && !busy ? '' : 'disabled'}>Retake</button></td></tr>`).join('');
+  return `<div id="msg" class="msg ${message.err ? 'err' : ''}" role="status">${esc(message.text)}</div>
+    <div class="pages"><div class="pages-wrap">
+      <div><table><thead><tr><th>Page</th><th>Leaf</th><th>Camera</th><th>Page type</th><th>Rotation</th><th>Retakes</th><th>Shot in</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+        ${item.leaves.length ? '' : '<p class="muted">No pages yet. Shoot the first spread on the Capture tab.</p>'}</div>
+      <aside class="pv">${l ? `${frame(l)}<div class="tools" style="margin-top:8px"><span>Magnifier</span><span class="seg">${[['1','100%'],['2','200%'],['off','Off']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span></div><div class="facts num">Leaf ${l.leaf_number}, ${esc(l.page_type)}, ${esc(l.side)} camera</div>`
+        : '<p class="empty">Select a page to preview it here. Previews load only on this list.</p>'}</aside>
+    </div></div>`;
+}
+
+function render() {
+  $('#where').textContent = item.identifier;
+  let stage = '';
+  if (isOpen()) stage = `<button id="finish" ${busy || item.leaves.length < 4 ? 'disabled' : ''}>Finish capture</button>`;
+  else if (item.state === 'ready_for_packaging') stage = `<button class="primary" id="package" ${busy ? 'disabled' : ''}>Package</button>`;
+  else if (item.state === 'packaging_completed') stage = `<button class="primary" id="push" ${busy ? 'disabled' : ''}>Queue for Repub</button>`;
+  $('#view').innerHTML = `<div class="top"><button id="back">All items</button><h2>${esc(item.title)}</h2><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span><span class="muted num">${item.leaves.length} leaves</span><span class="spacer"></span>${stage}</div>
+    <div class="tabs" role="tablist"><button role="tab" id="t-capture" aria-selected="${tab === 'capture'}">Capture</button><button role="tab" id="t-pages" aria-selected="${tab === 'pages'}">Pages <span class="num muted">${item.leaves.length}</span></button></div>
+    ${tab === 'capture' ? captureTab() : pagesTab()}
+    <details id="hist"><summary>Status history</summary><ol id="histlist"></ol></details>`;
+  bindAll();
+}
+
+function bindAll() {
+  const bind = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
+  $('#back').onclick = showItems;
+  bind('t-capture', () => { tab = 'capture'; message = {text:'', err:false}; render(); });
+  bind('t-pages', () => { tab = 'pages'; message = {text:'', err:false}; render(); });
+  bind('shoot', () => run('shoot', 'shoot', 'Shooting both pages'));
+  bind('insert', () => run('insert', 'shoot-insert', 'Shooting the insert'));
+  bind('finish', () => run('finish', 'finish', 'Checking the item'));
+  bind('package', () => run('package', 'package', 'Converting to JP2 and packaging'));
+  bind('push', () => run('push', 'push', 'Queueing'));
+  bind('retake', () => run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel));
+  bind('toggleShots', () => { showShots = !showShots; localStorage.showShots = showShots ? '1' : '0'; render(); });
+  document.querySelectorAll('[data-mag]').forEach(b => b.onclick = () => { mag = b.dataset.mag; localStorage.mag = mag; render(); });
+  document.querySelectorAll('.tile').forEach(t => t.onclick = () => { sel = +t.dataset.n; shown = [sel]; render(); });
+  document.querySelectorAll('.pages tr[data-n]').forEach(r => r.onclick = e => { if (e.target.closest('select,[data-retake]')) return; sel = +r.dataset.n; render(); });
+  document.querySelectorAll('[data-retake]').forEach(b => b.onclick = () => { sel = +b.dataset.retake; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); });
+  const edit = (n, body) => api('PATCH', `${base()}/leaves/${n}`, body).then(reload).catch(e => { say(e.message, true); reload(); });
+  document.querySelectorAll('select[data-edit]').forEach(s => s.onchange = () => {
+    sel = +s.dataset.n; edit(sel, {[s.dataset.edit]: s.dataset.edit === 'rotate_degree' ? +s.value : s.value});
+  });
+  if ($('#ptype')) $('#ptype').onchange = e => edit(sel, {page_type: e.target.value});
+  if ($('#rot')) $('#rot').onchange = e => edit(sel, {rotate_degree: +e.target.value});
+  $('#hist').ontoggle = loadHistory;
+  document.querySelectorAll('.frame[data-full]').forEach(attachMagnifier);
+}
+
+/* ---------- magnifier: shows the untouched camera JPEG at 100% or 200% under the pointer ---------- */
+const LENS = 240, natural = new Map();
+function attachMagnifier(frameEl) {
+  if (mag === 'off') return;
+  const img = frameEl.querySelector('img'), url = frameEl.dataset.full;
+  const lens = document.createElement('div'); lens.className = 'lens'; lens.hidden = true; frameEl.appendChild(lens);
+  const fetchFull = () => {
+    if (natural.has(url)) return;
+    natural.set(url, null);
+    const pre = new Image();
+    pre.onload = () => natural.set(url, {w: pre.naturalWidth, h: pre.naturalHeight});
+    pre.onerror = () => natural.delete(url);
+    pre.src = url;
+  };
+  frameEl.addEventListener('pointerenter', fetchFull);
+  frameEl.addEventListener('pointerleave', () => { lens.hidden = true; });
+  frameEl.addEventListener('pointermove', e => {
+    const r = frameEl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const iw = img.naturalWidth, ih = img.naturalHeight; if (!iw) return;
+    const k = Math.min(r.width / iw, r.height / ih), dw = iw * k, dh = ih * k;
+    const rx = (x - (r.width - dw) / 2) / dw, ry = (y - (r.height - dh) / 2) / dh;
+    if (rx < 0 || rx > 1 || ry < 0 || ry > 1) { lens.hidden = true; return; }
+    fetchFull();
+    lens.hidden = false; lens.style.left = (x - LENS / 2) + 'px'; lens.style.top = (y - LENS / 2) + 'px';
+    const nat = natural.get(url);
+    if (!nat) { lens.style.backgroundImage = 'none'; lens.textContent = 'Loading full resolution…'; return; }
+    lens.textContent = '';
+    const z = +mag, bw = nat.w * z, bh = nat.h * z;
+    lens.style.backgroundImage = `url("${url}")`;
+    lens.style.backgroundSize = `${bw}px ${bh}px`;
+    lens.style.backgroundPosition = `${LENS / 2 - rx * bw}px ${LENS / 2 - ry * bh}px`;
+  });
+}
+
+async function loadHistory() {
+  if (!$('#hist') || !$('#hist').open) return;
+  const h = await api('GET', `${base()}/history`);
+  $('#histlist').innerHTML = h.map(e => `<li class="num">${new Date(e.ts * 1000).toLocaleTimeString()} ${esc(e.event)}</li>`).join('');
+}
+async function run(kind, path, working) {
+  if (busy) return;
+  busy = true; say(working + '…'); render();
+  try {
+    const res = await api('POST', `${base()}/${path}`);
+    if (kind === 'shoot') { sel = null; shown = res.map(l => l.leaf_number); say('Spread shot as leaves ' + res.map(l => l.leaf_number).join(' and ') + '.'); }
+    else if (kind === 'insert') { sel = res.leaf_number; shown = [sel]; say('Insert shot as leaf ' + res.leaf_number + '. It is an ordinary page; set its page type below if needed.'); }
+    else if (kind === 'retake') { shown = [sel]; say('Leaf ' + sel + ' retaken.'); }
+    else if (kind === 'finish') say(res.warnings.length ? 'Capture finished. ' + res.warnings.join('. ') + '.' : 'Capture finished. Review the pages, then package.');
+    else if (kind === 'package') say(`Packaged ${res.zip_files} files in ${res.seconds} s.`);
+    else if (kind === 'push') say(res.detail);
+  } catch (err) { say(err.message, true); }
+  busy = false; await reload(); loadHistory();
+}
+
+document.addEventListener('keydown', e => {
+  if (!item || busy || e.target.matches('input,select,textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key;
+  if (key === ' ' && isOpen() && tab === 'capture') { e.preventDefault(); $('#shoot')?.click(); }
+  else if ((key === 'i' || key === 'I') && isOpen() && tab === 'capture') $('#insert')?.click();
+  else if ((key === 'r' || key === 'R') && sel !== null && reviewing()) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
+  else if (key === 'z' || key === 'Z') { mag = mag === '1' ? '2' : mag === '2' ? '1' : '1'; localStorage.mag = mag; render(); }
+  else if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
+    const n = item.leaves.length; if (!n) return; e.preventDefault();
+    const d = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
+    sel = sel === null ? n - 1 : Math.min(n - 1, Math.max(0, sel + d)); shown = [sel]; render();
+  } else if (/^[1-9]$/.test(key) && sel !== null && reviewing() && cfg.page_types[+key - 1]) {
+    api('PATCH', `${base()}/leaves/${sel}`, {page_type: cfg.page_types[+key - 1]}).then(reload).catch(err => say(err.message, true));
+  }
+});
+
+document.addEventListener('click', e => { const a = e.target.closest('#home'); if (a) { e.preventDefault(); showItems(); } });
+
+(async function start() {
+  cfg = await api('GET', '/api/config'); renderCams();
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (id) { try { await openItem(id); return; } catch (e) { /* fall through to the list */ } }
+  showItems();
+})();
+</script>
+</body>
+</html>

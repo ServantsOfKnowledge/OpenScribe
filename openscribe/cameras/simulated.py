@@ -1,0 +1,75 @@
+"""Simulated cameras: draw a page (or color card) on dark felt and return it as JPEG."""
+from __future__ import annotations
+
+import io
+import itertools
+import random
+import time
+
+from PIL import Image, ImageDraw, ImageFont
+
+from .base import Camera, Shot
+
+_CARD = [  # 24 patches of a color checker, row by row
+    (115, 82, 68), (194, 150, 130), (98, 122, 157), (87, 108, 67), (133, 128, 177), (103, 189, 170),
+    (214, 126, 44), (80, 91, 166), (193, 90, 99), (94, 60, 108), (157, 188, 64), (224, 163, 46),
+    (56, 61, 150), (70, 148, 73), (175, 54, 60), (231, 199, 31), (187, 86, 149), (8, 133, 161),
+    (243, 243, 242), (200, 200, 200), (160, 160, 160), (122, 122, 121), (85, 85, 85), (52, 52, 52),
+]
+_counter = itertools.count(1)
+
+
+class SimulatedCamera(Camera):
+    def __init__(self, role: str, size: tuple[int, int] = (1500, 1000), delay: float = 0.02):
+        super().__init__(role)
+        self.size = size
+        self.delay = delay
+
+    def status(self) -> dict:
+        return {"role": self.role, "model": "Simulated camera", "port": "sim", "ok": True, "detail": ""}
+
+    def capture(self, scene: str | None = None) -> Shot:
+        start = time.perf_counter()
+        time.sleep(self.delay)
+        number = next(_counter)
+        img = self._draw(scene, number)
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=88)
+        return Shot(self.role, buf.getvalue(), time.perf_counter() - start, f"SIM{number:05d}.JPG")
+
+    def _draw(self, scene: str | None, number: int) -> Image.Image:
+        """A color card is shot as is. A page is drawn upright and turned sideways, so that the
+        leaf's rotation (-90 left, 90 right and insert) puts it upright again."""
+        w, h = self.size
+        if scene == "color_card":
+            return self._felt((w, h), scene, number)
+        upright = self._felt((h, w), scene, number)  # portrait canvas
+        return upright.transpose(Image.ROTATE_270 if self.role == "left" else Image.ROTATE_90)
+
+    def _felt(self, size: tuple[int, int], scene: str | None, number: int) -> Image.Image:
+        w, h = size
+        rng = random.Random(number)
+        img = Image.new("RGB", size, (52, 40, 46))  # dark felt
+        d = ImageDraw.Draw(img)
+        for _ in range(w // 6):  # felt speckle
+            x, y = rng.randrange(w), rng.randrange(h)
+            d.point((x, y), fill=(90, 74, 80))
+        font = ImageFont.load_default(size=max(14, min(w, h) // 22))
+        if scene == "color_card":
+            cw, ch = int(w * 0.30), int(h * 0.30)
+            x0, y0 = (w - cw) // 2, (h - ch) // 2
+            d.rectangle((x0 - 8, y0 - 8, x0 + cw + 8, y0 + ch + 8), fill=(20, 20, 20))
+            pw, ph = cw // 6, ch // 4
+            for i, color in enumerate(_CARD):
+                r, c = divmod(i, 6)
+                d.rectangle((x0 + c * pw + 3, y0 + r * ph + 3, x0 + (c + 1) * pw - 3, y0 + (r + 1) * ph - 3), fill=color)
+        else:
+            margin = int(w * 0.10)
+            tone = (233, 224, 196) if scene != "cover" else (200, 190, 160)
+            d.rectangle((margin, int(h * 0.05), w - margin, h - int(h * 0.05)), fill=tone)
+            label = {"cover": "Simulated cover"}.get(scene, "Simulated page")
+            d.text((margin + 20, int(h * 0.09)), f"{label}, shot {number}", fill=(40, 35, 30), font=font)
+            for i in range(14):
+                y = int(h * 0.16) + i * int(h * 0.055)
+                d.line((margin + 20, y, w - margin - 20, y), fill=(120, 110, 95), width=2)
+        return img

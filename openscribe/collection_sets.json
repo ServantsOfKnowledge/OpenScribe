@@ -1,0 +1,58 @@
+[
+  {
+    "name": "ServantsOfKnowledge-Print",
+    "partner": "Internet Archive and Public.Resource.Org",
+    "sponsor": "No Sponsor",
+    "contributor": "Servants of Knowledge",
+    "collections": ["printdisabled", "ServantsOfKnowledge-Print", "JaiGyan"],
+    "never_index": true
+  },
+  {
+    "name": "ServantsOfKnowledge",
+    "partner": "Internet Archive and Public.Resource.Org",
+    "sponsor": "No Sponsor",
+    "contributor": "Servants of Knowledge",
+    "collections": ["ServantsOfKnowledge", "JaiGyan"],
+    "never_index": false
+  },
+  {
+    "name": "GandhiBhavan-Print",
+    "partner": "Internet Archive and Public.Resource.Org",
+    "sponsor": "No Sponsor",
+    "contributor": "Servants of Knowledge",
+    "collections": ["printdisabled", "GandhiBhavan-Print", "JaiGyan"],
+    "never_index": true
+  },
+  {
+    "name": "GandhiBhavan",
+    "partner": "Internet Archive and Public.Resource.Org",
+    "sponsor": "No Sponsor",
+    "contributor": "Servants of Knowledge",
+    "collections": ["GandhiBhavan", "JaiGyan"],
+    "never_index": false
+  },
+  {
+    "name": "MotilalBanarsidass",
+    "partner": "Internet Archive and Public.Resource.Org",
+    "sponsor": "No Sponsor",
+    "contributor": "Servants of Knowledge",
+    "collections": ["MotilalBanarsidass", "ServantsOfKnowledge", "JaiGyan"],
+    "never_index": false
+  },
+  {
+    "name": "NLSIU-Print",
+    "partner": "Internet Archive and Public.Resource.Org",
+    "sponsor": "Kahle/Austin Foundation and Public.Resource.Org",
+    "contributor": "National Law School of India University",
+    "collections": ["printdisabled", "NLSIU-Print", "JaiGyan"],
+    "never_index": true
+  },
+  {
+    "name": "NLSIU-Open",
+    "partner": "Internet Archive and Public.Resource.Org",
+    "sponsor": "Public.Resource.Org",
+    "contributor": "National Law School of India University",
+    "collections": ["NLSIU-Open", "JaiGyan"],
+    "never_index": false
+  }
+]

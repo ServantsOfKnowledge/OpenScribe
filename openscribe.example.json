@@ -1,0 +1,10 @@
+{
+  "camera_backend": "gphoto2",
+  "camera_ports": {"left": "usb:001,008", "right": "usb:001,007", "insert": "usb:001,009"},
+  "scanner": "ttscribe14.sok.archive.org",
+  "scanning_center": "tt_sok",
+  "data_dir": "/home/scribe/openscribe-data",
+  "jp2_ratio": 30,
+  "auto_assert_first": true,
+  "auto_assert_last": true
+}
