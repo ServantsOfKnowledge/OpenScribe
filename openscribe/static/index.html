@@ -578,7 +578,7 @@ function bindAll() {
     saveSettingsEl.onclick = async () => {
       const msgEl = $('#settingsMsg');
       msgEl.textContent = 'Saving…'; msgEl.className = 'msg';
-      const body: any = {};
+      const body = {};
       // General
       ['scanner', 'scanning_center', 'software', 'ppi', 'jp2_ratio', 'jp2_workers'].forEach(k => {
         const el = $('#s-' + k.replace('_', '-'));
@@ -591,7 +591,7 @@ function bindAll() {
       // Cameras
       body.cameras = {};
       ['left', 'right', 'insert'].forEach(role => {
-        const c: any = {};
+        const c = {};
         document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
           const field = el.dataset.field;
           if (el.type === 'checkbox') c[field] = el.checked;
