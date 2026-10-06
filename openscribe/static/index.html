@@ -325,6 +325,77 @@ function pagesTab() {
     </div></div>`;
 }
 
+function settingsTab() {
+  const camCfg = cfg?.cameras || {};
+  const roles = ['left', 'right', 'insert'];
+  const backends = cfg?.camera_backends || ['simulated', 'gphoto2', 'ptp', 'http', 'v4l2'];
+  const backendOpts = backends.map(b => `<option value="${b}">${b}</option>`).join('');
+  
+  function cameraCard(role) {
+    const c = camCfg[role] || {backend: 'simulated', port: '', rotation: 0, ptp_ip: false, http_auth: null, width: 6000, height: 4000};
+    return `
+      <details class="cam-config" open>
+        <summary><strong>${role.charAt(0).toUpperCase()+role.slice(1)} Camera</strong></summary>
+        <div class="cam-fields">
+          <label>Backend
+            <select data-role="${role}" data-field="backend">${backendOpts}</select>
+          </label>
+          <label>Port / URL / Device
+            <input type="text" data-role="${role}" data-field="port" value="${esc(c.port || '')}" placeholder="usb:001,008 or http://... or /dev/video0">
+          </label>
+          <label>Rotation
+            <select data-role="${role}" data-field="rotation">${cfg.rotations.map(r => `<option value="${r}" ${c.rotation === r ? 'selected' : ''}>${r}°</option>`).join('')}</select>
+          </label>
+          <label class="inline">
+            <input type="checkbox" data-role="${role}" data-field="ptp_ip" ${c.ptp_ip ? 'checked' : ''}> PTP/IP (network)
+          </label>
+          <label>HTTP Auth (user:pass)
+            <input type="text" data-role="${role}" data-field="http_auth" value="${esc((c.http_auth||[]).join(':'))}" placeholder="username:password">
+          </label>
+          <label>Width
+            <input type="number" data-role="${role}" data-field="width" value="${c.width || 6000}" min="640" max="12000">
+          </label>
+          <label>Height
+            <input type="number" data-role="${role}" data-field="height" value="${c.height || 4000}" min="480" max="12000">
+          </label>
+          <button class="test-cam-btn" data-role="${role}">Test Capture</button>
+          <span class="test-result" data-role="${role}"></span>
+        </div>
+      </details>
+    `;
+  }
+  
+  return `
+    <div class="settings-page">
+      <h3>General</h3>
+      <div class="settings-grid">
+        <label>Scanner<input id="s-scanner" value="${esc(cfg?.scanner || '')}"></label>
+        <label>Scanning Center<input id="s-scanning_center" value="${esc(cfg?.scanning_center || '')}"></label>
+        <label>Software<input id="s-software" value="${esc(cfg?.software || '')}"></label>
+        <label>PPI<input id="s-ppi" type="number" value="${cfg?.ppi || 360}"></label>
+        <label>JP2 Ratio<input id="s-jp2_ratio" type="number" step="0.1" value="${cfg?.jp2_ratio || 30}"></label>
+        <label>JP2 Workers<input id="s-jp2_workers" type="number" value="${cfg?.jp2_workers || 0}"></label>
+        <label>Sim Size W<input id="s-sim_w" type="number" value="${(cfg?.sim_size || [1500,1000])[0]}"></label>
+        <label>Sim Size H<input id="s-sim_h" type="number" value="${(cfg?.sim_size || [1500,1000])[1]}"></label>
+        <label class="inline"><input type="checkbox" id="s-auto_first" ${cfg?.auto_assert_first ? 'checked' : ''}> Auto-assert first spread</label>
+        <label class="inline"><input type="checkbox" id="s-auto_last" ${cfg?.auto_assert_last ? 'checked' : ''}> Auto-assert last spread</label>
+        <label class="inline"><input type="checkbox" id="s-omit_first" ${cfg?.omit_orig_name_on_first_leaf ? 'checked' : ''}> Omit orig name on leaf 0</label>
+      </div>
+      
+      <h3 style="margin-top:24px">Cameras</h3>
+      <div class="cam-configs">
+        ${roles.map(cameraCard).join('')}
+      </div>
+      
+      <div class="controls" style="margin-top:16px">
+        <button class="primary" id="saveSettings">Save Settings</button>
+        <button id="detectCameras">Detect Cameras</button>
+      </div>
+      <div id="settingsMsg" class="msg"></div>
+    </div>
+  `;
+}
+
 function render() {
   $('#where').textContent = item.identifier;
   let stage = '';
@@ -351,9 +422,13 @@ function render() {
   }
   
   $('#view').innerHTML = `<div class="top"><button id="back">All items</button><h2>${esc(item.title)}</h2><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span><span class="muted num">${item.leaves.length} leaves</span><span class="spacer"></span>${stage}</div>
-    <div class="tabs" role="tablist"><button role="tab" id="t-capture" aria-selected="${tab === 'capture'}">Capture</button><button role="tab" id="t-pages" aria-selected="${tab === 'pages'}">Pages <span class="num muted">${item.leaves.length}</span></button></div>
+    <div class="tabs" role="tablist">
+      <button role="tab" id="t-capture" aria-selected="${tab === 'capture'}">Capture</button>
+      <button role="tab" id="t-pages" aria-selected="${tab === 'pages'}">Pages <span class="num muted">${item.leaves.length}</span></button>
+      <button role="tab" id="t-settings" aria-selected="${tab === 'settings'}">Settings</button>
+    </div>
     ${stateControls}
-    ${tab === 'capture' ? captureTab() : pagesTab()}
+    ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : settingsTab()}
     <details id="hist"><summary>Status history</summary><ol id="histlist"></ol></details>`;
   bindAll();
 }
@@ -363,6 +438,7 @@ function bindAll() {
   $('#back').onclick = showItems;
   bind('t-capture', () => { tab = 'capture'; message = {text:'', err:false}; render(); });
   bind('t-pages', () => { tab = 'pages'; message = {text:'', err:false}; render(); });
+  bind('t-settings', () => { tab = 'settings'; message = {text:'', err:false}; render(); });
   bind('shoot', () => run('shoot', 'shoot', 'Shooting both pages'));
   bind('insert', () => run('insert', 'shoot-insert', 'Shooting the insert'));
   bind('finish', () => run('finish', 'finish', 'Checking the item'));
@@ -495,6 +571,97 @@ function bindAll() {
       }
     };
   }
+
+  // Settings tab handlers
+  const saveSettingsEl = $('#saveSettings');
+  if (saveSettingsEl) {
+    saveSettingsEl.onclick = async () => {
+      const msgEl = $('#settingsMsg');
+      msgEl.textContent = 'Saving…'; msgEl.className = 'msg';
+      const body: any = {};
+      // General
+      ['scanner', 'scanning_center', 'software', 'ppi', 'jp2_ratio', 'jp2_workers'].forEach(k => {
+        const el = $('#s-' + k.replace('_', '-'));
+        if (el) body[k] = el.type === 'number' ? +el.value : el.value;
+      });
+      body.sim_size = [+$('#s-sim_w').value, +$('#s-sim_h').value];
+      body.auto_assert_first = $('#s-auto_first').checked;
+      body.auto_assert_last = $('#s-auto_last').checked;
+      body.omit_orig_name_on_first_leaf = $('#s-omit_first').checked;
+      // Cameras
+      body.cameras = {};
+      ['left', 'right', 'insert'].forEach(role => {
+        const c: any = {};
+        document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
+          const field = el.dataset.field;
+          if (el.type === 'checkbox') c[field] = el.checked;
+          else if (el.type === 'number') c[field] = +el.value;
+          else c[field] = el.value;
+        });
+        if (c.http_auth) c.http_auth = c.http_auth.split(':');
+        body.cameras[role] = c;
+      });
+      try {
+        const res = await api('POST', '/api/settings', body);
+        cfg = res.settings;
+        renderCams();
+        msgEl.textContent = 'Settings saved'; msgEl.className = 'msg';
+      } catch (e) {
+        msgEl.textContent = e.message; msgEl.className = 'msg err';
+      }
+    };
+  }
+
+  const detectEl = $('#detectCameras');
+  if (detectEl) {
+    detectEl.onclick = async () => {
+      const msgEl = $('#settingsMsg');
+      msgEl.textContent = 'Detecting…'; msgEl.className = 'msg';
+      try {
+        const res = await api('GET', '/api/cameras/detect');
+        msgEl.textContent = `Found ${res.cameras.length} camera(s)`; msgEl.className = 'msg';
+        // Pre-fill first available port for each unconfigured role
+        res.cameras.forEach((cam, i) => {
+          const role = ['left', 'right', 'insert'][i];
+          if (role) {
+            const sel = document.querySelector(`[data-role="${role}"][data-field="backend"]`);
+            const inp = document.querySelector(`[data-role="${role}"][data-field="port"]`);
+            if (sel && !sel.value) sel.value = cam.backend;
+            if (inp && !inp.value) inp.value = cam.port;
+          }
+        });
+      } catch (e) {
+        msgEl.textContent = e.message; msgEl.className = 'msg err';
+      }
+    };
+  }
+
+  // Test camera buttons in settings
+  document.querySelectorAll('.test-cam-btn').forEach(b => {
+    b.onclick = async () => {
+      const role = b.dataset.role;
+      const config = {};
+      document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
+        const field = el.dataset.field;
+        if (el.type === 'checkbox') config[field] = el.checked;
+        else if (el.type === 'number') config[field] = +el.value;
+        else config[field] = el.value;
+      });
+      if (config.http_auth) config.http_auth = config.http_auth.split(':');
+      
+      const resultEl = document.querySelector(`.test-result[data-role="${role}"]`);
+      b.disabled = true; b.textContent = 'Testing…';
+      resultEl.textContent = ''; resultEl.className = 'test-result';
+      try {
+        const res = await api('POST', '/api/cameras/test', {config});
+        resultEl.textContent = `OK (${res.time.toFixed(2)}s)`;
+      } catch (e) {
+        resultEl.textContent = `Failed: ${e.message}`;
+        resultEl.classList.add('err');
+      }
+      b.disabled = false; b.textContent = 'Test Capture';
+    };
+  });
 }
 
 /* ---------- magnifier: shows the untouched camera JPEG at 100% or 200% under the pointer ---------- */

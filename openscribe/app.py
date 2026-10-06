@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .cameras import CameraError
-from .config import PAGE_TYPES, ROTATIONS, Settings, load_settings
+from .config import PAGE_TYPES, ROTATIONS, Settings, load_settings, CAMERA_BACKENDS, ROLES, CameraConfig
 from .service import Station, WorkflowError
 
 STATIC = Path(__file__).with_name("static")
@@ -54,42 +54,124 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return {
             "page_types": PAGE_TYPES,
             "rotations": ROTATIONS,
+            "camera_backends": CAMERA_BACKENDS,
+            "roles": ROLES,
             "collection_sets": [{"name": n, "collections": c["collections"], "contributor": c["contributor"]}
                                 for n, c in station.collection_sets.items()],
             "cameras": station.rig.status(),
             "backend": settings.camera_backend,
             "scanner": settings.scanner,
-            "default_rotation": settings.default_rotation,
+            "default_rotation": settings.default_rotation(),
+            "cameras_config": {r: settings.get_camera_config(r).to_dict() for r in ROLES},
+            "sim_size": settings.sim_size,
+            "ppi": settings.ppi,
+            "jp2_ratio": settings.jp2_ratio,
+            "auto_assert_first": settings.auto_assert_first,
+            "auto_assert_last": settings.auto_assert_last,
         }
 
-    @app.post("/api/config/camera-backend")
-    def set_camera_backend(body: dict):
-        backend = body.get("backend")
-        if backend not in ("simulated", "gphoto2"):
-            raise WorkflowError("Backend must be 'simulated' or 'gphoto2'", 422)
-        settings.camera_backend = backend
+    @app.get("/api/settings")
+    def get_settings():
+        """Get all settings for the settings page."""
+        return {
+            "scanner": settings.scanner,
+            "scanning_center": settings.scanning_center,
+            "software": settings.software,
+            "data_dir": str(settings.data_dir),
+            "ppi": settings.ppi,
+            "jp2_ratio": settings.jp2_ratio,
+            "jp2_workers": settings.jp2_workers,
+            "auto_assert_first": settings.auto_assert_first,
+            "auto_assert_last": settings.auto_assert_last,
+            "omit_orig_name_on_first_leaf": settings.omit_orig_name_on_first_leaf,
+            "cameras": {r: settings.get_camera_config(r).to_dict() for r in ROLES},
+            "sim_size": settings.sim_size,
+        }
+
+    @app.post("/api/settings")
+    def update_settings(body: dict):
+        """Update settings (general + cameras)."""
+        # General settings
+        general_keys = ("scanner", "scanning_center", "software", "ppi", "jp2_ratio", 
+                       "jp2_workers", "auto_assert_first", "auto_assert_last",
+                       "omit_orig_name_on_first_leaf", "sim_size")
+        for k in general_keys:
+            if k in body:
+                if k == "sim_size":
+                    value = tuple(body[k])
+                else:
+                    value = body[k]
+                setattr(settings, k, value)
+        
+        # Camera configs
+        if "cameras" in body:
+            settings.cameras = {r: CameraConfig.from_dict(v).to_dict() for r, v in body["cameras"].items()}
+        
+        # Rebuild rig
         from .cameras import build_rig
         station.rig = build_rig(settings)
-        return {"backend": backend, "cameras": station.rig.status()}
+        
+        # Persist to file
+        import json
+        from pathlib import Path
+        config_path = Path("openscribe.json")
+        if config_path.exists():
+            data = json.loads(config_path.read_text())
+        else:
+            data = {}
+        for k in general_keys:
+            if k in body:
+                data[k] = body[k]
+        if "cameras" in body:
+            data["cameras"] = body["cameras"]
+        config_path.write_text(json.dumps(data, indent=2))
+        
+        return {"ok": True, "settings": config(), "cameras": station.rig.status()}
 
     @app.get("/api/cameras/detect")
     def detect_cameras():
-        """Auto-detect connected cameras via gphoto2."""
-        from .cameras.gphoto2_driver import detect_cameras as detect
+        """Auto-detect connected cameras via gphoto2 and PTP."""
+        from .cameras.gphoto2_driver import detect_cameras as detect_gphoto2
+        from .cameras.ptp_camera import detect_ptp_cameras
         try:
-            cameras = detect()
-            return {"cameras": [{"model": m, "port": p} for m, p in cameras]}
+            cameras = []
+            # gphoto2 USB
+            for m, p in detect_gphoto2():
+                cameras.append({"model": m, "port": p, "backend": "gphoto2"})
+            # PTP/IP network
+            for m, p in detect_ptp_cameras():
+                cameras.append({"model": m, "port": p, "backend": "ptp"})
+            return {"cameras": cameras}
         except CameraError as e:
             raise WorkflowError(str(e), 502)
 
     @app.post("/api/cameras/test")
     def test_camera(body: dict):
-        """Test capture from a specific camera port."""
-        port = body.get("port")
-        if not port:
-            raise WorkflowError("Missing 'port'", 422)
-        from .cameras.gphoto2_driver import Gphoto2Camera
-        cam = Gphoto2Camera("test", port)
+        """Test capture from a specific camera config."""
+        cfg_data = body.get("config")
+        if not cfg_data:
+            raise WorkflowError("Missing 'config'", 422)
+        cfg = CameraConfig.from_dict(cfg_data)
+        
+        # Create appropriate camera
+        cam = None
+        if cfg.backend == "gphoto2" and cfg.port:
+            from .cameras.gphoto2_driver import Gphoto2Camera
+            cam = Gphoto2Camera("test", cfg.port)
+        elif cfg.backend == "ptp" and cfg.port:
+            from .cameras.ptp_camera import PtpCamera
+            cam = PtpCamera("test", cfg.port, use_ptp_ip=cfg.ptp_ip)
+        elif cfg.backend == "http" and cfg.port:
+            from .cameras.ptp_camera import HttpCamera
+            auth = tuple(cfg.http_auth) if cfg.http_auth else None
+            cam = HttpCamera("test", cfg.port, auth)
+        elif cfg.backend == "v4l2" and cfg.port:
+            from .cameras.ptp_camera import UsbVideoCamera
+            cam = UsbVideoCamera("test", cfg.port)
+        else:
+            from .cameras.simulated import SimulatedCamera
+            cam = SimulatedCamera("test", settings.sim_size)
+        
         try:
             shot = cam.capture()
             import base64
@@ -99,17 +181,33 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.post("/api/cameras/configure")
     def configure_cameras(body: dict):
-        """Save camera port assignments for left/right/insert roles."""
-        ports = body.get("ports", {})
+        """Save camera configurations for left/right/insert roles."""
+        cameras = body.get("cameras", {})
         required = ("left", "right", "insert")
         for r in required:
-            if r not in ports or not ports[r]:
-                raise WorkflowError(f"Missing port for {r}", 422)
-        settings.camera_ports = ports
-        settings.camera_backend = "gphoto2"
+            if r not in cameras or not cameras[r].get("backend"):
+                raise WorkflowError(f"Missing config for {r}", 422)
+        settings.cameras = {r: CameraConfig.from_dict(v).to_dict() for r, v in cameras.items()}
+        # Also update legacy fields for backward compat
+        settings.camera_ports = {r: cameras[r].get("port") for r in ROLES}
+        settings.camera_backend = cameras["left"].get("backend", "simulated")
         from .cameras import build_rig
         station.rig = build_rig(settings)
-        return {"ok": True, "cameras": station.rig.status(), "ports": settings.camera_ports}
+        
+        # Persist
+        import json
+        from pathlib import Path
+        config_path = Path("openscribe.json")
+        if config_path.exists():
+            data = json.loads(config_path.read_text())
+        else:
+            data = {}
+        data["cameras"] = cameras
+        data["camera_ports"] = settings.camera_ports
+        data["camera_backend"] = settings.camera_backend
+        config_path.write_text(json.dumps(data, indent=2))
+        
+        return {"ok": True, "cameras": station.rig.status(), "config": settings.cameras}
 
     @app.get("/api/cameras")
     def cameras():
