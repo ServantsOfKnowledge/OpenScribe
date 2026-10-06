@@ -474,22 +474,27 @@ function bindAll() {
     };
   }
 
-  $('#camCancel')?.onclick = () => {
-    camModal.hidden = true;
-    selEl.value = cfg?.backend || 'simulated';
-  };
-
-  $('#camSave')?.onclick = async () => {
-    try {
-      await api('POST', '/api/cameras/configure', {ports: camAssignments});
-      cfg = await api('GET', '/api/config');
-      renderCams();
+  const camCancelEl = $('#camCancel');
+  const camSaveEl = $('#camSave');
+  if (camCancelEl) {
+    camCancelEl.onclick = () => {
       camModal.hidden = true;
-      say('Cameras configured successfully');
-    } catch (e) {
-      say(e.message, true);
-    }
-  };
+      selEl.value = cfg?.backend || 'simulated';
+    };
+  }
+  if (camSaveEl) {
+    camSaveEl.onclick = async () => {
+      try {
+        await api('POST', '/api/cameras/configure', {ports: camAssignments});
+        cfg = await api('GET', '/api/config');
+        renderCams();
+        camModal.hidden = true;
+        say('Cameras configured successfully');
+      } catch (e) {
+        say(e.message, true);
+      }
+    };
+  }
 }
 
 /* ---------- magnifier: shows the untouched camera JPEG at 100% or 200% under the pointer ---------- */
