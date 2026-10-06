@@ -94,8 +94,9 @@ class Station:
         with Image.open(io.BytesIO(jpeg)) as im:
             im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
             im = im.convert("RGB")
+            # Apply inverse rotation to make thumbnail upright (PIL rotate is CCW positive)
             if rotate_degree:
-                im = im.rotate(rotate_degree, expand=True)
+                im = im.rotate(-rotate_degree, expand=True)
             im.thumbnail((THUMB_SIZE, THUMB_SIZE))
             im.save(folder / "thumbs" / f"{leaf_number:04d}.jpg", quality=80)
             (folder / "thumbs" / "small").mkdir(exist_ok=True)
@@ -219,8 +220,9 @@ class Station:
         with Image.open(capture_path) as im:
             im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
             im = im.convert("RGB")
+            # Apply inverse rotation to make thumbnail upright
             if rotate_degree:
-                im = im.rotate(rotate_degree, expand=True)
+                im = im.rotate(-rotate_degree, expand=True)
             im.thumbnail((THUMB_SIZE, THUMB_SIZE))
             (folder / "thumbs").mkdir(exist_ok=True)
             im.save(folder / "thumbs" / f"{leaf_number:04d}.jpg", quality=80)

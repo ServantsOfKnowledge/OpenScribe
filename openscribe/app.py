@@ -62,6 +62,17 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "default_rotation": settings.default_rotation,
         }
 
+    @app.post("/api/config/camera-backend")
+    def set_camera_backend(body: dict):
+        backend = body.get("backend")
+        if backend not in ("simulated", "gphoto2"):
+            raise WorkflowError("Backend must be 'simulated' or 'gphoto2'", 422)
+        settings.camera_backend = backend
+        # Rebuild rig
+        from .cameras import build_rig
+        station.rig = build_rig(settings)
+        return {"backend": backend, "cameras": station.rig.status()}
+
     @app.get("/api/cameras")
     def cameras():
         return station.rig.status()
