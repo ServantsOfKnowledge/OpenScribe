@@ -68,10 +68,48 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         if backend not in ("simulated", "gphoto2"):
             raise WorkflowError("Backend must be 'simulated' or 'gphoto2'", 422)
         settings.camera_backend = backend
-        # Rebuild rig
         from .cameras import build_rig
         station.rig = build_rig(settings)
         return {"backend": backend, "cameras": station.rig.status()}
+
+    @app.get("/api/cameras/detect")
+    def detect_cameras():
+        """Auto-detect connected cameras via gphoto2."""
+        from .cameras.gphoto2_driver import detect_cameras as detect
+        try:
+            cameras = detect()
+            return {"cameras": [{"model": m, "port": p} for m, p in cameras]}
+        except CameraError as e:
+            raise WorkflowError(str(e), 502)
+
+    @app.post("/api/cameras/test")
+    def test_camera(body: dict):
+        """Test capture from a specific camera port."""
+        port = body.get("port")
+        if not port:
+            raise WorkflowError("Missing 'port'", 422)
+        from .cameras.gphoto2_driver import Gphoto2Camera
+        cam = Gphoto2Camera("test", port)
+        try:
+            shot = cam.capture()
+            import base64
+            return {"ok": True, "jpeg_base64": base64.b64encode(shot.jpeg).decode(), "time": shot.camera_time}
+        except CameraError as e:
+            raise WorkflowError(str(e), 502)
+
+    @app.post("/api/cameras/configure")
+    def configure_cameras(body: dict):
+        """Save camera port assignments for left/right/insert roles."""
+        ports = body.get("ports", {})
+        required = ("left", "right", "insert")
+        for r in required:
+            if r not in ports or not ports[r]:
+                raise WorkflowError(f"Missing port for {r}", 422)
+        settings.camera_ports = ports
+        settings.camera_backend = "gphoto2"
+        from .cameras import build_rig
+        station.rig = build_rig(settings)
+        return {"ok": True, "cameras": station.rig.status(), "ports": settings.camera_ports}
 
     @app.get("/api/cameras")
     def cameras():
@@ -141,11 +179,21 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/items/{identifier}/leaves/{leaf}/image")
-    def full_image(identifier: str, leaf: int):
-        """Full-resolution camera JPEG, used by the magnifier to check sharpness."""
+    def full_image(identifier: str, leaf: int, rotate: int = 0):
+        """Full-resolution camera JPEG. If rotate is provided, returns rotated image."""
+        from fastapi import Response
         path = station.item_dir(identifier) / "capture" / f"{leaf:04d}.jpg"
         if not path.exists():
             raise WorkflowError("No image for that leaf", 404)
+        if rotate:
+            from PIL import Image
+            import io
+            with Image.open(path) as im:
+                im = im.convert("RGB")
+                im = im.rotate(-rotate, expand=True)
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=90)
+                return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
     return app

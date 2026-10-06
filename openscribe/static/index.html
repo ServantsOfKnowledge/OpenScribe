@@ -123,6 +123,21 @@ details summary{cursor:pointer;color:var(--ink)}
 details ol{margin:10px 0 0;padding-left:22px;font-size:13px}
 footer.site{max-width:1500px;margin:36px auto 28px;padding:0 24px;font-size:13px}
 @media (max-width:900px){.items,.pages-wrap{grid-template-columns:1fr}.viewers{grid-template-columns:1fr}}
+
+/* Camera calibration modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:100}
+.modal[hidden]{display:none}
+.modal-box{background:#fff;border-radius:8px;padding:24px;width:100%;max-width:560px;box-shadow:0 8px 32px rgba(0,0,0,0.2)}
+.cam-setup{display:grid;gap:12px;margin:16px 0}
+.cam-row{display:grid;grid-template-columns:1fr 140px 100px;gap:12px;align-items:center;padding:12px;background:var(--soft);border-radius:6px}
+.cam-row label{display:grid;gap:4px;font-size:13px;font-weight:500}
+.cam-row select{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit}
+.cam-row .test-btn{padding:8px 16px}
+.cam-row .test-btn:disabled{opacity:.5;cursor:not-allowed}
+.cam-row .test-result{font-size:12px;color:var(--ok);min-height:16px}
+.cam-row .test-result.err{color:var(--bad)}
+button.secondary{background:#fff;border:1px solid var(--line);color:var(--ink)}
+button.secondary:hover:not(:disabled){background:var(--soft)}
 </style>
 </head>
 <body>
@@ -138,6 +153,20 @@ footer.site{max-width:1500px;margin:36px auto 28px;padding:0 24px;font-size:13px
     </select>
   </label>
 </header>
+
+<!-- Camera calibration modal -->
+<div id="camModal" class="modal" hidden>
+  <div class="modal-box">
+    <h2>Camera Calibration</h2>
+    <p class="muted">Assign each detected camera to a role. Click <b>Test</b> to verify.</p>
+    <div id="camSetup" class="cam-setup"></div>
+    <div class="controls" style="margin-top:16px;justify-content:flex-end">
+      <button id="camCancel" class="secondary">Cancel</button>
+      <button id="camSave" class="primary" disabled>Save & Continue</button>
+    </div>
+  </div>
+</div>
+
 <main id="view"></main>
 <footer class="site">OpenScribe, built for <a href="https://archive.org/details/ServantsOfKnowledge">Servants of Knowledge</a>. Packages go to Repub.</footer>
 
@@ -215,7 +244,7 @@ const reviewing = () => isOpen() || item.state === 'ready_for_packaging';
 const ver = l => `v=${l.retakes}-${Math.round(l.captured_at)}`;
 const previewUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?${ver(l)}`;
 const smallUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?size=small&${ver(l)}`;
-const fullUrl = l => `${base()}/leaves/${l.leaf_number}/image?${ver(l)}`;
+const fullUrl = l => `${base()}/leaves/${l.leaf_number}/image?rotate=${l.rotate_degree}&${ver(l)}`;
 
 async function openItem(id) {
   location.hash = id; item = await api('GET', '/api/items/' + encodeURIComponent(id));
@@ -354,8 +383,77 @@ function bindAll() {
   $('#hist').ontoggle = loadHistory;
   document.querySelectorAll('.frame[data-full]').forEach(attachMagnifier);
   
-  // Backend selector
+  // Backend selector + camera calibration
   const selEl = $('#backendSel');
+  const camModal = $('#camModal');
+  const camSetup = $('#camSetup');
+  let camAssignments = {left: '', right: '', insert: ''};
+  let camTested = {left: false, right: false, insert: false};
+
+  function showCamModal() {
+    camAssignments = {left: '', right: '', insert: ''};
+    camTested = {left: false, right: false, insert: false};
+    camSetup.innerHTML = '<p class="muted">Detecting cameras…</p>';
+    camModal.hidden = false;
+    api('GET', '/api/cameras/detect').then(res => {
+      const cams = res.cameras || [];
+      if (!cams.length) {
+        camSetup.innerHTML = '<p class="msg err">No cameras found. Check connections and try again.</p>';
+        return;
+      }
+      const opts = cams.map(c => `<option value="${esc(c.port)}">${esc(c.model)} (${esc(c.port)})</option>`).join('');
+      const roles = ['left', 'right', 'insert'];
+      camSetup.innerHTML = roles.map(r => `
+        <div class="cam-row">
+          <label>${r.charAt(0).toUpperCase()+r.slice(1)} camera
+            <select data-role="${r}"><option value="">— select —</option>${opts}</select>
+          </label>
+          <button class="test-btn" data-role="${r}" disabled>Test</button>
+          <span class="test-result" data-role="${r}"></span>
+        </div>
+      `).join('');
+      // Bind select changes
+      camSetup.querySelectorAll('select[data-role]').forEach(s => {
+        s.onchange = () => {
+          camAssignments[s.dataset.role] = s.value;
+          camSetup.querySelector(`button[data-role="${s.dataset.role}"]`).disabled = !s.value;
+          updateSaveBtn();
+        };
+      });
+      // Bind test buttons
+      camSetup.querySelectorAll('button.test-btn').forEach(b => {
+        b.onclick = async () => {
+          const role = b.dataset.role;
+          const port = camAssignments[role];
+          if (!port) return;
+          const resultEl = camSetup.querySelector(`.test-result[data-role="${role}"]`);
+          b.disabled = true; b.textContent = 'Testing…';
+          resultEl.textContent = ''; resultEl.className = 'test-result';
+          try {
+            const res = await api('POST', '/api/cameras/test', {port});
+            resultEl.textContent = `OK (${res.time.toFixed(2)}s)`;
+            camTested[role] = true;
+          } catch (e) {
+            resultEl.textContent = `Failed: ${e.message}`;
+            resultEl.classList.add('err');
+            camTested[role] = false;
+          }
+          b.disabled = false; b.textContent = 'Test';
+          updateSaveBtn();
+        };
+      });
+      updateSaveBtn();
+    }).catch(e => {
+      camSetup.innerHTML = `<p class="msg err">${e.message}</p>`;
+    });
+  }
+
+  function updateSaveBtn() {
+    const allAssigned = Object.values(camAssignments).every(v => v);
+    const allTested = Object.values(camTested).every(v => v);
+    $('#camSave').disabled = !(allAssigned && allTested);
+  }
+
   if (selEl) {
     selEl.value = cfg?.backend || 'simulated';
     selEl.onchange = async () => {
@@ -365,12 +463,33 @@ function bindAll() {
         cfg = await api('GET', '/api/config');
         renderCams();
         say(`Switched to ${backend} backend`);
+        // If gphoto2 and no cameras configured, show calibration
+        if (backend === 'gphoto2' && (!cfg.cameras || !cfg.cameras.some(c => c.ok))) {
+          showCamModal();
+        }
       } catch (e) {
         selEl.value = cfg?.backend || 'simulated';
         say(e.message, true);
       }
     };
   }
+
+  $('#camCancel')?.onclick = () => {
+    camModal.hidden = true;
+    selEl.value = cfg?.backend || 'simulated';
+  };
+
+  $('#camSave')?.onclick = async () => {
+    try {
+      await api('POST', '/api/cameras/configure', {ports: camAssignments});
+      cfg = await api('GET', '/api/config');
+      renderCams();
+      camModal.hidden = true;
+      say('Cameras configured successfully');
+    } catch (e) {
+      say(e.message, true);
+    }
+  };
 }
 
 /* ---------- magnifier: shows the untouched camera JPEG at 100% or 200% under the pointer ---------- */
