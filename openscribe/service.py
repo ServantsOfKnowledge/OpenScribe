@@ -58,7 +58,7 @@ class Station:
         if item["state"] not in allowed:
             raise WorkflowError(f"Cannot {action} while the item is {item['state'].replace('_', ' ')}")
 
-    def _save_shot(self, item: dict, leaf_number: int, jpeg: bytes) -> None:
+    def _save_shot(self, item: dict, leaf_number: int, jpeg: bytes, rotate_degree: int = 0) -> None:
         folder = self.item_dir(item["identifier"])
         (folder / "capture").mkdir(exist_ok=True)
         (folder / "thumbs").mkdir(exist_ok=True)
@@ -66,6 +66,8 @@ class Station:
         with Image.open(io.BytesIO(jpeg)) as im:
             im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
             im = im.convert("RGB")
+            if rotate_degree:
+                im = im.rotate(rotate_degree, expand=True)
             im.thumbnail((THUMB_SIZE, THUMB_SIZE))
             im.save(folder / "thumbs" / f"{leaf_number:04d}.jpg", quality=80)
             (folder / "thumbs" / "small").mkdir(exist_ok=True)
@@ -77,10 +79,11 @@ class Station:
         return {"Color Card": "color_card", "Cover": "cover"}.get(page_type)
 
     def _add_leaf(self, item: dict, number: int, side: str, shot, page_type: str) -> dict:
-        self._save_shot(item, number, shot.jpeg)
+        rotate_deg = self.s.default_rotation[side]
+        self._save_shot(item, number, shot.jpeg, rotate_deg)
         return self.store.add_leaf(
             item["id"], leaf_number=number, side=side, page_type=page_type,
-            rotate_degree=self.s.default_rotation[side], camera_time=shot.camera_time,
+            rotate_degree=rotate_deg, camera_time=shot.camera_time,
             orig_file_name=f"{number:04d}.jpg", camera_file=shot.camera_file)
 
     # ---- items -----------------------------------------------------------
@@ -144,12 +147,13 @@ class Station:
         if not leaf:
             raise WorkflowError(f"No leaf {leaf_number}", 404)
         role = leaf["side"]
+        rotate_deg = self.s.default_rotation[role]
         shot = self.rig.shoot([role], {role: self._scene(leaf["page_type"])})[role]
         folder = self.item_dir(identifier)
         (folder / "retakes").mkdir(exist_ok=True)
         current = folder / "capture" / f"{leaf_number:04d}.jpg"
         current.rename(folder / "retakes" / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg")
-        self._save_shot(item, leaf_number, shot.jpeg)
+        self._save_shot(item, leaf_number, shot.jpeg, rotate_deg)
         return self.store.update_leaf(item["id"], leaf_number, camera_time=shot.camera_time,
                                       camera_file=shot.camera_file, retakes=leaf["retakes"] + 1,
                                       captured_at=time.time())
@@ -158,7 +162,8 @@ class Station:
                     rotate_degree: int | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, REVIEWABLE, "edit leaves")
-        if not self.store.get_leaf(item["id"], leaf_number):
+        leaf = self.store.get_leaf(item["id"], leaf_number)
+        if not leaf:
             raise WorkflowError(f"No leaf {leaf_number}", 404)
         fields = {}
         if page_type is not None:
@@ -171,7 +176,29 @@ class Station:
             fields["rotate_degree"] = rotate_degree
         if not fields:
             raise WorkflowError("Nothing to change", 422)
-        return self.store.update_leaf(item["id"], leaf_number, **fields)
+        updated = self.store.update_leaf(item["id"], leaf_number, **fields)
+        # Regenerate thumbnail if rotation changed
+        if "rotate_degree" in fields:
+            self._regenerate_thumb(item, leaf_number, fields["rotate_degree"])
+        return updated
+
+    def _regenerate_thumb(self, item: dict, leaf_number: int, rotate_degree: int) -> None:
+        """Regenerate thumbnail with new rotation from the captured JPEG."""
+        folder = self.item_dir(item["identifier"])
+        capture_path = folder / "capture" / f"{leaf_number:04d}.jpg"
+        if not capture_path.exists():
+            return
+        with Image.open(capture_path) as im:
+            im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
+            im = im.convert("RGB")
+            if rotate_degree:
+                im = im.rotate(rotate_degree, expand=True)
+            im.thumbnail((THUMB_SIZE, THUMB_SIZE))
+            (folder / "thumbs").mkdir(exist_ok=True)
+            im.save(folder / "thumbs" / f"{leaf_number:04d}.jpg", quality=80)
+            (folder / "thumbs" / "small").mkdir(exist_ok=True)
+            im.thumbnail((SMALL_SIZE, SMALL_SIZE))
+            im.save(folder / "thumbs" / "small" / f"{leaf_number:04d}.jpg", quality=75)
 
     # ---- finish and QC ---------------------------------------------------
     def qc(self, identifier: str) -> dict:
