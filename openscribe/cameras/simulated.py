@@ -38,11 +38,17 @@ class SimulatedCamera(Camera):
         return Shot(self.role, buf.getvalue(), time.perf_counter() - start, f"SIM{number:05d}.JPG")
 
     def _draw(self, scene: str | None, number: int) -> Image.Image:
-        """A color card is shot as is. A page is drawn upright (no rotation)."""
+        """A color card is shot as is. A page is drawn upright and rotated to match
+        the camera's physical orientation (left: -90, right/insert: +90)."""
         w, h = self.size
         if scene == "color_card":
             return self._felt((w, h), scene, number)
-        return self._felt((w, h), scene, number)  # landscape canvas, no rotation
+        # Draw upright on portrait canvas, then rotate to camera orientation
+        upright = self._felt((h, w), scene, number)
+        if self.role == "left":
+            return upright.transpose(Image.ROTATE_270)  # -90 degrees
+        else:
+            return upright.transpose(Image.ROTATE_90)   # +90 degrees (right, insert)
 
     def _felt(self, size: tuple[int, int], scene: str | None, number: int) -> Image.Image:
         w, h = size
