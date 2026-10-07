@@ -1,43 +1,27 @@
-# OpenScribe Docker Image
+# OpenScribe capture station
 # Build: docker build -t openscribe .
-# Run: docker run -p 8000:8000 -v $(pwd)/data:/app/data -v $(pwd)/openscribe.json:/app/openscribe.json openscribe
+# Run:   docker run -p 8000:8000 -v $(pwd)/data:/app/data openscribe
+# Station settings are saved to /app/data/station.json, so keep /app/data on a volume.
 
 FROM python:3.12-slim
 
-# System dependencies for OpenCV, page_dewarp, gphoto2
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender-dev \
-    libgl1-mesa-glx \
-    libgphoto2-6 \
-    libgphoto2-port12 \
+# gphoto2 (the command line tool, not only the library) drives the cameras.
+RUN apt-get update && apt-get install -y --no-install-recommends gphoto2 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Install Python dependencies
-COPY requirements.txt requirements-dev.txt ./
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Install processor dependencies (OpenCV, page_dewarp)
-RUN pip install --no-cache-dir opencv-python page-dewarp
-
-# Copy application code
 COPY openscribe/ ./openscribe/
 COPY openscribe.example.json ./
 
-# Create data directory
-RUN mkdir -p /app/data /app/data/items /app/data/outbox
+RUN mkdir -p /app/data
 
-# Expose port
 EXPOSE 8000
+ENV OPENSCRIBE_DATA=/app/data \
+    OPENSCRIBE_HOST=0.0.0.0 \
+    PYTHONUNBUFFERED=1
 
-# Environment variables
-ENV OPENSCRIBE_CONFIG=/app/openscribe.json
-ENV OPENSCRIBE_DATA=/app/data
-ENV PYTHONUNBUFFERED=1
-
-# Default command
 CMD ["python", "-m", "openscribe"]

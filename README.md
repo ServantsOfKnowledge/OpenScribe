@@ -1,18 +1,17 @@
-# OpenScribe POC
+# OpenScribe
 
-Book capture station for Servants of Knowledge. Shoot, review, package, and send to Repub.
+Book capture station for Servants of Knowledge. Shoot left and right pages and inserts with
+two or three cameras, review, package as a preimage zip, and hand the package to Repub.
 
-**Quick start:**
 ```bash
 pip install -r requirements.txt
-python -m openscribe   # http://127.0.0.1:8000
+python -m openscribe          # http://127.0.0.1:8000, simulated cameras, data in ./data
+pytest                        # after: pip install -r requirements-dev.txt
 ```
 
-**Docker:**
-```bash
-docker compose up --build -d
-```
+Docker: `docker compose up --build -d`, then open http://localhost:8000. Keep `./data` on a volume.
 
-**Real cameras:** Install `gphoto2`, run `gphoto2 --auto-detect`, update `openscribe.json` with USB ports, then select "gphoto2" in the UI header.
+Real cameras: install `gphoto2`, open **Station → Cameras**, press **Detect cameras**, bind one
+camera to each role, take a test shot, save.
 
 Full documentation: [docs/README.md](docs/README.md)

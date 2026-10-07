@@ -1,10 +1,14 @@
 {
-  "camera_backend": "gphoto2",
-  "camera_ports": {"left": "usb:001,008", "right": "usb:001,007", "insert": "usb:001,009"},
   "scanner": "ttscribe14.sok.archive.org",
   "scanning_center": "tt_sok",
-  "data_dir": "/home/scribe/openscribe-data",
+  "cameras": {
+    "left":   {"backend": "gphoto2", "port": "usb:001,008", "rotation": -90},
+    "right":  {"backend": "gphoto2", "port": "usb:001,007", "rotation": 90},
+    "insert": {"backend": "gphoto2", "port": "usb:001,009", "rotation": 90}
+  },
   "jp2_ratio": 30,
+  "background_jp2": true,
   "auto_assert_first": true,
-  "auto_assert_last": true
+  "auto_assert_last": true,
+  "book_defaults": {"language": "Eng", "collection_set": "ServantsOfKnowledge-Print", "page_progression": "lr", "ppi": 360}
 }

@@ -11,847 +11,488 @@
    near-black primary (#171717), #ededed borders, 8px radius, the golden SOK logo, and the
    site's highlight yellow (#fff1a8) for what is selected. Page types stay as colour-card
    patches in the leaf strip: the one colourful element on an otherwise monochrome page.
-   Fonts and logo ship with the app (/assets) because stations may be offline. */
+   Fonts and logo ship with the app (/assets) because stations may be offline.
+
+   Layout follows the settings scopes: the Station page (header) holds everything that
+   applies to every book; a book's Details tab holds what belongs to that book; the
+   Capture and Pages tabs hold what belongs to each leaf. */
 @font-face{font-family:InterVariable;font-style:normal;font-weight:100 900;font-display:swap;src:url(/assets/InterVariable.woff2) format("woff2")}
 :root{
   --ink:#171717; --text:#525252; --line:#ededed; --line2:#e2e2e2; --soft:#f3f3f3; --mark:#fff1a8;
-  --ok:#2f6f5e; --bad:#c0392b;
+  --ok:#2f6f5e; --ok-soft:#e7f1ee; --bad:#c0392b; --bad-soft:#fbeceb; --warn-soft:#fff8d6;
   --t-normal:#9a9a98; --t-cover:#7a5646; --t-title:#627a9d; --t-index:#8580b1;
   --t-foldout:#d67e2c; --t-map:#6a8a4c; --t-insert:#2b97b0;
+  --card:conic-gradient(#735244 0 25%,#627a9d 0 50%,#576c43 0 75%,#d67e2c 0);
   --font:InterVariable,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen,Ubuntu,Cantarell,"Fira Sans","Droid Sans","Helvetica Neue",sans-serif;
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:#fff;color:var(--text);font:15px/1.55 var(--font)}
-button,select,input{font:inherit;color:inherit}
+button,select,input,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--ink);outline-offset:1px}
 h1,h2,h3{margin:0;font-weight:600;color:var(--ink)}
+h2{font-size:1.15rem}
+h3{font-size:1rem}
 a{color:var(--ink)}
 .num{font-variant-numeric:tabular-nums}
 .muted{color:var(--text)}
-header.bar{height:49px;display:flex;align-items:center;gap:20px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line2)}
-.brand{display:inline-flex;align-items:center;gap:8px;font-size:18px;font-weight:600;color:var(--ink);text-decoration:none}
+.small{font-size:13px}
+[hidden]{display:none !important}
+/* header */
+header.bar{height:49px;display:flex;align-items:center;gap:6px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line2);position:sticky;top:0;z-index:5}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:18px;font-weight:600;color:var(--ink);text-decoration:none;margin-right:18px}
 .brand img{width:22px;height:22px;border-radius:50%;display:block}
-header.bar .spacer{flex:1}
-.cam{display:inline-flex;align-items:center;gap:6px;margin-left:14px;font-size:13px}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
+.nav a{display:inline-block;padding:13px 12px 12px;font-size:14px;text-decoration:none;color:var(--ink);border-bottom:2px solid transparent}
+.nav a[aria-current=page]{border-bottom-color:var(--ink);font-weight:600}
+header .spacer{flex:1}
+.cams{display:flex;gap:14px;font-size:13px;text-decoration:none;color:var(--text)}
+.cam{display:inline-flex;align-items:center;gap:6px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:0 0 auto}
 .dot.ok{background:var(--ok)}
-main{padding:12px 24px;max-width:1500px;margin:0 auto;height:calc(100vh - 70px);display:flex;flex-direction:column;overflow:hidden}
-button{background:#fff;border:1px solid var(--line);padding:8px 14px;border-radius:8px;cursor:pointer;color:var(--ink)}
+main{padding:20px 24px;max-width:1500px;margin:0 auto}
+footer.site{max-width:1500px;margin:36px auto 28px;padding:0 24px;font-size:13px}
+/* controls */
+button{background:#fff;border:1px solid var(--line);padding:8px 14px;border-radius:8px;cursor:pointer;color:var(--ink);white-space:nowrap}
 button:hover:not(:disabled){background:var(--soft)}
 button:disabled{opacity:.5;cursor:default}
 button.primary{background:var(--ink);border-color:var(--ink);color:#fff}
 button.primary:hover:not(:disabled){background:var(--ink);filter:brightness(1.25)}
-button.big{font-size:19px;font-weight:600;padding:13px 26px}
+button.big{font-size:18px;font-weight:600;padding:12px 24px}
+button.link{border:0;background:none;padding:0;text-decoration:underline}
 kbd{font:inherit;font-size:12px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:8px;opacity:.7}
-/* items */
-.hero{padding:24px 0 20px}
-.hero img{width:72px;height:72px;border-radius:50%;display:block;margin:0 0 12px}
-.hero h1{font-size:2rem;line-height:1.2}
-.hero p{margin:4px 0 0}
-.items{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:32px}
-.items h2{font-size:1.15rem;margin-bottom:8px}
-.items table{width:100%;border-collapse:collapse}
-.items th{text-align:left;font-weight:500;padding:6px 10px;border-bottom:1px solid var(--line2)}
-.items td{padding:12px 10px;border-bottom:1px solid var(--line)}
-.items td:first-child{color:var(--ink);font-weight:500}
-.items tr.row{cursor:pointer}
-.items tr.row:hover{background:var(--soft)}
-.items .empty{padding:28px 10px}
-form.new{border:1px solid var(--line);border-radius:8px;padding:18px;display:grid;gap:12px;align-content:start}
-form.new label{display:grid;gap:4px;font-size:13px}
-form.new input,form.new select,select{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink)}
-.chip{display:inline-block;padding:1px 8px;border-radius:4px;background:var(--soft);border:1px solid var(--line);font-size:12.5px;color:var(--ink)}
-.chip.scribing{background:var(--mark);border-color:#e6d46c}
-.chip.ready_for_packaging,.chip.packaging_completed,.chip.upload_queued{background:#e7f1ee;border-color:#bcd6ce;color:var(--ok)}
-/* item */
-.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px}
-.top h2{font-size:1.5rem}
-.top .spacer{flex:1}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line2);margin-bottom:16px}
-.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 16px;margin-bottom:-1px}
-.tabs button:hover{background:none;border-bottom-color:var(--line2)}
-.tabs button[aria-selected=true]{border-bottom-color:var(--ink);font-weight:600}
+input,select,textarea{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink);min-width:0}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--ink)}
+label.f{display:grid;gap:4px;font-size:13px}
+label.f .hint{color:var(--text);font-size:12px}
+label.check{display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--ink)}
+label.check span small{display:block;color:var(--text);font-size:12.5px}
+.chip{display:inline-block;padding:1px 8px;border-radius:4px;background:var(--soft);border:1px solid var(--line);font-size:12.5px;color:var(--ink);white-space:nowrap}
+.chip.scribing,.chip.identifier_assigned{background:var(--mark);border-color:#e6d46c}
+.chip.ready_for_packaging,.chip.packaging_completed{background:#eef2f8;border-color:#c8d3e4}
+.chip.upload_queued{background:var(--ok-soft);border-color:#bcd6ce;color:var(--ok)}
+.msg{min-height:22px;margin:8px 0}
+.msg.err{color:var(--bad)}
+.notice{border-radius:8px;padding:10px 14px;margin:10px 0;font-size:14px}
+.notice.err{background:var(--bad-soft);color:#7d2219}
+.notice.warn{background:var(--warn-soft);color:#5c4a00}
+.notice ul{margin:4px 0 0;padding-left:18px}
+/* books */
+.hero{padding:22px 0 18px;display:flex;gap:18px;align-items:center}
+.hero img{width:64px;height:64px;border-radius:50%;display:block}
+.hero h1{font-size:1.9rem;line-height:1.2}
+.hero p{margin:2px 0 0}
+.books{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:32px;align-items:start}
+.books-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.books-head input{width:260px}
+table.list{width:100%;border-collapse:collapse}
+table.list th{text-align:left;font-weight:500;padding:6px 10px;border-bottom:1px solid var(--line2);font-size:13px}
+table.list td{padding:11px 10px;border-bottom:1px solid var(--line)}
+table.list tr.row{cursor:pointer}
+table.list tr.row:hover{background:var(--soft)}
+.ident{color:var(--ink);font-weight:500}
+.empty{padding:28px 10px}
+.panel{border:1px solid var(--line);border-radius:8px;padding:18px}
+form.grid{display:grid;gap:12px}
+form.grid .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+details.more summary{cursor:pointer;color:var(--ink);font-size:14px;margin:2px 0}
+details.more[open] summary{margin-bottom:10px}
+/* book */
+.book-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.book-top h1{font-size:1.5rem}
+.book-top .ident{font-weight:400;font-size:13px}
+.steps{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:6px}
+.step{flex:1;padding:10px 14px;border-right:1px solid var(--line);font-size:13px;display:flex;gap:10px;align-items:center;min-width:0}
+.step:last-of-type{border-right:0}
+.step b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line2);font-size:12px;color:var(--ink);flex:0 0 auto}
+.step.done b{background:var(--ink);color:#fff;border-color:var(--ink)}
+.step.now{background:var(--mark)}
+.step.now b{border-color:var(--ink)}
+.step span{color:var(--ink);font-weight:500}
+.step small{display:block;color:var(--text);font-weight:400}
+.stage{display:flex;gap:10px;align-items:center;padding:8px 14px;background:var(--soft);flex:0 0 auto}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line2);margin:16px 0}
+.tabs a{padding:8px 16px;margin-bottom:-1px;border-bottom:2px solid transparent;text-decoration:none;color:var(--ink)}
+.tabs a[aria-selected=true]{border-bottom-color:var(--ink);font-weight:600}
 .tools{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
 .seg{display:inline-flex}
 .seg button{padding:4px 12px;border-radius:0;font-size:13px}
 .seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
-.viewers{display:grid;grid-template-columns:1fr 1fr;gap:14px;flex:1;min-height:0}
-.viewers.full{grid-template-columns:1fr 1fr;flex:1;min-height:0}
-.viewers.one{grid-template-columns:minmax(0,760px)}
-.viewers .none{padding:46px 20px;background:var(--soft);border-radius:8px;grid-column:1/-1;display:flex;align-items:center;justify-content:center;height:100%}
-figure{margin:0;height:100%;display:flex;flex-direction:column}
-.frame{position:relative;flex:1;width:100%;background:#e9e9e8;border-radius:6px;display:grid;place-items:center;overflow:hidden;cursor:crosshair}
+.viewers{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.viewers.one{grid-template-columns:minmax(0,560px)}
+.viewers .none{padding:46px 20px;background:var(--soft);border-radius:8px;grid-column:1/-1}
+figure{margin:0}
+.frame{position:relative;aspect-ratio:4/3;background:#e9e9e8;border-radius:6px;display:grid;place-items:center;overflow:hidden;cursor:crosshair}
 .frame.nomag{cursor:default}
 .frame img{width:100%;height:100%;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none}
-figure figcaption{padding:6px 2px;font-size:13px;display:flex;justify-content:space-between;background:linear-gradient(to top, rgba(0,0,0,0.7), transparent);color:#fff;flex-shrink:0}
-figure figcaption span:first-child{color:#fff;font-weight:500}
+figcaption{padding:6px 2px;font-size:13px;display:flex;justify-content:space-between}
+figcaption span:first-child{color:var(--ink);font-weight:500}
 .lens{position:absolute;width:240px;height:240px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--ink),0 6px 18px rgba(0,0,0,.35);pointer-events:none;background-color:#fff;background-repeat:no-repeat;display:grid;place-items:center;font-size:12px;text-align:center;padding:30px}
-.lens[hidden]{display:none}
-.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
-.msg{min-height:24px;margin:0 0 8px}
-.msg.err{color:var(--bad)}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:16px 0 6px}
+.controls .gap{flex:1}
 .strip{display:flex;gap:6px;overflow-x:auto;padding:10px 8px 12px;background:var(--soft);border-radius:8px}
 .tile{flex:0 0 auto;width:52px;height:64px;border:2px solid transparent;border-radius:6px;padding:0;display:grid;grid-template-rows:1fr auto;text-align:center;background:none;cursor:pointer}
 .tile:hover:not(:disabled){background:#e9e9e9}
 .tile[aria-pressed=true]{border-color:var(--ink);background:var(--mark)}
 .tile .patch{background:var(--c);border-radius:3px;margin:3px 3px 0;position:relative}
-.tile .patch.card{background:conic-gradient(#735244 0 25%,#627a9d 0 50%,#576c43 0 75%,#d67e2c 0)}
+.tile .patch.card,.sw.card{background:var(--card)}
 .tile .n{font-size:12px;padding:2px 0 3px;color:var(--ink)}
 .tile .redo{position:absolute;right:2px;top:2px;width:7px;height:7px;background:#fff;border-radius:50%;box-shadow:0 0 0 1px var(--ink)}
-.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin:10px 0 18px}
+.tile .ins{position:absolute;left:2px;bottom:2px;font-size:9px;line-height:1;color:#fff;font-weight:700}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin:10px 0 14px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
-.legend i{width:12px;height:12px;border-radius:3px;background:var(--c);display:inline-block}
-.inspector{border-left:3px solid var(--ink);background:var(--soft);border-radius:0 8px 8px 0;padding:14px 18px;display:flex;gap:22px;align-items:end;flex-wrap:wrap;margin-top:14px}
-label.f{display:grid;gap:4px;font-size:13px}
+.sw{width:12px;height:12px;border-radius:3px;background:var(--c);display:inline-block;flex:0 0 auto}
+.inspector{border-left:3px solid var(--ink);background:var(--soft);border-radius:0 8px 8px 0;padding:14px 18px;display:flex;gap:22px;align-items:end;flex-wrap:wrap;margin-top:6px}
 .inspector select{min-width:150px}
-.facts{font-size:13px}
-/* pages */
-.pages-wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,520px);gap:24px;align-items:start}
-.pages table{width:100%;border-collapse:collapse}
-.pages th{text-align:left;font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line2);position:sticky;top:0;background:#fff}
-.pages td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
-.pages td.n{color:var(--ink);font-weight:500}
-.pages tr[aria-selected=true]{background:rgba(255,241,168,.5);box-shadow:inset 3px 0 0 var(--ink)}
-.pages .th{position:relative;width:72px;height:96px;padding:0;border:0;border-radius:4px;background:var(--soft);display:block;overflow:hidden}
-.pages .th img{position:absolute;left:50%;top:50%;object-fit:contain;display:block}
-.pages .sw{display:inline-block;width:12px;height:12px;border-radius:3px;background:var(--c);vertical-align:-1px;margin-right:6px}
-.pages .pv{position:sticky;top:12px}
-.pages .pv .empty{padding:60px 20px;background:var(--soft);border-radius:8px}
-details{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:10px 16px}
-details summary{cursor:pointer;color:var(--ink)}
-details ol{margin:10px 0 0;padding-left:22px;font-size:13px}
-footer.site{max-width:1500px;margin:36px auto 28px;padding:0 24px;font-size:13px}
-@media (max-width:900px){.items,.pages-wrap{grid-template-columns:1fr}.viewers{grid-template-columns:1fr}}
-
-/* Camera calibration modal */
-.modal{position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:100}
-.modal[hidden]{display:none}
-.modal-box{background:#fff;border-radius:8px;padding:24px;width:100%;max-width:560px;box-shadow:0 8px 32px rgba(0,0,0,0.2)}
-.cam-setup{display:grid;gap:12px;margin:16px 0}
-.cam-row{display:grid;grid-template-columns:1fr 140px 100px;gap:12px;align-items:center;padding:12px;background:var(--soft);border-radius:6px}
-.cam-row label{display:grid;gap:4px;font-size:13px;font-weight:500}
-.cam-row select{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit}
-.cam-row .test-btn{padding:8px 16px}
-.cam-row .test-btn:disabled{opacity:.5;cursor:not-allowed}
-.cam-row .test-result{font-size:12px;color:var(--ok);min-height:16px}
-.cam-row .test-result.err{color:var(--bad)}
-button.secondary{background:#fff;border:1px solid var(--line);color:var(--ink)}
-button.secondary:hover:not(:disabled){background:var(--soft)}
+.pages-wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,460px);gap:24px;align-items:start}
+table.pages th{position:sticky;top:49px;background:#fff}
+table.pages td{padding:6px 8px}
+table.pages tr[aria-selected=true]{background:rgba(255,241,168,.5);box-shadow:inset 3px 0 0 var(--ink)}
+.th{width:64px;height:84px;padding:0;border:0;border-radius:4px;background:var(--soft);display:grid;place-items:center;overflow:hidden}
+.th img{max-width:100%;max-height:100%;display:block}
+.pv{position:sticky;top:64px}
+.pv .empty{background:var(--soft);border-radius:8px;padding:60px 20px}
+.pv .frame{aspect-ratio:3/4}
+.details{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
+dl.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:10px 0 0;font-size:14px}
+dl.facts dt{color:var(--text)}
+dl.facts dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+ol.hist{margin:8px 0 0;padding-left:22px;font-size:13px;max-height:360px;overflow:auto}
+/* station */
+.station{display:grid;grid-template-columns:200px minmax(0,1fr);gap:32px;align-items:start}
+.station nav{position:sticky;top:70px;display:grid;gap:2px;font-size:14px}
+.station nav a{text-decoration:none;padding:6px 10px;border-radius:6px;color:var(--ink)}
+.station nav a:hover{background:var(--soft)}
+.station section{padding-bottom:26px;margin-bottom:26px;border-bottom:1px solid var(--line)}
+.station section > p{margin:4px 0 14px;max-width:70ch}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;max-width:900px}
+.camcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.camcard{border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:10px;align-content:start}
+.camcard header{display:flex;justify-content:space-between;align-items:center}
+.camcard .status{display:flex;gap:6px;align-items:center;font-size:13px}
+.camcard img{width:100%;border-radius:6px;background:var(--soft);display:block}
+.found{margin-top:12px;font-size:14px}
+.found li{margin:4px 0}
+.savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line2);padding:12px 0;display:flex;gap:14px;align-items:center;margin-top:-10px}
+@media (max-width:980px){.books,.pages-wrap,.details,.station{grid-template-columns:1fr}.viewers{grid-template-columns:1fr}.station nav{display:none}.steps{flex-wrap:wrap}}
 </style>
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="#" id="home"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
-  <span class="muted" id="where"></span>
+  <a class="brand" href="#/"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
+  <nav class="nav" aria-label="Main">
+    <a href="#/" id="nav-books">Books</a>
+    <a href="#/station" id="nav-station">Station</a>
+  </nav>
   <span class="spacer"></span>
-  <span id="cams" aria-live="polite"></span>
-  <label class="cam" style="margin-left:14px">Backend
-    <select id="backendSel" style="margin-left:6px;padding:4px 8px;border-radius:4px;border:1px solid var(--line);background:#fff">
-      <option value="simulated">Simulated</option>
-      <option value="gphoto2">gphoto2 (real cameras)</option>
-    </select>
-  </label>
+  <a class="cams" id="cams" href="#/station/cameras" title="Camera status. Set cameras up on the Station page." aria-live="polite"></a>
 </header>
-
-<!-- Camera calibration modal -->
-<div id="camModal" class="modal" hidden>
-  <div class="modal-box">
-    <h2>Camera Calibration</h2>
-    <p class="muted">Assign each detected camera to a role. Click <b>Test</b> to verify.</p>
-    <div id="camSetup" class="cam-setup"></div>
-    <div class="controls" style="margin-top:16px;justify-content:flex-end">
-      <button id="camCancel" class="secondary">Cancel</button>
-      <button id="camSave" class="primary" disabled>Save & Continue</button>
-    </div>
-  </div>
-</div>
-
 <main id="view"></main>
-
-  <!-- Global Station Settings Panel -->
-  <details class="settings-panel" id="globalSettings">
-    <summary>Station Settings (cameras, capture, packaging)</summary>
-    <div class="settings-content" id="globalSettingsContent"></div>
-  </details>
-
 <footer class="site">OpenScribe, built for <a href="https://archive.org/details/ServantsOfKnowledge">Servants of Knowledge</a>. Packages go to Repub.</footer>
 
 <script>
 const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const STATE = {scribing:'Scribing', identifier_assigned:'Ready to shoot', ready_for_packaging:'Ready to package',
+const STATE = {identifier_assigned:'Ready to shoot', scribing:'Scribing', ready_for_packaging:'Ready to package',
   packaging:'Packaging', packaging_completed:'Packaged', upload_queued:'Queued for Repub'};
 const PT_VAR = {Normal:'--t-normal', Cover:'--t-cover', Title:'--t-title', Index:'--t-index',
   Foldout:'--t-foldout', Map:'--t-map', Insert:'--t-insert'};
-const CARD_BG = 'conic-gradient(#735244 0 25%,#627a9d 0 50%,#576c43 0 75%,#d67e2c 0)';
 const SIDE = {left:'Left', right:'Right', insert:'Insert'};
+const ROLE_HINT = {left:'Shoots the left page of each spread', right:'Shoots the right page of each spread', insert:'Folios, foldouts and maps. Each shot takes the next leaf number.'};
+const BACKEND = {simulated:'Simulated (no hardware)', gphoto2:'gphoto2 over USB', ptp:'PTP (USB or network)', http:'HTTP snapshot URL', v4l2:'Video device (v4l2)'};
+const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:port for PTP/IP', http:'http://camera/snapshot.jpg', v4l2:'/dev/video0'};
+const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];
 let cfg = null, item = null, busy = false, message = {text:'', err:false};
-let sel = null;              // selected leaf number
-let shown = [];              // leaves shown in the capture view
-let tab = 'capture';         // 'capture' or 'pages'
-let mag = localStorage.mag || '1';            // '1' = 100%, '2' = 200%, 'off'
+let sel = null, shown = [], tab = 'capture', jp2Timer = null;
+let mag = localStorage.mag || '1';
 let showShots = localStorage.showShots !== '0';
 
 async function api(method, url, body) {
   const res = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed (' + res.status + ')');
+  if (!res.ok) {
+    const d = data.detail;
+    throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? d.map(x => x.msg).join('; ') : 'Request failed (' + res.status + ')');
+  }
   return data;
 }
 function say(text, err = false) { message = {text, err}; const el = $('#msg'); if (el) { el.textContent = text; el.className = 'msg' + (err ? ' err' : ''); } }
+const sw = t => t === 'Color Card' ? '<i class="sw card"></i>' : `<i class="sw" style="--c:var(${PT_VAR[t] || '--t-normal'})"></i>`;
+const options = (list, cur, label = x => x) => list.map(v => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(label(v))}</option>`).join('');
 
-function renderCams() {
-  $('#cams').innerHTML = cfg.cameras.map(c => `<span class="cam" title="${esc(c.model)} ${esc(c.port)} ${esc(c.detail)}"><i class="dot ${c.ok ? 'ok' : ''}"></i>${esc(c.role)}</span>`).join('')
-    + `<span class="cam muted">${esc(cfg.backend)} cameras</span>`;
+function renderCams(status) {
+  if (status) cfg.cameras = status;
+  $('#cams').innerHTML = cfg.cameras.map(c => `<span class="cam" title="${esc(c.model || '')} ${esc(c.port || '')} ${esc(c.detail || '')}"><i class="dot ${c.ok ? 'ok' : ''}"></i>${esc(SIDE[c.role] || c.role)}</span>`).join('');
+}
+function setNav(page) {
+  $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
+  $('#nav-station').toggleAttribute('aria-current', page === 'station'); if (page === 'station') $('#nav-station').setAttribute('aria-current', 'page');
 }
 
-/* ---------- items ---------- */
-async function showItems() {
-  item = null; sel = null; shown = []; location.hash = ''; message = {text:'', err:false};
-  $('#where').textContent = '';
+/* ---------- routing: #/  #/station[/section]  #/book/<id>[/capture|pages|details] ---------- */
+async function route() {
+  clearInterval(jp2Timer);
+  const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  try {
+    if (parts[0] === 'station') { setNav('station'); await showStation(parts[1]); }
+    else if (parts[0] === 'book' && parts[1]) { setNav('books'); await openBook(parts[1], parts[2] || 'capture'); }
+    else { setNav('books'); await showBooks(); }
+  } catch (err) { $('#view').innerHTML = `<p class="notice err">${esc(err.message)}</p><p><a href="#/">Back to books</a></p>`; }
+}
+window.addEventListener('hashchange', route);
+
+/* ---------- books ---------- */
+async function showBooks() {
+  item = null; sel = null; shown = []; message = {text:'', err:false};
   const items = await api('GET', '/api/items');
-  const opts = cfg.collection_sets.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
-  $('#view').innerHTML = `<div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><h1>SOK OpenScribe</h1><p>Capture, check and package books for Repub.</p></div><div class="items">
-    <section><h2>Items</h2>
-      <table><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Leaves</th></tr></thead><tbody>
-      ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td>${esc(i.identifier)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span></td><td class="num">${i.leaf_count}</td></tr>`).join('')}
-      </tbody></table>
-      ${items.length ? '' : '<p class="empty">No items yet. Describe the first book on the right to start capturing.</p>'}
-    </section>
-    <div class="items-bottom">
-      <form class="new" id="new"><h2>New item</h2>
-        <label>Identifier<input name="identifier" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" placeholder="rkas.1265.religiouslifeofi0000jnfa"></label>
-        <label>Title<input name="title" required></label>
-        <label>Creator<input name="creator"></label>
-        <label>Language<input name="language" value="Eng"></label>
-        <label>Collection set<select name="collection_set">${opts}</select></label>
-        <label>Page progression<select name="page_progression"><option value="lr">Left to right</option><option value="rl">Right to left</option></select></label>
-        <label>Operator<input name="operator" value="${esc(localStorage.operator || '')}"></label>
+  const d = cfg.book_defaults;
+  const sets = cfg.collection_sets.map(c => c.name);
+  $('#view').innerHTML = `<div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>SOK OpenScribe</h1><p>Capture, check and package books for Repub. Station <b class="ident">${esc(cfg.station.scanner)}</b>.</p></div></div>
+    <div class="books">
+      <section>
+        <div class="books-head"><h2>Books <span class="muted num small">${items.length}</span></h2>${items.length > 6 ? '<input id="filter" type="search" placeholder="Filter by identifier or title" aria-label="Filter books">' : ''}</div>
+        <table class="list"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Leaves</th><th>Collection set</th></tr></thead><tbody>
+        ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-text="${esc((i.identifier + ' ' + i.title).toLowerCase())}"><td class="ident">${esc(i.identifier)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span></td><td class="num">${i.leaf_count}</td><td class="small">${esc(i.collection_set)}</td></tr>`).join('')}
+        </tbody></table>
+        ${items.length ? '' : '<p class="empty">No books yet. Describe the first book on the right to start capturing.</p>'}
+      </section>
+      <form class="panel grid" id="new"><h2>New book</h2>
+        <label class="f">Identifier<input name="identifier" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" placeholder="rkas.1265.religiouslifeofi0000jnfa" autocomplete="off"></label>
+        <label class="f">Title<input name="title" required></label>
+        <label class="f">Creator<input name="creator"></label>
+        <div class="two"><label class="f">Language<input name="language" value="${esc(d.language)}"></label>
+          <label class="f">Page progression<select name="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
+        <label class="f">Collection set<select name="collection_set">${options(sets, d.collection_set)}</select></label>
+        <label class="f">Operator<input name="operator" value="${esc(localStorage.operator || '')}"></label>
+        <details class="more"><summary>More details (optional)</summary><div class="grid" style="display:grid;gap:12px">
+          <div class="two"><label class="f">Publisher<input name="publisher"></label><label class="f">Date<input name="date" placeholder="1921"></label></div>
+          <div class="two"><label class="f">Volume<input name="volume"></label><label class="f">ISBN or ISSN<input name="isbn"></label></div>
+          <label class="f">PPI<input name="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"><span class="hint">Station default ${esc(d.ppi)}. Change only if this book is shot differently.</span></label>
+          <label class="f">Notes<textarea name="notes" rows="2"></textarea></label></div></details>
         <button class="primary" type="submit">Start capturing</button>
+        <p class="small muted" style="margin:0">Defaults come from the <a href="#/station/defaults">Station page</a>.</p>
         <div id="msg" class="msg" role="status"></div>
       </form>
-      <details class="settings-panel" id="stationSettings">
-        <summary>Station Settings (cameras, capture, packaging)</summary>
-        <div class="settings-content" id="settingsContent"></div>
-      </details>
-    </div></div>`;
-  document.querySelectorAll('tr.row').forEach(r => {
-    const go = () => openItem(r.dataset.id);
+    </div>`;
+  $$('tr.row').forEach(r => {
+    const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
     r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
   });
+  const filter = $('#filter');
+  if (filter) filter.oninput = () => { const q = filter.value.trim().toLowerCase(); $$('tr.row').forEach(r => r.hidden = q && !r.dataset.text.includes(q)); };
   $('#new').onsubmit = async e => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
+    body.ppi = body.ppi ? +body.ppi : null;
     localStorage.operator = body.operator;
-    try { const made = await api('POST', '/api/items', body); openItem(made.identifier); }
+    try { const made = await api('POST', '/api/items', body); location.hash = '#/book/' + encodeURIComponent(made.identifier); }
     catch (err) { say(err.message, true); }
   };
 }
 
-/* ---------- item ---------- */
+/* ---------- book ---------- */
 const base = () => '/api/items/' + encodeURIComponent(item.identifier);
 const leafBy = n => item.leaves.find(l => l.leaf_number === n);
 const isOpen = () => ['identifier_assigned', 'scribing'].includes(item.state);
 const reviewing = () => isOpen() || item.state === 'ready_for_packaging';
-const ver = l => `v=${l.retakes}-${Math.round(l.captured_at)}`;
+const ver = l => `v=${l.retakes}-${Math.round(l.captured_at)}-${l.rotate_degree}`;
 const previewUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?${ver(l)}`;
 const smallUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?size=small&${ver(l)}`;
-const fullUrl = l => `${base()}/leaves/${l.leaf_number}/image?rotate=${l.rotate_degree}&${ver(l)}`;
+const fullUrl = l => `${base()}/leaves/${l.leaf_number}/image?${ver(l)}`;
 
-async function openItem(id) {
-  location.hash = id; item = await api('GET', '/api/items/' + encodeURIComponent(id));
-  sel = null; tab = 'capture'; message = {text:'', err:false};
-  const pair = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean);
-  shown = pair.map(l => l.leaf_number); render();
-}
-async function reload() { item = await api('GET', '/api/items/' + encodeURIComponent(item.identifier)); render(); }
-
-function frame(l) {
-  return `<div class="frame ${mag === 'off' ? 'nomag' : ''}" data-full="${fullUrl(l)}"><img alt="Leaf ${l.leaf_number}, ${esc(l.side)} camera" src="${previewUrl(l)}" draggable="false"></div>`;
-}
-function shot(l) {
-  return `<figure>${frame(l)}<figcaption><span>${SIDE[l.side]}</span><span class="num">leaf ${l.leaf_number}, ${esc(l.page_type)}</span></figcaption></figure>`;
-}
-function tile(l) {
-  const card = l.page_type === 'Color Card';
-  const style = card ? '' : `style="--c:var(${PT_VAR[l.page_type] || '--t-normal'})"`;
-  return `<button class="tile" data-n="${l.leaf_number}" aria-pressed="${sel === l.leaf_number}" title="Leaf ${l.leaf_number}, ${esc(l.page_type)}, ${esc(l.side)}">
-    <span class="patch ${card ? 'card' : ''}" ${style}>${l.retakes ? '<i class="redo" title="Retaken"></i>' : ''}</span><span class="n num">${l.leaf_number}</span></button>`;
-}
-/* list thumbnails are turned by the leaf's rotation so pages read upright (the 3:2 frame is 96x64, or 72x48 unturned) */
-function thumbImg(x) {
-  const quarter = Math.abs(x.rotate_degree) % 180 === 90, w = quarter ? 96 : 72, hgt = quarter ? 64 : 48;
-  return `<img loading="lazy" alt="" src="${smallUrl(x)}" style="width:${w}px;height:${hgt}px;margin:-${hgt / 2}px 0 0 -${w / 2}px;transform:rotate(${x.rotate_degree}deg)">`;
-}
-const typeOptions = cur => cfg.page_types.map(t => `<option ${cur === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
-const rotOptions = cur => cfg.rotations.map(r => `<option value="${r}" ${cur === r ? 'selected' : ''}>${r}°</option>`).join('');
-
-function captureTab() {
-  const l = sel !== null ? leafBy(sel) : null;
-  const legend = cfg.page_types.map((t, i) => `<span><i style="${t === 'Color Card' ? 'background:' + CARD_BG : '--c:var(' + PT_VAR[t] + ')'}"></i>${esc(t)}<kbd>${i + 1}</kbd></span>`).join('');
-  const leaves = shown.map(leafBy).filter(Boolean);
-  const magSeg = `<span class="seg" role="group" aria-label="Magnifier">${[['1','100%'],['2','200%'],['off','Off']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span>`;
-  const shotsToggle = `<button id="toggleShots" aria-pressed="${showShots}">${showShots ? 'Hide latest shots' : 'Show latest shots'}</button>`;
-  let viewers = '';
-  if (showShots) {
-    viewers = leaves.length
-      ? `<div class="viewers full">${leaves.map(shot).join('')}</div>`
-      : `<div class="viewers full"><p class="none">Nothing shot yet. The first spread is the color card on the left and the cover on the right.</p></div>`;
+async function openBook(id, which) {
+  const switching = !item || item.identifier !== id;
+  item = await api('GET', '/api/items/' + encodeURIComponent(id));
+  tab = ['capture', 'pages', 'details'].includes(which) ? which : 'capture';
+  if (switching) {
+    sel = null; message = {text:'', err:false};
+    shown = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean).map(l => l.leaf_number);
   }
-  let controls = '';
-  if (isOpen()) controls = `<button class="primary big" id="shoot" ${busy ? 'disabled' : ''}>Shoot spread<kbd>Space</kbd></button>
-      <button id="insert" ${busy || item.leaves.length < 2 ? 'disabled' : ''}>Shoot insert<kbd>I</kbd></button>`;
-  else controls = `<span class="muted">Capture is closed. Retake or retype leaves on this tab or the Pages tab before packaging.</span>`;
-  return `<div style="display:flex;flex-direction:column;height:100%">
-      <div class="tools"><span>Latest shots</span>${shotsToggle}<span>Magnifier</span>${magSeg}<span>Hover a shot to check sharpness at full resolution.</span></div>
-      ${viewers}
-      <div class="controls">${controls}</div>
-      <div id="msg" class="msg ${message.err ? 'err' : ''}" role="status">${esc(message.text)}</div>
-      <div class="legend">${legend}</div>
-      ${l ? inspector(l) : ''}
-    </div>`;
+  render();
+  watchJp2();
 }
-function inspector(l) {
-  return `<div class="inspector"><strong class="num">Leaf ${l.leaf_number}</strong>
-    <label class="f">Page type<select class="f" id="ptype" ${reviewing() ? '' : 'disabled'}>${typeOptions(l.page_type)}</select></label>
-    <label class="f">Rotation<select class="f" id="rot" ${reviewing() ? '' : 'disabled'}>${rotOptions(l.rotate_degree)}</select></label>
-    <button id="retake" ${reviewing() && !busy ? '' : 'disabled'}>Retake leaf<kbd>R</kbd></button>
-    <span class="facts num">${esc(l.side)} camera, ${l.camera_time.toFixed(2)} s, ${l.retakes} retake${l.retakes === 1 ? '' : 's'}</span></div>`;
+async function reload() { item = await api('GET', base()); render(); watchJp2(); }
+function watchJp2() {
+  clearInterval(jp2Timer);
+  if (!item || !item.jp2.background || item.jp2.ready >= item.jp2.total || !reviewing()) return;
+  jp2Timer = setInterval(async () => {
+    if (!item) return clearInterval(jp2Timer);
+    try { const fresh = await api('GET', base()); item.jp2 = fresh.jp2; const el = $('#jp2'); if (el) el.innerHTML = jp2Text(); if (item.jp2.ready >= item.jp2.total) clearInterval(jp2Timer); } catch (e) { clearInterval(jp2Timer); }
+  }, 2000);
 }
+const jp2Text = () => item.jp2.background
+  ? (item.jp2.ready >= item.jp2.total ? `All ${item.jp2.total} leaves converted to JP2` : `Converting to JP2 in the background: <b class="num">${item.jp2.ready}</b> of <span class="num">${item.jp2.total}</span>`)
+  : 'JP2 conversion runs at packaging (background conversion is off on the Station page)';
 
-function pagesTab() {
-  const l = sel !== null ? leafBy(sel) : null;
-  const rows = item.leaves.map(x => `<tr data-n="${x.leaf_number}" aria-selected="${sel === x.leaf_number}">
-      <td><button class="th" data-n="${x.leaf_number}" aria-label="Preview leaf ${x.leaf_number}">${thumbImg(x)}</button></td>
-      <td class="num n">${x.leaf_number}</td><td>${esc(SIDE[x.side])}</td>
-      <td><span class="sw" style="${x.page_type === 'Color Card' ? 'background:' + CARD_BG : '--c:var(' + PT_VAR[x.page_type] + ')'}"></span><select data-edit="page_type" data-n="${x.leaf_number}" aria-label="Page type for leaf ${x.leaf_number}" ${reviewing() ? '' : 'disabled'}>${typeOptions(x.page_type)}</select></td>
-      <td><select data-edit="rotate_degree" data-n="${x.leaf_number}" aria-label="Rotation for leaf ${x.leaf_number}" ${reviewing() ? '' : 'disabled'}>${rotOptions(x.rotate_degree)}</select></td>
-      <td class="num">${x.retakes}</td><td class="num">${x.camera_time.toFixed(2)} s</td>
-      <td><button data-retake="${x.leaf_number}" ${reviewing() && !busy ? '' : 'disabled'}>Retake</button></td></tr>`).join('');
-  return `<div id="msg" class="msg ${message.err ? 'err' : ''}" role="status">${esc(message.text)}</div>
-    <div class="pages"><div class="pages-wrap">
-      <div><table><thead><tr><th>Page</th><th>Leaf</th><th>Camera</th><th>Page type</th><th>Rotation</th><th>Retakes</th><th>Shot in</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-        ${item.leaves.length ? '' : '<p class="muted">No pages yet. Shoot the first spread on the Capture tab.</p>'}</div>
-      <aside class="pv">${l ? `${frame(l)}<div class="tools" style="margin-top:8px"><span>Magnifier</span><span class="seg">${[['1','100%'],['2','200%'],['off','Off']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span></div><div class="facts num">Leaf ${l.leaf_number}, ${esc(l.page_type)}, ${esc(l.side)} camera</div>`
-        : '<p class="empty">Select a page to preview it here. Previews load only on this list.</p>'}</aside>
-    </div></div>`;
+function steps() {
+  const i = BOOK_STATES.indexOf(item.state);
+  const at = item.state === 'upload_queued' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
+  const list = [
+    ['Capture', 'Shoot spreads and inserts'],
+    ['Review', 'Check, retype, retake'],
+    ['Package', 'JP2, scandata, metadata'],
+    ['Send to Repub', item.state === 'upload_queued' ? 'Queued' : 'Hand off the package']];
+  let action = '';
+  if (isOpen()) action = `<button class="primary" id="finish" ${busy || item.leaves.length < 4 ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks">Finish capture</button>`;
+  else if (item.state === 'ready_for_packaging') action = `<button id="reopen" ${busy ? 'disabled' : ''}>Reopen capture</button><button class="primary" id="package" ${busy ? 'disabled' : ''}>Package</button>`;
+  else if (item.state === 'packaging_completed') action = `<button id="reopen" ${busy ? 'disabled' : ''}>Reopen capture</button><button class="primary" id="push" ${busy ? 'disabled' : ''}>Send to Repub</button>`;
+  else if (item.state === 'upload_queued') action = `<span class="small">Package is in the outbox</span>`;
+  return `<div class="steps" role="list">${list.map(([t, s], k) => `<div class="step ${k + 1 < at ? 'done' : ''} ${k + 1 === at ? 'now' : ''}" role="listitem" ${k + 1 === at ? 'aria-current="step"' : ''}><b>${k + 1 < at ? '✓' : k + 1}</b><span>${t}<small>${s}</small></span></div>`).join('')}<div class="stage">${action}</div></div>`;
 }
-
-function settingsTab() {
-  const camCfg = cfg?.cameras || {};
-  const roles = ['left', 'right', 'insert'];
-  const backends = cfg?.camera_backends || ['simulated', 'gphoto2', 'ptp', 'http', 'v4l2'];
-  const backendOpts = backends.map(b => `<option value="${b}">${b}</option>`).join('');
-  
-  function cameraCard(role) {
-    const c = camCfg[role] || {backend: 'simulated', port: '', rotation: 0, ptp_ip: false, http_auth: null, width: 6000, height: 4000};
-    return `
-      <details class="cam-config" open>
-        <summary><strong>${role.charAt(0).toUpperCase()+role.slice(1)} Camera</strong></summary>
-        <div class="cam-fields">
-          <label>Backend
-            <select data-role="${role}" data-field="backend">${backendOpts}</select>
-          </label>
-          <label>Port / URL / Device
-            <input type="text" data-role="${role}" data-field="port" value="${esc(c.port || '')}" placeholder="usb:001,008 or http://... or /dev/video0">
-          </label>
-          <label>Rotation
-            <select data-role="${role}" data-field="rotation">${cfg.rotations.map(r => `<option value="${r}" ${c.rotation === r ? 'selected' : ''}>${r}°</option>`).join('')}</select>
-          </label>
-          <label class="inline">
-            <input type="checkbox" data-role="${role}" data-field="ptp_ip" ${c.ptp_ip ? 'checked' : ''}> PTP/IP (network)
-          </label>
-          <label>HTTP Auth (user:pass)
-            <input type="text" data-role="${role}" data-field="http_auth" value="${esc((c.http_auth||[]).join(':'))}" placeholder="username:password">
-          </label>
-          <label>Width
-            <input type="number" data-role="${role}" data-field="width" value="${c.width || 6000}" min="640" max="12000">
-          </label>
-          <label>Height
-            <input type="number" data-role="${role}" data-field="height" value="${c.height || 4000}" min="480" max="12000">
-          </label>
-          <button class="test-cam-btn" data-role="${role}">Test Capture</button>
-          <span class="test-result" data-role="${role}"></span>
-        </div>
-      </details>
-    `;
-  }
-  
-  return `
-    <div class="settings-page">
-      <h3>General</h3>
-      <div class="settings-grid">
-        <label>Scanner<input id="s-scanner" value="${esc(cfg?.scanner || '')}"></label>
-        <label>Scanning Center<input id="s-scanning_center" value="${esc(cfg?.scanning_center || '')}"></label>
-        <label>Software<input id="s-software" value="${esc(cfg?.software || '')}"></label>
-        <label>PPI<input id="s-ppi" type="number" value="${cfg?.ppi || 360}"></label>
-        <label>JP2 Ratio<input id="s-jp2_ratio" type="number" step="0.1" value="${cfg?.jp2_ratio || 30}"></label>
-        <label>JP2 Workers<input id="s-jp2_workers" type="number" value="${cfg?.jp2_workers || 0}"></label>
-        <label>Sim Size W<input id="s-sim_w" type="number" value="${(cfg?.sim_size || [1500,1000])[0]}"></label>
-        <label>Sim Size H<input id="s-sim_h" type="number" value="${(cfg?.sim_size || [1500,1000])[1]}"></label>
-        <label class="inline"><input type="checkbox" id="s-auto_first" ${cfg?.auto_assert_first ? 'checked' : ''}> Auto-assert first spread</label>
-        <label class="inline"><input type="checkbox" id="s-auto_last" ${cfg?.auto_assert_last ? 'checked' : ''}> Auto-assert last spread</label>
-        <label class="inline"><input type="checkbox" id="s-omit_first" ${cfg?.omit_orig_name_on_first_leaf ? 'checked' : ''}> Omit orig name on leaf 0</label>
-      </div>
-      
-      <h3 style="margin-top:24px">Cameras</h3>
-      <div class="cam-configs">
-        ${roles.map(cameraCard).join('')}
-      </div>
-      
-      <div class="controls" style="margin-top:16px">
-        <button class="primary" id="saveSettings">Save Settings</button>
-        <button id="detectCameras">Detect Cameras</button>
-      </div>
-      <div id="settingsMsg" class="msg"></div>
-    </div>
-  `;
+function qcNotice() {
+  if (!item.leaves.length || item.state === 'upload_queued') return '';
+  const {errors, warnings} = item.qc;
+  const relevant = isOpen() ? errors.filter(e => !/at least two spreads|last spread/.test(e)) : errors;
+  return (relevant.length ? `<div class="notice err"><b>Fix before packaging</b><ul>${relevant.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '')
+    + (warnings.length ? `<div class="notice warn"><b>Check</b><ul>${warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '');
 }
 
 function render() {
-  $('#where').textContent = item.identifier;
-  let stage = '';
-  if (isOpen()) stage = `<button id="finish" ${busy || item.leaves.length < 4 ? 'disabled' : ''}>Finish capture</button>`;
-  else if (item.state === 'ready_for_packaging') stage = `<button class="primary" id="package" ${busy ? 'disabled' : ''}>Package</button>`;
-  else if (item.state === 'packaging_completed') stage = `<button class="primary" id="push" ${busy ? 'disabled' : ''}>Queue for Repub</button>`;
-  
-  // State transition controls
-  const transitions = {
-    'identifier_assigned': ['scribing'],
-    'scribing': ['ready_for_packaging', 'identifier_assigned'],
-    'ready_for_packaging': ['scribing', 'packaging', 'identifier_assigned'],
-    'packaging': ['ready_for_packaging', 'packaging_completed'],
-    'packaging_completed': ['scribing', 'upload_queued', 'ready_for_packaging'],
-    'upload_queued': ['packaging_completed'],
-  };
-  const allowed = transitions[item.state] || [];
-  let stateControls = '';
-  if (allowed.length && !busy) {
-    stateControls = `<div class="state-controls" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-      <span class="muted" style="align-self:center">Change state:</span>
-      ${allowed.map(s => `<button id="state-${s}" class="${s === 'identifier_assigned' || s === 'scribing' ? '' : 'primary'}">${s.replace(/_/g, ' ')}</button>`).join('')}
-    </div>`;
-  }
-  
-  $('#view').innerHTML = `<div class="top"><button id="back">All items</button><h2>${esc(item.title)}</h2><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span><span class="muted num">${item.leaves.length} leaves</span><span class="spacer"></span>${stage}</div>
-    <div class="tabs" role="tablist">
-      <button role="tab" id="t-capture" aria-selected="${tab === 'capture'}">Capture</button>
-      <button role="tab" id="t-pages" aria-selected="${tab === 'pages'}">Pages <span class="num muted">${item.leaves.length}</span></button>
-      <button role="tab" id="t-station-settings" aria-selected="${tab === 'station-settings'}">Station Settings</button>
-    </div>
-    ${stateControls}
-    ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : tab === 'station-settings' ? stationSettingsTab() : ''}
-    <details id="hist"><summary>Status history</summary><ol id="histlist"></ol></details>`;
-  bindAll();
+  const tabs = [['capture', 'Capture'], ['pages', `Pages <span class="num muted">${item.leaves.length}</span>`], ['details', 'Details']];
+  $('#view').innerHTML = `<div class="book-top"><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span><span class="ident muted">${esc(item.identifier)}</span></div>
+    ${steps()}
+    <div id="msg" class="msg ${message.err ? 'err' : ''}" role="status">${esc(message.text)}</div>
+    ${qcNotice()}
+    <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
+    ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : detailsTab()}`;
+  bindBook();
 }
 
-function bindAll() {
+/* capture tab */
+function frame(l) {
+  return `<div class="frame ${mag === 'off' ? 'nomag' : ''}" data-full="${fullUrl(l)}"><img alt="Leaf ${l.leaf_number}, ${esc(l.side)} camera" src="${previewUrl(l)}" draggable="false"></div>`;
+}
+function tile(l) {
+  const card = l.page_type === 'Color Card';
+  return `<button class="tile" data-n="${l.leaf_number}" aria-pressed="${sel === l.leaf_number}" title="Leaf ${l.leaf_number}, ${esc(l.page_type)}, ${esc(SIDE[l.side])} camera">
+    <span class="patch ${card ? 'card' : ''}" ${card ? '' : `style="--c:var(${PT_VAR[l.page_type] || '--t-normal'})"`}>${l.retakes ? '<i class="redo" title="Retaken"></i>' : ''}${l.side === 'insert' ? '<i class="ins">I</i>' : ''}</span><span class="n num">${l.leaf_number}</span></button>`;
+}
+const magSeg = () => `<span class="seg" role="group" aria-label="Magnifier">${[['1','100%'],['2','200%'],['off','Off']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span>`;
+function captureTab() {
+  const l = sel !== null ? leafBy(sel) : null;
+  const leaves = shown.map(leafBy).filter(Boolean);
+  let viewers = '';
+  if (showShots) viewers = leaves.length
+    ? `<div class="viewers ${leaves.length === 1 ? 'one' : ''}">${leaves.map(x => `<figure>${frame(x)}<figcaption><span>${SIDE[x.side]}</span><span class="num">leaf ${x.leaf_number}, ${esc(x.page_type)}</span></figcaption></figure>`).join('')}</div>`
+    : `<div class="viewers"><p class="none">Nothing shot yet. The first spread is the color card on the left and the cover on the right; they are typed automatically.</p></div>`;
+  const controls = isOpen()
+    ? `<button class="primary big" id="shoot" ${busy ? 'disabled' : ''}>Shoot spread<kbd>Space</kbd></button>
+       <button id="insert" ${busy || item.leaves.length < 2 ? 'disabled' : ''} title="Fires the insert camera only">Shoot insert<kbd>I</kbd></button>`
+    : reviewing() ? `<span class="small">Capture is finished. You can still retake or retype leaves before packaging, or reopen capture to shoot more.</span>`
+    : `<span class="small">The book is packaged. Reopen capture to change anything.</span>`;
+  return `<div class="tools"><button id="toggleShots" aria-pressed="${showShots}">${showShots ? 'Hide latest shots' : 'Show latest shots'}</button><span>Magnifier</span>${magSeg()}<span>Hover a shot to check sharpness at full resolution. Z switches zoom.</span></div>
+    ${viewers}
+    <div class="controls">${controls}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
+    <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted small" style="padding:18px">No leaves yet.</span>'}</div>
+    <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small">Arrows move, R retakes the selected leaf</span></div>
+    ${l ? inspector(l) : ''}`;
+}
+function inspector(l) {
+  const can = reviewing();
+  return `<div class="inspector"><strong class="num">Leaf ${l.leaf_number}</strong>
+    <label class="f">Page type<select id="ptype" ${can ? '' : 'disabled'}>${options(cfg.page_types, l.page_type)}</select></label>
+    <label class="f">Rotation<select id="rot" ${can ? '' : 'disabled'}>${options(cfg.rotations, l.rotate_degree, r => r + '°')}</select></label>
+    <button id="retake" ${can && !busy ? '' : 'disabled'}>Retake leaf<kbd>R</kbd></button>
+    <span class="small num">${esc(SIDE[l.side])} camera, ${l.camera_time.toFixed(2)} s, ${l.retakes} retake${l.retakes === 1 ? '' : 's'}</span></div>`;
+}
+
+/* pages tab */
+function pagesTab() {
+  const l = sel !== null ? leafBy(sel) : null, can = reviewing();
+  const rows = item.leaves.map(x => `<tr data-n="${x.leaf_number}" aria-selected="${sel === x.leaf_number}">
+      <td><button class="th" data-n="${x.leaf_number}" aria-label="Preview leaf ${x.leaf_number}"><img loading="lazy" alt="" src="${smallUrl(x)}"></button></td>
+      <td class="num ident">${x.leaf_number}</td><td>${esc(SIDE[x.side])}</td>
+      <td><span style="display:inline-flex;gap:6px;align-items:center">${sw(x.page_type)}<select data-edit="page_type" data-n="${x.leaf_number}" aria-label="Page type for leaf ${x.leaf_number}" ${can ? '' : 'disabled'}>${options(cfg.page_types, x.page_type)}</select></span></td>
+      <td><select data-edit="rotate_degree" data-n="${x.leaf_number}" aria-label="Rotation for leaf ${x.leaf_number}" ${can ? '' : 'disabled'}>${options(cfg.rotations, x.rotate_degree, r => r + '°')}</select></td>
+      <td class="num">${x.retakes}</td><td class="num">${x.camera_time.toFixed(2)} s</td>
+      <td><button data-retake="${x.leaf_number}" ${can && !busy ? '' : 'disabled'}>Retake</button></td></tr>`).join('');
+  return `<div class="pages-wrap">
+      <div><table class="list pages"><thead><tr><th>Page</th><th>Leaf</th><th>Camera</th><th>Page type</th><th>Rotation</th><th>Retakes</th><th>Shot in</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+        ${item.leaves.length ? '' : '<p class="empty">No pages yet. Shoot the first spread on the Capture tab.</p>'}</div>
+      <aside class="pv">${l ? `${frame(l)}<div class="tools" style="margin-top:8px"><span>Magnifier</span>${magSeg()}</div><div class="small num">Leaf ${l.leaf_number}, ${esc(l.page_type)}, ${esc(SIDE[l.side])} camera, rotated ${l.rotate_degree}°</div>`
+        : '<p class="empty">Select a page to preview it here.</p>'}</aside>
+    </div>`;
+}
+
+/* details tab: everything that belongs to this book */
+function detailsTab() {
+  const can = reviewing(), cset = cfg.collection_sets.find(c => c.name === item.collection_set) || {};
+  const f = (name, label, attrs = '') => `<label class="f">${label}<input name="${name}" value="${esc(item[name])}" ${attrs} ${can ? '' : 'disabled'}></label>`;
+  return `<div class="details">
+    <form class="panel grid" id="book">
+      <h2>Book details</h2>
+      ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
+      ${f('title', 'Title', 'required')}
+      ${f('creator', 'Creator')}
+      <div class="two">${f('language', 'Language')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
+      <label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options(cfg.collection_sets.map(c => c.name), item.collection_set)}</select></label>
+      <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
+      <div class="two">${f('volume', 'Volume')}${f('isbn', 'ISBN or ISSN')}</div>
+      <div class="two">${f('operator', 'Operator')}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
+      <label class="f">Notes<textarea name="notes" rows="3" ${can ? '' : 'disabled'}>${esc(item.notes)}</textarea></label>
+      ${can ? '<div><button class="primary" type="submit">Save book details</button></div>' : ''}
+    </form>
+    <aside>
+      <div class="panel"><h3>From the collection set</h3>
+        <dl class="facts"><dt>Collections</dt><dd>${esc((cset.collections || []).join(', '))}</dd><dt>Contributor</dt><dd>${esc(cset.contributor)}</dd><dt>Sponsor</dt><dd>${esc(cset.sponsor)}</dd><dt>Indexing</dt><dd>${cset.never_index ? 'Never index' : 'Indexed'}</dd></dl></div>
+      <div class="panel" style="margin-top:14px"><h3>From the station</h3>
+        <dl class="facts"><dt>Scanner</dt><dd>${esc(cfg.station.scanner)}</dd><dt>Scanning center</dt><dd>${esc(cfg.station.scanning_center)}</dd><dt>Software</dt><dd>${esc(cfg.station.software)}</dd></dl>
+        <p class="small" style="margin:10px 0 0">Written into the package when it is built. Change them on the <a href="#/station">Station page</a>.</p></div>
+      <div class="panel" style="margin-top:14px"><h3>Status history</h3><ol class="hist" id="histlist"><li>Loading…</li></ol></div>
+    </aside></div>`;
+}
+
+function bindBook() {
   const bind = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
-  $('#back').onclick = showItems;
-  bind('t-capture', () => { tab = 'capture'; message = {text:'', err:false}; render(); });
-  bind('t-pages', () => { tab = 'pages'; message = {text:'', err:false}; render(); });
-  bind('t-station-settings', () => { tab = 'station-settings'; message = {text:'', err:false}; render(); });
-  // State transition handlers
-  ['scribing', 'ready_for_packaging', 'packaging', 'packaging_completed', 'upload_queued'].forEach(s => {
-    bind(`state-${s}`, () => api('POST', `/api/items/${item.identifier}/state`, {state: s}).then(res => { cfg = res; render(); say(`State changed to ${s}`); }).catch(e => say(e.message, true)));
-  });
-  // Global station settings panel handler
-  const globalSettingsEl = $('#globalSettings');
-  if (globalSettingsEl) {
-    globalSettingsEl.onclick = async (e) => {
-      if (e.target.tagName === 'DETAILS') return; // allow details open/close
-      const msgEl = $('#settingsMsg'); // reuse msg el
-      msgEl.textContent = 'Loading…'; msgEl.className = 'msg';
-      try {
-        const res = await api('GET', '/api/settings');
-        const content = `
-          <div class="settings-grid">
-            <label>Scanner<input id="gs-scanner" value="${esc(res.scanner || '')}"></label>
-            <label>Scanning Center<input id="gs-scanning_center" value="${esc(res.scanning_center || '')}"></label>
-            <label>Software<input id="gs-software" value="${esc(res.software || '')}"></label>
-            <label>PPI<input id="gs-ppi" type="number" value="${res.ppi || 360}"></label>
-            <label>JP2 Ratio<input id="gs-jp2_ratio" type="number" step="0.1" value="${res.jp2_ratio || 30}"></label>
-            <label>JP2 Workers<input id="gs-jp2_workers" type="number" value="${res.jp2_workers || 0}"></label>
-            <label>Sim Size W<input id="gs-sim_w" type="number" value="${(res.sim_size || [1500,1000])[0]}"></label>
-            <label>Sim Size H<input id="gs-sim_h" type="number" value="${(res.sim_size || [1500,1000])[1]}"></label>
-            <label class="inline"><input type="checkbox" id="gs-auto_first" ${res.auto_assert_first ? 'checked' : ''}> Auto-assert first spread</label>
-            <label class="inline"><input type="checkbox" id="gs-auto_last" ${res.auto_assert_last ? 'checked' : ''}> Auto-assert last spread</label>
-            <label class="inline"><input type="checkbox" id="gs-omit_first" ${res.omit_orig_name_on_first_leaf ? 'checked' : ''}> Omit orig name on leaf 0</label>
-          </div>
-          <h3 style="margin-top:24px">Cameras</h3>
-          <div class="cam-configs">
-            ${['left', 'right', 'insert'].map(role => {
-              const c = res.cameras?.[role] || {backend: 'simulated', port: '', rotation: 0, ptp_ip: false, http_auth: null, width: 6000, height: 4000};
-              return `
-                <details class="cam-config" open>
-                  <summary><strong>${role.charAt(0).toUpperCase()+role.slice(1)} Camera</strong></summary>
-                  <div class="cam-fields">
-                    <label>Backend
-                      <select data-role="${role}" data-field="backend">
-                        <option value="simulated" ${c.backend === 'simulated' ? 'selected' : ''}>simulated</option>
-                        <option value="gphoto2" ${c.backend === 'gphoto2' ? 'selected' : ''}>gphoto2</option>
-                        <option value="ptp" ${c.backend === 'ptp' ? 'selected' : ''}>ptp (PTP/IP)</option>
-                        <option value="http" ${c.backend === 'http' ? 'selected' : ''}>http (IP camera)</option>
-                        <option value="v4l2" ${c.backend === 'v4l2' ? 'selected' : ''}>v4l2 (webcam)</option>
-                      </select>
-                    </label>
-                    <label>Port / URL / Device
-                      <input type="text" data-role="${role}" data-field="port" value="${esc(c.port || '')}" placeholder="usb:001,008 or http://... or /dev/video0">
-                    </label>
-                    <label>Rotation
-                      <select data-role="${role}" data-field="rotation">
-                        ${[-90, 0, 90, 180, 270].map(r => `<option value="${r}" ${c.rotation === r ? 'selected' : ''}>${r}°</option>`).join('')}
-                      </select>
-                    </label>
-                    <label class="inline">
-                      <input type="checkbox" data-role="${role}" data-field="ptp_ip" ${c.ptp_ip ? 'checked' : ''}> PTP/IP (network)
-                    </label>
-                    <label>HTTP Auth (user:pass)
-                      <input type="text" data-role="${role}" data-field="http_auth" value="${esc((c.http_auth||[]).join(':'))}" placeholder="username:password">
-                    </label>
-                    <label>Width
-                      <input type="number" data-role="${role}" data-field="width" value="${c.width || 6000}" min="640" max="12000">
-                    </label>
-                    <label>Height
-                      <input type="number" data-role="${role}" data-field="height" value="${c.height || 4000}" min="480" max="12000">
-                    </label>
-                    <button class="test-cam-btn" data-role="${role}">Test Capture</button>
-                    <span class="test-result" data-role="${role}"></span>
-                  </div>
-                </details>
-              `;
-            }).join('')}
-          </div>
-          <div class="controls" style="margin-top:16px">
-            <button class="primary" id="saveGlobalSettings">Save Settings</button>
-            <button id="detectGlobalCameras">Detect Cameras</button>
-          </div>
-          <div id="settingsMsg" class="msg"></div>
-        `;
-        $('#globalSettingsContent').innerHTML = content;
-        msgEl.textContent = 'Settings loaded';
-      } catch (e) {
-        $('#settingsMsg').textContent = e.message; $('#settingsMsg').className = 'msg err';
-      }
-    };
-  }
-  
-  // Save global settings
-  const saveGlobalEl = $('#saveGlobalSettings');
-  if (saveGlobalEl) {
-    saveGlobalEl.onclick = async () => {
-      const msgEl = $('#settingsMsg');
-      msgEl.textContent = 'Saving…'; msgEl.className = 'msg';
-      const body = {};
-      ['scanner', 'scanning_center', 'software', 'ppi', 'jp2_ratio', 'jp2_workers'].forEach(k => {
-        const el = $('#gs-' + k.replace('_', '-'));
-        if (el) body[k] = el.type === 'number' ? +el.value : el.value;
-      });
-      body.sim_size = [+$('#gs-sim_w').value, +$('#gs-sim_h').value];
-      body.auto_assert_first = $('#gs-auto_first').checked;
-      body.auto_assert_last = $('#gs-auto_last').checked;
-      body.omit_orig_name_on_first_leaf = $('#gs-omit_first').checked;
-      // Cameras
-      body.cameras = {};
-      ['left', 'right', 'insert'].forEach(role => {
-        const c = {};
-        document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
-          const field = el.dataset.field;
-          if (el.type === 'checkbox') c[field] = el.checked;
-          else if (el.type === 'number') c[field] = +el.value;
-          else c[field] = el.value;
-        });
-        if (c.http_auth) c.http_auth = c.http_auth.split(':');
-        body.cameras[role] = c;
-      });
-      try {
-        const res = await api('POST', '/api/settings', body);
-        cfg = res.settings;
-        render();
-        msgEl.textContent = 'Global settings saved';
-      } catch (e) {
-        msgEl.textContent = e.message; msgEl.className = 'msg err';
-      }
-    };
-  }
-  
-  // Detect cameras in global settings
-  const detectGlobalEl = $('#detectGlobalCameras');
-  if (detectGlobalEl) {
-    detectGlobalEl.onclick = async () => {
-      const msgEl = $('#settingsMsg');
-      msgEl.textContent = 'Detecting…'; msgEl.className = 'msg';
-      try {
-        const res = await api('GET', '/api/cameras/detect');
-        msgEl.textContent = `Found ${res.cameras.length} camera(s)`;
-        res.cameras.forEach((cam, i) => {
-          const role = ['left', 'right', 'insert'][i];
-          if (role) {
-            const sel = document.querySelector(`[data-role="${role}"][data-field="backend"]`);
-            const inp = document.querySelector(`[data-role="${role}"][data-field="port"]`);
-            if (sel && !sel.value) sel.value = cam.backend;
-            if (inp && !inp.value) inp.value = cam.port;
-          }
-        });
-      } catch (e) {
-        msgEl.textContent = e.message; msgEl.className = 'msg err';
-      }
-    };
-  }
-  
-  // Test camera buttons in global settings
-  document.querySelectorAll('.test-cam-btn').forEach(b => {
-    b.onclick = async () => {
-      const role = b.dataset.role;
-      const config = {};
-      document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
-        const field = el.dataset.field;
-        if (el.type === 'checkbox') config[field] = el.checked;
-        else if (el.type === 'number') config[field] = +el.value;
-        else config[field] = el.value;
-      });
-      if (config.http_auth) config.http_auth = config.http_auth.split(':');
-      
-      const resultEl = document.querySelector(`.test-result[data-role="${role}"]`);
-      b.disabled = true; b.textContent = 'Testing…';
-      resultEl.textContent = ''; resultEl.className = 'test-result';
-      try {
-        const res = await api('POST', '/api/cameras/test', {config});
-        resultEl.textContent = `OK (${res.time.toFixed(2)}s)`;
-      } catch (e) {
-        resultEl.textContent = `Failed: ${e.message}`;
-        resultEl.classList.add('err');
-      }
-      b.disabled = false; b.textContent = 'Test Capture';
-    };
-  });
   bind('shoot', () => run('shoot', 'shoot', 'Shooting both pages'));
   bind('insert', () => run('insert', 'shoot-insert', 'Shooting the insert'));
-  bind('finish', () => run('finish', 'finish', 'Checking the item'));
-  bind('package', () => run('package', 'package', 'Converting to JP2 and packaging'));
-  bind('push', () => run('push', 'push', 'Queueing'));
+  bind('finish', () => run('finish', 'finish', 'Checking the book'));
+  bind('reopen', () => { if (item.state !== 'packaging_completed' || confirm('Reopen capture? The package built for this book will be discarded and built again later.')) run('reopen', 'reopen', 'Reopening'); });
+  bind('package', () => run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)'));
+  bind('push', () => run('push', 'push', 'Sending to Repub'));
   bind('retake', () => run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel));
   bind('toggleShots', () => { showShots = !showShots; localStorage.showShots = showShots ? '1' : '0'; render(); });
-  document.querySelectorAll('[data-mag]').forEach(b => b.onclick = () => { mag = b.dataset.mag; localStorage.mag = mag; render(); });
-  document.querySelectorAll('.tile').forEach(t => t.onclick = () => { sel = +t.dataset.n; shown = [sel]; render(); });
-  document.querySelectorAll('.pages tr[data-n]').forEach(r => r.onclick = e => { if (e.target.closest('select,[data-retake]')) return; sel = +r.dataset.n; render(); });
-  document.querySelectorAll('[data-retake]').forEach(b => b.onclick = () => { sel = +b.dataset.retake; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); });
+  $$('[data-mag]').forEach(b => b.onclick = () => { mag = b.dataset.mag; localStorage.mag = mag; render(); });
+  $$('.tile').forEach(t => t.onclick = () => { sel = +t.dataset.n; shown = [sel]; render(); });
+  $$('table.pages tr[data-n]').forEach(r => r.onclick = e => { if (e.target.closest('select,[data-retake]')) return; sel = +r.dataset.n; render(); });
+  $$('[data-retake]').forEach(b => b.onclick = () => { sel = +b.dataset.retake; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); });
   const edit = (n, body) => api('PATCH', `${base()}/leaves/${n}`, body).then(reload).catch(e => { say(e.message, true); reload(); });
-  document.querySelectorAll('select[data-edit]').forEach(s => s.onchange = () => {
-    sel = +s.dataset.n; edit(sel, {[s.dataset.edit]: s.dataset.edit === 'rotate_degree' ? +s.value : s.value});
-  });
+  $$('select[data-edit]').forEach(s => s.onchange = () => { sel = +s.dataset.n; edit(sel, {[s.dataset.edit]: s.dataset.edit === 'rotate_degree' ? +s.value : s.value}); });
   if ($('#ptype')) $('#ptype').onchange = e => edit(sel, {page_type: e.target.value});
   if ($('#rot')) $('#rot').onchange = e => edit(sel, {rotate_degree: +e.target.value});
-  $('#hist').ontoggle = loadHistory;
-  document.querySelectorAll('.frame[data-full]').forEach(attachMagnifier);
-  
-  // Backend selector + camera calibration
-  const selEl = $('#backendSel');
-  const camModal = $('#camModal');
-  const camSetup = $('#camSetup');
-  let camAssignments = {left: '', right: '', insert: ''};
-  let camTested = {left: false, right: false, insert: false};
-
-  function showCamModal() {
-    camAssignments = {left: '', right: '', insert: ''};
-    camTested = {left: false, right: false, insert: false};
-    camSetup.innerHTML = '<p class="muted">Detecting cameras…</p>';
-    camModal.hidden = false;
-    api('GET', '/api/cameras/detect').then(res => {
-      const cams = res.cameras || [];
-      if (!cams.length) {
-        camSetup.innerHTML = '<p class="msg err">No cameras found. Check connections and try again.</p>';
-        return;
-      }
-      const opts = cams.map(c => `<option value="${esc(c.port)}">${esc(c.model)} (${esc(c.port)})</option>`).join('');
-      const roles = ['left', 'right', 'insert'];
-      camSetup.innerHTML = roles.map(r => `
-        <div class="cam-row">
-          <label>${r.charAt(0).toUpperCase()+r.slice(1)} camera
-            <select data-role="${r}"><option value="">— select —</option>${opts}</select>
-          </label>
-          <button class="test-btn" data-role="${r}" disabled>Test</button>
-          <span class="test-result" data-role="${r}"></span>
-        </div>
-      `).join('');
-      // Bind select changes
-      camSetup.querySelectorAll('select[data-role]').forEach(s => {
-        s.onchange = () => {
-          camAssignments[s.dataset.role] = s.value;
-          camSetup.querySelector(`button[data-role="${s.dataset.role}"]`).disabled = !s.value;
-          updateSaveBtn();
-        };
-      });
-      // Bind test buttons
-      camSetup.querySelectorAll('button.test-btn').forEach(b => {
-        b.onclick = async () => {
-          const role = b.dataset.role;
-          const port = camAssignments[role];
-          if (!port) return;
-          const resultEl = camSetup.querySelector(`.test-result[data-role="${role}"]`);
-          b.disabled = true; b.textContent = 'Testing…';
-          resultEl.textContent = ''; resultEl.className = 'test-result';
-          try {
-            const res = await api('POST', '/api/cameras/test', {port});
-            resultEl.textContent = `OK (${res.time.toFixed(2)}s)`;
-            camTested[role] = true;
-          } catch (e) {
-            resultEl.textContent = `Failed: ${e.message}`;
-            resultEl.classList.add('err');
-            camTested[role] = false;
-          }
-          b.disabled = false; b.textContent = 'Test';
-          updateSaveBtn();
-        };
-      });
-      updateSaveBtn();
-    }).catch(e => {
-      camSetup.innerHTML = `<p class="msg err">${e.message}</p>`;
-    });
-  }
-
-  function updateSaveBtn() {
-    const allAssigned = Object.values(camAssignments).every(v => v);
-    const allTested = Object.values(camTested).every(v => v);
-    $('#camSave').disabled = !(allAssigned && allTested);
-  }
-
-  if (selEl) {
-    selEl.value = cfg?.backend || 'simulated';
-    selEl.onchange = async () => {
-      const backend = selEl.value;
-      try {
-        await api('POST', '/api/config/camera-backend', {backend});
-        cfg = await api('GET', '/api/config');
-        renderCams();
-        say(`Switched to ${backend} backend`);
-        // If gphoto2 and no cameras configured, show calibration
-        if (backend === 'gphoto2' && (!cfg.cameras || !cfg.cameras.some(c => c.ok))) {
-          showCamModal();
-        }
-      } catch (e) {
-        selEl.value = cfg?.backend || 'simulated';
-        say(e.message, true);
-      }
-    };
-  }
-
-  const camCancelEl = $('#camCancel');
-  const camSaveEl = $('#camSave');
-  if (camCancelEl) {
-    camCancelEl.onclick = () => {
-      camModal.hidden = true;
-      selEl.value = cfg?.backend || 'simulated';
-    };
-  }
-  if (camSaveEl) {
-    camSaveEl.onclick = async () => {
-      try {
-        await api('POST', '/api/cameras/configure', {ports: camAssignments});
-        cfg = await api('GET', '/api/config');
-        renderCams();
-        camModal.hidden = true;
-        say('Cameras configured successfully');
-      } catch (e) {
-        say(e.message, true);
-      }
-    };
-  }
-
-  // Settings tab handlers
-  const saveSettingsEl = $('#saveSettings');
-  if (saveSettingsEl) {
-    saveSettingsEl.onclick = async () => {
-      const msgEl = $('#settingsMsg');
-      msgEl.textContent = 'Saving…'; msgEl.className = 'msg';
-      const body = {};
-      // General
-      ['scanner', 'scanning_center', 'software', 'ppi', 'jp2_ratio', 'jp2_workers'].forEach(k => {
-        const el = $('#s-' + k.replace('_', '-'));
-        if (el) body[k] = el.type === 'number' ? +el.value : el.value;
-      });
-      body.sim_size = [+$('#s-sim_w').value, +$('#s-sim_h').value];
-      body.auto_assert_first = $('#s-auto_first').checked;
-      body.auto_assert_last = $('#s-auto_last').checked;
-      body.omit_orig_name_on_first_leaf = $('#s-omit_first').checked;
-      // Cameras
-      body.cameras = {};
-      ['left', 'right', 'insert'].forEach(role => {
-        const c = {};
-        document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
-          const field = el.dataset.field;
-          if (el.type === 'checkbox') c[field] = el.checked;
-          else if (el.type === 'number') c[field] = +el.value;
-          else c[field] = el.value;
-        });
-        if (c.http_auth) c.http_auth = c.http_auth.split(':');
-        body.cameras[role] = c;
-      });
-      try {
-        const res = await api('POST', '/api/settings', body);
-        cfg = res.settings;
-        renderCams();
-        msgEl.textContent = 'Settings saved'; msgEl.className = 'msg';
-      } catch (e) {
-        msgEl.textContent = e.message; msgEl.className = 'msg err';
-      }
-    };
-  }
-
-  const detectEl = $('#detectCameras');
-  if (detectEl) {
-    detectEl.onclick = async () => {
-      const msgEl = $('#settingsMsg');
-      msgEl.textContent = 'Detecting…'; msgEl.className = 'msg';
-      try {
-        const res = await api('GET', '/api/cameras/detect');
-        msgEl.textContent = `Found ${res.cameras.length} camera(s)`; msgEl.className = 'msg';
-        // Pre-fill first available port for each unconfigured role
-        res.cameras.forEach((cam, i) => {
-          const role = ['left', 'right', 'insert'][i];
-          if (role) {
-            const sel = document.querySelector(`[data-role="${role}"][data-field="backend"]`);
-            const inp = document.querySelector(`[data-role="${role}"][data-field="port"]`);
-            if (sel && !sel.value) sel.value = cam.backend;
-            if (inp && !inp.value) inp.value = cam.port;
-          }
-        });
-      } catch (e) {
-        msgEl.textContent = e.message; msgEl.className = 'msg err';
-      }
-    };
-  }
-
-  // Test camera buttons in settings
-  document.querySelectorAll('.test-cam-btn').forEach(b => {
-    b.onclick = async () => {
-      const role = b.dataset.role;
-      const config = {};
-      document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
-        const field = el.dataset.field;
-        if (el.type === 'checkbox') config[field] = el.checked;
-        else if (el.type === 'number') config[field] = +el.value;
-        else config[field] = el.value;
-      });
-      if (config.http_auth) config.http_auth = config.http_auth.split(':');
-      
-      const resultEl = document.querySelector(`.test-result[data-role="${role}"]`);
-      b.disabled = true; b.textContent = 'Testing…';
-      resultEl.textContent = ''; resultEl.className = 'test-result';
-      try {
-        const res = await api('POST', '/api/cameras/test', {config});
-        resultEl.textContent = `OK (${res.time.toFixed(2)}s)`;
-      } catch (e) {
-        resultEl.textContent = `Failed: ${e.message}`;
-        resultEl.classList.add('err');
-      }
-      b.disabled = false; b.textContent = 'Test Capture';
-    };
+  const form = $('#book');
+  if (form) form.onsubmit = async e => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(form));
+    body.ppi = +body.ppi;
+    try { item = await api('PATCH', base(), body); say('Book details saved.'); render(); }
+    catch (err) { say(err.message, true); }
+  };
+  if ($('#histlist')) api('GET', `${base()}/history`).then(h => {
+    $('#histlist').innerHTML = h.map(e => `<li class="num">${new Date(e.ts * 1000).toLocaleString()} <span style="color:var(--ink)">${esc(e.event.replace(/_/g, ' '))}</span></li>`).join('');
   });
+  $$('.frame[data-full]').forEach(attachMagnifier);
 }
 
-/* ---------- magnifier: shows the untouched camera JPEG at 100% or 200% under the pointer ---------- */
+async function run(kind, path, working) {
+  if (busy) return;
+  busy = true; say(working + '…'); render();
+  try {
+    const res = await api('POST', `${base()}/${path}`);
+    if (kind === 'shoot') { sel = null; shown = res.map(l => l.leaf_number); say('Spread shot as leaves ' + res.map(l => l.leaf_number).join(' and ') + '.'); }
+    else if (kind === 'insert') { sel = res.leaf_number; shown = [sel]; say('Insert shot as leaf ' + res.leaf_number + '. Set its page type below if it is not a normal page.'); }
+    else if (kind === 'retake') { shown = [sel]; say('Leaf ' + sel + ' retaken.'); }
+    else if (kind === 'finish') say('Capture finished. Review the pages, then package.');
+    else if (kind === 'reopen') say('Capture reopened. Shoot more pages or retake, then finish again. If the old last spread is now mid-book, retype it.');
+    else if (kind === 'package') say(`Packaged ${res.zip_files} files in ${res.seconds} s (${res.jp2_reused} JP2 already converted, ${res.jp2_converted} converted now).`);
+    else if (kind === 'push') say(res.detail);
+  } catch (err) { say(err.message, true); }
+  busy = false;
+  if (kind === 'reopen' && tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; }
+  await reload();
+}
+
+/* magnifier: shows the full-resolution image (turned upright) at 100% or 200% under the pointer */
 const LENS = 240, natural = new Map();
 function attachMagnifier(frameEl) {
   if (mag === 'off') return;
@@ -885,34 +526,14 @@ function attachMagnifier(frameEl) {
   });
 }
 
-async function loadHistory() {
-  if (!$('#hist') || !$('#hist').open) return;
-  const h = await api('GET', `${base()}/history`);
-  $('#histlist').innerHTML = h.map(e => `<li class="num">${new Date(e.ts * 1000).toLocaleTimeString()} ${esc(e.event)}</li>`).join('');
-}
-async function run(kind, path, working) {
-  if (busy) return;
-  busy = true; say(working + '…'); render();
-  try {
-    const res = await api('POST', `${base()}/${path}`);
-    if (kind === 'shoot') { sel = null; shown = res.map(l => l.leaf_number); say('Spread shot as leaves ' + res.map(l => l.leaf_number).join(' and ') + '.'); }
-    else if (kind === 'insert') { sel = res.leaf_number; shown = [sel]; say('Insert shot as leaf ' + res.leaf_number + '. It is an ordinary page; set its page type below if needed.'); }
-    else if (kind === 'retake') { shown = [sel]; say('Leaf ' + sel + ' retaken.'); }
-    else if (kind === 'finish') say(res.warnings.length ? 'Capture finished. ' + res.warnings.join('. ') + '.' : 'Capture finished. Review the pages, then package.');
-    else if (kind === 'package') say(`Packaged ${res.zip_files} files in ${res.seconds} s.`);
-    else if (kind === 'push') say(res.detail);
-  } catch (err) { say(err.message, true); }
-  busy = false; await reload(); loadHistory();
-}
-
 document.addEventListener('keydown', e => {
-  if (!item || busy || e.target.matches('input,select,textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!item || busy || !location.hash.startsWith('#/book/') || e.target.matches('input,select,textarea,button') && e.key === ' ' || e.target.matches('input,select,textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
   const key = e.key;
   if (key === ' ' && isOpen() && tab === 'capture') { e.preventDefault(); $('#shoot')?.click(); }
   else if ((key === 'i' || key === 'I') && isOpen() && tab === 'capture') $('#insert')?.click();
   else if ((key === 'r' || key === 'R') && sel !== null && reviewing()) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
-  else if (key === 'z' || key === 'Z') { mag = mag === '1' ? '2' : mag === '2' ? '1' : '1'; localStorage.mag = mag; render(); }
-  else if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
+  else if (key === 'z' || key === 'Z') { mag = mag === '2' ? '1' : '2'; localStorage.mag = mag; render(); }
+  else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key) && tab !== 'details') {
     const n = item.leaves.length; if (!n) return; e.preventDefault();
     const d = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
     sel = sel === null ? n - 1 : Math.min(n - 1, Math.max(0, sel + d)); shown = [sel]; render();
@@ -921,13 +542,142 @@ document.addEventListener('keydown', e => {
   }
 });
 
-document.addEventListener('click', e => { const a = e.target.closest('#home'); if (a) { e.preventDefault(); showItems(); } });
+/* ---------- station: everything that applies to every book ---------- */
+let st = null, stDirty = false, detected = [];
+async function showStation(section) {
+  item = null; message = {text:'', err:false};
+  const res = await api('GET', '/api/station');
+  st = res.settings; stDirty = false; detected = [];
+  renderCams(res.cameras);
+  renderStation(res);
+  if (section) document.getElementById('st-' + section)?.scrollIntoView();
+}
+function camCard(role, status) {
+  const c = st.cameras[role], s = status.find(x => x.role === role) || {};
+  const needsPort = c.backend !== 'simulated';
+  return `<div class="camcard" data-role="${role}">
+    <header><h3>${SIDE[role]}</h3><span class="status"><i class="dot ${s.ok ? 'ok' : ''}"></i>${esc(s.ok ? (s.model || 'Ready') : (s.detail || 'Not connected'))}</span></header>
+    <p class="small" style="margin:0">${ROLE_HINT[role]}</p>
+    <label class="f">Connection<select data-cam="backend">${options(cfg.camera_backends, c.backend, b => BACKEND[b])}</select></label>
+    <label class="f" ${needsPort ? '' : 'hidden'}>Port or address<input data-cam="port" value="${esc(c.port || '')}" placeholder="${esc(PORT_HINT[c.backend] || '')}" list="found-ports"></label>
+    <label class="check" ${c.backend === 'ptp' ? '' : 'hidden'}><input type="checkbox" data-cam="ptp_ip" ${c.ptp_ip ? 'checked' : ''}><span>PTP over the network<small>For Wi-Fi cameras; the address is host:port</small></span></label>
+    <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:10px" ${c.backend === 'http' ? '' : 'hidden'}>
+      <label class="f">User<input data-cam="user" value="${esc((c.http_auth || [])[0] || '')}" autocomplete="off"></label>
+      <label class="f">Password<input data-cam="pass" type="password" value="${esc((c.http_auth || [])[1] || '')}" autocomplete="new-password"></label></div>
+    <label class="f">Default rotation<select data-cam="rotation">${options(cfg.rotations, c.rotation, r => r + '°')}</select><span class="hint">Applied to each new leaf from this camera; operators can change it per leaf.</span></label>
+    <div style="display:flex;gap:10px;align-items:center"><button type="button" data-test="${role}">Test shot</button><span class="small" data-testmsg="${role}"></span></div>
+    <img data-testimg="${role}" alt="Test shot from the ${role} camera" hidden>
+  </div>`;
+}
+function renderStation(res) {
+  const d = st.book_defaults, anySim = Object.values(st.cameras).some(c => c.backend === 'simulated');
+  const sets = cfg.collection_sets;
+  $('#view').innerHTML = `<div class="hero" style="padding-bottom:10px"><div><h1>Station</h1><p>Settings that apply to every book shot on this station. Book details, like title and collection set, are set on each book.</p></div></div>
+  <div class="station">
+    <nav aria-label="Station sections"><a href="#/station/identity">Identity</a><a href="#/station/cameras">Cameras</a><a href="#/station/packaging">Packaging</a><a href="#/station/rules">Page-type rules</a><a href="#/station/defaults">New book defaults</a><a href="#/station/sets">Collection sets</a></nav>
+    <form id="stform" autocomplete="off">
+      <section id="st-identity"><h2>Identity</h2><p>Written into every package's metadata. Use the station's archive.org style name.</p>
+        <div class="fields"><label class="f">Scanner<input data-k="scanner" value="${esc(st.scanner)}" required></label>
+          <label class="f">Scanning center<input data-k="scanning_center" value="${esc(st.scanning_center)}" required></label>
+          <label class="f">Software<input value="${esc(cfg.station.software)}" disabled></label></div></section>
+      <section id="st-cameras"><h2>Cameras</h2><p>Bind a camera to each role. USB ports can change when a cable is replugged, so detect again after moving cables. Set cameras to JPEG only.</p>
+        <div class="camcards">${cfg.roles.map(r => camCard(r, res.cameras)).join('')}</div>
+        <div class="found"><button type="button" id="detect">Detect cameras</button> <span class="small" id="detectmsg"></span><ul id="foundlist"></ul></div>
+        <datalist id="found-ports"></datalist>
+        ${anySim ? `<div class="fields" style="margin-top:14px"><label class="f">Simulated shot size<input data-k="sim_size" value="${esc(st.sim_size.join(' x '))}"><span class="hint">Width x height. A real 24 MP sensor is 6000 x 4000.</span></label></div>` : ''}</section>
+      <section id="st-packaging"><h2>Packaging</h2><p>How leaves become the preimage package of JP2 files.</p>
+        <div class="fields"><label class="f">JP2 compression ratio<input data-k="jp2_ratio" type="number" min="1" max="200" step="1" value="${esc(st.jp2_ratio)}"><span class="hint">30 gives about 2.4 MB per 24 MP page; the samples are 2.3 to 3.0 MB.</span></label>
+          <label class="f">JP2 workers<input data-k="jp2_workers" type="number" min="0" max="64" value="${esc(st.jp2_workers)}"><span class="hint">0 uses all CPUs but one.</span></label></div>
+        <label class="check" style="margin-top:14px"><input type="checkbox" data-k="background_jp2" ${st.background_jp2 ? 'checked' : ''}><span>Convert to JP2 in the background<small>Each leaf is converted right after it is shot, so packaging only has to zip. About 15 s of CPU per 24 MP page.</small></span></label></section>
+      <section id="st-rules"><h2>Page-type rules</h2><p>Leaves are Normal unless a rule or the operator sets another type.</p>
+        <label class="check"><input type="checkbox" data-k="auto_assert_first" ${st.auto_assert_first ? 'checked' : ''}><span>First spread is Color Card and Cover<small>Left is typed Color Card, right is typed Cover.</small></span></label>
+        <label class="check" style="margin-top:10px"><input type="checkbox" data-k="auto_assert_last" ${st.auto_assert_last ? 'checked' : ''}><span>Last spread is Cover and Color Card<small>Applied when capture is finished: left is typed Cover, right is typed Color Card.</small></span></label></section>
+      <section id="st-defaults"><h2>New book defaults</h2><p>A new book starts with these values. Changing them does not touch books already created.</p>
+        <div class="fields"><label class="f">Language<input data-d="language" value="${esc(d.language)}"></label>
+          <label class="f">Collection set<select data-d="collection_set">${options(sets.map(c => c.name), d.collection_set)}</select></label>
+          <label class="f">Page progression<select data-d="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
+          <label class="f">PPI<input data-d="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"></label></div></section>
+      <section id="st-sets"><h2>Collection sets</h2><p>Each book picks one. To change the list, edit <code>openscribe/collection_sets.json</code> and restart.</p>
+        <table class="list"><thead><tr><th>Name</th><th>Collections</th><th>Contributor</th><th>Sponsor</th><th>Indexing</th></tr></thead><tbody>
+        ${sets.map(c => `<tr><td class="ident">${esc(c.name)}</td><td class="small">${esc(c.collections.join(', '))}</td><td class="small">${esc(c.contributor)}</td><td class="small">${esc(c.sponsor)}</td><td class="small">${c.never_index ? 'Never index' : 'Indexed'}</td></tr>`).join('')}
+        </tbody></table></section>
+      <div class="savebar"><button class="primary" type="submit" id="stsave">Save station settings</button><span id="msg" class="msg small" role="status">${esc(message.text)}</span><span class="spacer" style="flex:1"></span><span class="small">Saved to ${esc(res.saved_to)}</span></div>
+    </form>
+  </div>`;
+  bindStation();
+}
+function readStation() {
+  const out = {cameras: {}, book_defaults: {}};
+  $$('[data-k]').forEach(el => {
+    const k = el.dataset.k;
+    if (el.type === 'checkbox') out[k] = el.checked;
+    else if (k === 'sim_size') out[k] = el.value.split(/[x×, ]+/).filter(Boolean).map(Number);
+    else if (el.type === 'number') out[k] = +el.value;
+    else out[k] = el.value;
+  });
+  $$('[data-d]').forEach(el => { out.book_defaults[el.dataset.d] = el.type === 'number' ? +el.value : el.value; });
+  cfg.roles.forEach(r => out.cameras[r] = readCam(r));
+  return out;
+}
+function readCam(role) {
+  const card = $(`.camcard[data-role="${role}"]`), v = k => card.querySelector(`[data-cam="${k}"]`);
+  const backend = v('backend').value, user = v('user').value.trim(), pass = v('pass').value;
+  return {backend, port: backend === 'simulated' ? null : (v('port').value.trim() || null), rotation: +v('rotation').value,
+    ptp_ip: backend === 'ptp' && v('ptp_ip').checked, http_auth: backend === 'http' && user ? [user, pass] : null};
+}
+function showCamFields(card) {
+  const backend = card.querySelector('[data-cam="backend"]').value, port = card.querySelector('[data-cam="port"]');
+  port.closest('label').hidden = backend === 'simulated';
+  port.placeholder = PORT_HINT[backend] || '';
+  card.querySelector('[data-cam="ptp_ip"]').closest('label').hidden = backend !== 'ptp';
+  card.querySelector('[data-cam="user"]').closest('.two').hidden = backend !== 'http';
+}
+function bindStation() {
+  const form = $('#stform');
+  form.addEventListener('input', () => { stDirty = true; $('#stsave').textContent = 'Save station settings •'; });
+  $$('[data-cam="backend"]').forEach(s => s.onchange = () => showCamFields(s.closest('.camcard')));
+  form.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const res = await api('PUT', '/api/station', readStation());
+      st = res.settings; stDirty = false;
+      cfg = await api('GET', '/api/config'); renderCams(res.cameras);
+      renderStation(res); say('Station settings saved. Cameras rebound.');
+    } catch (err) { say(err.message, true); }
+  };
+  $$('[data-test]').forEach(b => b.onclick = async () => {
+    const role = b.dataset.test, msgEl = $(`[data-testmsg="${role}"]`), img = $(`[data-testimg="${role}"]`);
+    msgEl.textContent = 'Shooting…'; b.disabled = true;
+    try {
+      const res = await api('POST', '/api/station/cameras/test', {role, config: readCam(role)});
+      img.src = 'data:image/jpeg;base64,' + res.jpeg_base64; img.hidden = false; msgEl.textContent = `Shot in ${res.time} s. Not saved until you save the station settings.`;
+    } catch (err) { msgEl.textContent = err.message; img.hidden = true; }
+    b.disabled = false;
+  });
+  $('#detect').onclick = async () => {
+    $('#detectmsg').textContent = 'Looking for cameras…';
+    try {
+      const res = await api('GET', '/api/station/cameras/detect');
+      detected = res.cameras;
+      $('#detectmsg').textContent = detected.length ? `Found ${detected.length}.` : 'No cameras found. ' + res.problems.join(' ');
+      $('#found-ports').innerHTML = detected.map(c => `<option value="${esc(c.port)}">${esc(c.model)}</option>`).join('');
+      $('#foundlist').innerHTML = detected.map((c, i) => `<li>${esc(c.model)} <span class="muted num">${esc(c.port)}</span> ${cfg.roles.map(r => `<button type="button" class="link" data-use="${i}" data-role="${r}">use as ${r}</button>`).join(' · ')}</li>`).join('');
+      $$('[data-use]').forEach(b => b.onclick = () => {
+        const c = detected[+b.dataset.use], card = $(`.camcard[data-role="${b.dataset.role}"]`);
+        card.querySelector('[data-cam="backend"]').value = c.backend;
+        card.querySelector('[data-cam="port"]').value = c.port;
+        card.querySelector('[data-cam="ptp_ip"]').checked = !!c.ptp_ip;
+        showCamFields(card); stDirty = true; $('#stsave').textContent = 'Save station settings •';
+        say(`${c.model} set as the ${b.dataset.role} camera. Test it, then save.`);
+      });
+    } catch (err) { $('#detectmsg').textContent = err.message; }
+  };
+}
+window.addEventListener('beforeunload', e => { if (stDirty && location.hash.startsWith('#/station')) { e.preventDefault(); e.returnValue = ''; } });
 
 (async function start() {
   cfg = await api('GET', '/api/config'); renderCams();
-  const id = decodeURIComponent(location.hash.slice(1));
-  if (id) { try { await openItem(id); return; } catch (e) { /* fall through to the list */ } }
-  showItems();
+  route();
 })();
 </script>
 </body>

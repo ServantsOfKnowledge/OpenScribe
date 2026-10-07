@@ -1,29 +1,15 @@
-version: '3.8'
-
 services:
   openscribe:
     build: .
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
-      - ./openscribe.json:/app/openscribe.json:ro
-    environment:
-      - OPENSCRIBE_CONFIG=/app/openscribe.json
-      - OPENSCRIBE_DATA=/app/data
+      - ./data:/app/data      # station.json, station.db and every book's files
+      # - ./openscribe.json:/app/openscribe.json:ro   # optional seed for a new station
+    # environment:
+    #   - OPENSCRIBE_CONFIG=/app/openscribe.json
     restart: unless-stopped
-
-  # Optional: for gphoto2 hardware access
-  # openscribe-gphoto2:
-  #   build: .
-  #   ports:
-  #     - "8001:8000"
-  #   volumes:
-  #     - ./data:/app/data
-  #     - ./openscribe.json:/app/openscribe.json:ro
-  #   devices:
-  #     - /dev/bus/usb:/dev/bus/usb
-  #   privileged: true
-  #   environment:
-  #     - OPENSCRIBE_CONFIG=/app/openscribe.json
-  #     - OPENSCRIBE_DATA=/app/data
+    # For real cameras over USB, uncomment:
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
+    # privileged: true

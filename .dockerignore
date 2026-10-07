@@ -1,4 +1,6 @@
-# Docker ignore
+# Keep the image small, but never exclude the code or the requirements it installs.
+.git/
+.autopilot/
 __pycache__/
 *.pyc
 *.pyo
@@ -9,21 +11,11 @@ data/
 *.db
 *.sqlite
 openscribe.json
-.git/
-.gitignore
-.docker/
+tests/
+docs/
 .vscode/
 .idea/
 *.swp
 *.swo
 .DS_Store
 Thumbs.db
-Dockerfile
-docker-compose.yml
-README.md
-requirements*.txt
-tests/
-*.pptx
-*.pdf
-*.csv
-*.py
