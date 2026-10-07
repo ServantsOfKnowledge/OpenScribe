@@ -168,6 +168,13 @@ button.secondary:hover:not(:disabled){background:var(--soft)}
 </div>
 
 <main id="view"></main>
+
+  <!-- Global Station Settings Panel -->
+  <details class="settings-panel" id="globalSettings">
+    <summary>Station Settings (cameras, capture, packaging)</summary>
+    <div class="settings-content" id="globalSettingsContent"></div>
+  </details>
+
 <footer class="site">OpenScribe, built for <a href="https://archive.org/details/ServantsOfKnowledge">Servants of Knowledge</a>. Packages go to Repub.</footer>
 
 <script>
@@ -212,17 +219,23 @@ async function showItems() {
       </tbody></table>
       ${items.length ? '' : '<p class="empty">No items yet. Describe the first book on the right to start capturing.</p>'}
     </section>
-    <form class="new" id="new"><h2>New item</h2>
-      <label>Identifier<input name="identifier" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" placeholder="rkas.1265.religiouslifeofi0000jnfa"></label>
-      <label>Title<input name="title" required></label>
-      <label>Creator<input name="creator"></label>
-      <label>Language<input name="language" value="Eng"></label>
-      <label>Collection set<select name="collection_set">${opts}</select></label>
-      <label>Page progression<select name="page_progression"><option value="lr">Left to right</option><option value="rl">Right to left</option></select></label>
-      <label>Operator<input name="operator" value="${esc(localStorage.operator || '')}"></label>
-      <button class="primary" type="submit">Start capturing</button>
-      <div id="msg" class="msg" role="status"></div>
-    </form></div>`;
+    <div class="items-bottom">
+      <form class="new" id="new"><h2>New item</h2>
+        <label>Identifier<input name="identifier" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" placeholder="rkas.1265.religiouslifeofi0000jnfa"></label>
+        <label>Title<input name="title" required></label>
+        <label>Creator<input name="creator"></label>
+        <label>Language<input name="language" value="Eng"></label>
+        <label>Collection set<select name="collection_set">${opts}</select></label>
+        <label>Page progression<select name="page_progression"><option value="lr">Left to right</option><option value="rl">Right to left</option></select></label>
+        <label>Operator<input name="operator" value="${esc(localStorage.operator || '')}"></label>
+        <button class="primary" type="submit">Start capturing</button>
+        <div id="msg" class="msg" role="status"></div>
+      </form>
+      <details class="settings-panel" id="stationSettings">
+        <summary>Station Settings (cameras, capture, packaging)</summary>
+        <div class="settings-content" id="settingsContent"></div>
+      </details>
+    </div></div>`;
   document.querySelectorAll('tr.row').forEach(r => {
     const go = () => openItem(r.dataset.id);
     r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
@@ -425,10 +438,9 @@ function render() {
     <div class="tabs" role="tablist">
       <button role="tab" id="t-capture" aria-selected="${tab === 'capture'}">Capture</button>
       <button role="tab" id="t-pages" aria-selected="${tab === 'pages'}">Pages <span class="num muted">${item.leaves.length}</span></button>
-      <button role="tab" id="t-settings" aria-selected="${tab === 'settings'}">Settings</button>
     </div>
     ${stateControls}
-    ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : settingsTab()}
+    ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : ''}
     <details id="hist"><summary>Status history</summary><ol id="histlist"></ol></details>`;
   bindAll();
 }
@@ -438,7 +450,180 @@ function bindAll() {
   $('#back').onclick = showItems;
   bind('t-capture', () => { tab = 'capture'; message = {text:'', err:false}; render(); });
   bind('t-pages', () => { tab = 'pages'; message = {text:'', err:false}; render(); });
-  bind('t-settings', () => { tab = 'settings'; message = {text:'', err:false}; render(); });
+  // State transition handlers
+  ['scribing', 'ready_for_packaging', 'packaging', 'packaging_completed', 'upload_queued'].forEach(s => {
+    bind(`state-${s}`, () => api('POST', `/api/items/${item.identifier}/state`, {state: s}).then(res => { cfg = res; render(); say(`State changed to ${s}`); }).catch(e => say(e.message, true)));
+  });
+  // Global station settings panel handler
+  const globalSettingsEl = $('#globalSettings');
+  if (globalSettingsEl) {
+    globalSettingsEl.onclick = async (e) => {
+      if (e.target.tagName === 'DETAILS') return; // allow details open/close
+      const msgEl = $('#settingsMsg'); // reuse msg el
+      msgEl.textContent = 'Loading…'; msgEl.className = 'msg';
+      try {
+        const res = await api('GET', '/api/settings');
+        const content = `
+          <div class="settings-grid">
+            <label>Scanner<input id="gs-scanner" value="${esc(res.scanner || '')}"></label>
+            <label>Scanning Center<input id="gs-scanning_center" value="${esc(res.scanning_center || '')}"></label>
+            <label>Software<input id="gs-software" value="${esc(res.software || '')}"></label>
+            <label>PPI<input id="gs-ppi" type="number" value="${res.ppi || 360}"></label>
+            <label>JP2 Ratio<input id="gs-jp2_ratio" type="number" step="0.1" value="${res.jp2_ratio || 30}"></label>
+            <label>JP2 Workers<input id="gs-jp2_workers" type="number" value="${res.jp2_workers || 0}"></label>
+            <label>Sim Size W<input id="gs-sim_w" type="number" value="${(res.sim_size || [1500,1000])[0]}"></label>
+            <label>Sim Size H<input id="gs-sim_h" type="number" value="${(res.sim_size || [1500,1000])[1]}"></label>
+            <label class="inline"><input type="checkbox" id="gs-auto_first" ${res.auto_assert_first ? 'checked' : ''}> Auto-assert first spread</label>
+            <label class="inline"><input type="checkbox" id="gs-auto_last" ${res.auto_assert_last ? 'checked' : ''}> Auto-assert last spread</label>
+            <label class="inline"><input type="checkbox" id="gs-omit_first" ${res.omit_orig_name_on_first_leaf ? 'checked' : ''}> Omit orig name on leaf 0</label>
+          </div>
+          <h3 style="margin-top:24px">Cameras</h3>
+          <div class="cam-configs">
+            ${['left', 'right', 'insert'].map(role => {
+              const c = res.cameras?.[role] || {backend: 'simulated', port: '', rotation: 0, ptp_ip: false, http_auth: null, width: 6000, height: 4000};
+              return `
+                <details class="cam-config" open>
+                  <summary><strong>${role.charAt(0).toUpperCase()+role.slice(1)} Camera</strong></summary>
+                  <div class="cam-fields">
+                    <label>Backend
+                      <select data-role="${role}" data-field="backend">
+                        <option value="simulated" ${c.backend === 'simulated' ? 'selected' : ''}>simulated</option>
+                        <option value="gphoto2" ${c.backend === 'gphoto2' ? 'selected' : ''}>gphoto2</option>
+                        <option value="ptp" ${c.backend === 'ptp' ? 'selected' : ''}>ptp (PTP/IP)</option>
+                        <option value="http" ${c.backend === 'http' ? 'selected' : ''}>http (IP camera)</option>
+                        <option value="v4l2" ${c.backend === 'v4l2' ? 'selected' : ''}>v4l2 (webcam)</option>
+                      </select>
+                    </label>
+                    <label>Port / URL / Device
+                      <input type="text" data-role="${role}" data-field="port" value="${esc(c.port || '')}" placeholder="usb:001,008 or http://... or /dev/video0">
+                    </label>
+                    <label>Rotation
+                      <select data-role="${role}" data-field="rotation">
+                        ${[-90, 0, 90, 180, 270].map(r => `<option value="${r}" ${c.rotation === r ? 'selected' : ''}>${r}°</option>`).join('')}
+                      </select>
+                    </label>
+                    <label class="inline">
+                      <input type="checkbox" data-role="${role}" data-field="ptp_ip" ${c.ptp_ip ? 'checked' : ''}> PTP/IP (network)
+                    </label>
+                    <label>HTTP Auth (user:pass)
+                      <input type="text" data-role="${role}" data-field="http_auth" value="${esc((c.http_auth||[]).join(':'))}" placeholder="username:password">
+                    </label>
+                    <label>Width
+                      <input type="number" data-role="${role}" data-field="width" value="${c.width || 6000}" min="640" max="12000">
+                    </label>
+                    <label>Height
+                      <input type="number" data-role="${role}" data-field="height" value="${c.height || 4000}" min="480" max="12000">
+                    </label>
+                    <button class="test-cam-btn" data-role="${role}">Test Capture</button>
+                    <span class="test-result" data-role="${role}"></span>
+                  </div>
+                </details>
+              `;
+            }).join('')}
+          </div>
+          <div class="controls" style="margin-top:16px">
+            <button class="primary" id="saveGlobalSettings">Save Settings</button>
+            <button id="detectGlobalCameras">Detect Cameras</button>
+          </div>
+          <div id="settingsMsg" class="msg"></div>
+        `;
+        $('#globalSettingsContent').innerHTML = content;
+        msgEl.textContent = 'Settings loaded';
+      } catch (e) {
+        $('#settingsMsg').textContent = e.message; $('#settingsMsg').className = 'msg err';
+      }
+    };
+  }
+  
+  // Save global settings
+  const saveGlobalEl = $('#saveGlobalSettings');
+  if (saveGlobalEl) {
+    saveGlobalEl.onclick = async () => {
+      const msgEl = $('#settingsMsg');
+      msgEl.textContent = 'Saving…'; msgEl.className = 'msg';
+      const body: any = {};
+      ['scanner', 'scanning_center', 'software', 'ppi', 'jp2_ratio', 'jp2_workers'].forEach(k => {
+        const el = $('#gs-' + k.replace('_', '-'));
+        if (el) body[k] = el.type === 'number' ? +el.value : el.value;
+      });
+      body.sim_size = [+$('#gs-sim_w').value, +$('#gs-sim_h').value];
+      body.auto_assert_first = $('#gs-auto_first').checked;
+      body.auto_assert_last = $('#gs-auto_last').checked;
+      body.omit_orig_name_on_first_leaf = $('#gs-omit_first').checked;
+      // Cameras
+      body.cameras = {};
+      ['left', 'right', 'insert'].forEach(role => {
+        const c: any = {};
+        document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
+          const field = el.dataset.field;
+          if (el.type === 'checkbox') c[field] = el.checked;
+          else if (el.type === 'number') c[field] = +el.value;
+          else c[field] = el.value;
+        });
+        if (c.http_auth) c.http_auth = c.http_auth.split(':');
+        body.cameras[role] = c;
+      });
+      try {
+        const res = await api('POST', '/api/settings', body);
+        cfg = res.settings;
+        render();
+        msgEl.textContent = 'Global settings saved';
+      } catch (e) {
+        msgEl.textContent = e.message; msgEl.className = 'msg err';
+      }
+    };
+  }
+  
+  // Detect cameras in global settings
+  const detectGlobalEl = $('#detectGlobalCameras');
+  if (detectGlobalEl) {
+    detectGlobalEl.onclick = async () => {
+      const msgEl = $('#settingsMsg');
+      msgEl.textContent = 'Detecting…'; msgEl.className = 'msg';
+      try {
+        const res = await api('GET', '/api/cameras/detect');
+        msgEl.textContent = `Found ${res.cameras.length} camera(s)`;
+        res.cameras.forEach((cam, i) => {
+          const role = ['left', 'right', 'insert'][i];
+          if (role) {
+            const sel = document.querySelector(`[data-role="${role}"][data-field="backend"]`);
+            const inp = document.querySelector(`[data-role="${role}"][data-field="port"]`);
+            if (sel && !sel.value) sel.value = cam.backend;
+            if (inp && !inp.value) inp.value = cam.port;
+          }
+        });
+      } catch (e) {
+        msgEl.textContent = e.message; msgEl.className = 'msg err';
+      }
+    };
+  }
+  
+  // Test camera buttons in global settings
+  document.querySelectorAll('.test-cam-btn').forEach(b => {
+    b.onclick = async () => {
+      const role = b.dataset.role;
+      const config: any = {};
+      document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
+        const field = el.dataset.field;
+        if (el.type === 'checkbox') config[field] = el.checked;
+        else if (el.type === 'number') config[field] = +el.value;
+        else config[field] = el.value;
+      });
+      if (config.http_auth) config.http_auth = config.http_auth.split(':');
+      
+      const resultEl = document.querySelector(`.test-result[data-role="${role}"]`);
+      b.disabled = true; b.textContent = 'Testing…';
+      resultEl.textContent = ''; resultEl.className = 'test-result';
+      try {
+        const res = await api('POST', '/api/cameras/test', {config});
+        resultEl.textContent = `OK (${res.time.toFixed(2)}s)`;
+      } catch (e) {
+        resultEl.textContent = `Failed: ${e.message}`;
+        resultEl.classList.add('err');
+      }
+      b.disabled = false; b.textContent = 'Test Capture';
+    };
+  });
   bind('shoot', () => run('shoot', 'shoot', 'Shooting both pages'));
   bind('insert', () => run('insert', 'shoot-insert', 'Shooting the insert'));
   bind('finish', () => run('finish', 'finish', 'Checking the item'));
