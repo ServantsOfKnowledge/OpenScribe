@@ -438,9 +438,10 @@ function render() {
     <div class="tabs" role="tablist">
       <button role="tab" id="t-capture" aria-selected="${tab === 'capture'}">Capture</button>
       <button role="tab" id="t-pages" aria-selected="${tab === 'pages'}">Pages <span class="num muted">${item.leaves.length}</span></button>
+      <button role="tab" id="t-station-settings" aria-selected="${tab === 'station-settings'}">Station Settings</button>
     </div>
     ${stateControls}
-    ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : ''}
+    ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : tab === 'station-settings' ? stationSettingsTab() : ''}
     <details id="hist"><summary>Status history</summary><ol id="histlist"></ol></details>`;
   bindAll();
 }
