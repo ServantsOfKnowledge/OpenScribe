@@ -1,6 +1,11 @@
 # Autopilot state: OpenScribe
 
 ## Last run
+- 2026-10-07, second pass (same day): scan-agent sign-in. Om's direction: work on what this app
+  uses first, then integrate with Repub; keep processor.py; add a login for each station with
+  different scan agents.
+
+## Earlier runs
 - 2026-10-07, first run. Triggered by Om: retest the POC, apply the roadmap, place station vs book
   settings properly, rework the flow.
 
@@ -9,13 +14,16 @@
 - Test: `pip install -r requirements.txt -r requirements-dev.txt && pytest` (27 tests).
 - Browser check: drive the UI with Playwright against `uvicorn openscribe.app:create_app --factory`
   with `OPENSCRIBE_DATA` pointing at a scratch folder and `OPENSCRIBE_CONFIG=/nonexistent.json`.
-- Commits are authored as Omshivaprakash <omshivaprakash@users.noreply.github.com>, with no
+- Commits are authored as Omshivaprakash <omshivaprakash@gmail.com>, with no
   assistant or tool attribution lines (Om's instruction, 2026-10-07).
 - UI style follows research.servantsofknowledge.in (white, Inter, #171717, 8 px radius, SOK logo).
 - Package layout must keep matching the sample preimage (JP2s + scandata.json at the zip root).
 
 ## Do not touch
-- (none set yet)
+- `openscribe/processor.py`: keep it (Om, 2026-10-07: "might be needed"), even though nothing calls it yet.
+
+## Direction from Om
+- Order of work: finish what the station app itself needs, then integrate with Repub.
 
 ## Baseline found this run
 - All 5 tests failed on main (5fefd5c): `Station._add_leaf` indexed `settings.default_rotation`,
@@ -63,12 +71,35 @@
   no console errors except the deliberate refused save.
 - NOT verified: Docker image build (no Docker daemon in this environment); real cameras.
 
+## Changed in the second pass (sign-in)
+- `openscribe/auth.py` (new): PBKDF2-SHA256 password hashes, hashed session tokens, username and
+  password rules, login throttle (5 failures in 5 min lock a username for 60 s).
+- `openscribe/store.py`: `operators` and `sessions` tables; `leaves.captured_by`,
+  `status_history.operator` with migrations.
+- `openscribe/service.py`: first-admin setup (only while no agents exist), login/logout, sessions,
+  agent add/update with last-active-admin and no-self-deactivate rules, own password change; every
+  action records the agent; only admins reassign a book's operator.
+- `openscribe/app.py`: all /api routes need a session except /api/auth/*; station, cameras and
+  agents need admin; changing requests need `X-OpenScribe: 1`; cookie HttpOnly, SameSite=Strict.
+- `openscribe/config.py`: `session_hours` station setting (1 to 72, default 12).
+- `openscribe/__main__.py`: `add-admin` and `reset-password` recovery commands.
+- UI: setup and sign-in screens, agent chip with Switch agent, account page, Station → Agents,
+  Station hidden from agents, "By" column and Shot by / history with operators on the book.
+- Tests: `tests/conftest.py` (signed-in fixture), `tests/test_auth.py` (16 tests). 43 pass.
+- Browser drive: setup, add agent, switch agent, wrong password, agent kept off Station, full
+  capture flow as the agent, own password change, ended sign-in: all pass.
+- Bugs found and fixed while testing: the agent role selects matched the camera cards' data-role
+  attribute, so camera changes fired PATCH /api/agents/NaN; an ended sign-in showed the sign-in
+  screen and then the route's error handler overwrote it.
+
 ## Open proposals: needs your call (Tier B)
-1. Remove `openscribe/processor.py`. It is unused; Repub does crop, deskew and dewarp.
+1. (Decided 2026-10-07: keep `processor.py`.) Wire it into the station when station-side
+   processing is specified; it will need opencv-python-headless and page-dewarp in the image.
 2. RAW+JPEG cameras: gphoto2 `--filename shot.jpg` would put both files on one name. Either
    require JPEG-only (current docs) or capture to a folder and pick the JPEG.
-3. No authentication. Fine on 127.0.0.1, but the Docker setup listens on 0.0.0.0, so anyone on
-   the LAN could change station settings. Add a station PIN or keep it LAN-isolated.
+3. (Done 2026-10-07: per-station agent sign-in.) Remaining: the app serves plain HTTP. Where a
+   station is reached over the network, put it behind HTTPS (a reverse proxy) and then mark the
+   cookie Secure.
 4. Repub client: replace `OutboxClient`; need the submit call, payload and status mapping
    (repub_state values) from the Repub repo or Om.
 5. Collection sets are edited in a JSON file; consider an editor on the Station page, and add
@@ -76,13 +107,21 @@
 6. Page type list is provisional; replace with Scribe3's full menu when Om sends it.
 7. `upright/` magnifier cache is never cleaned; delete it after upload_queued.
 8. Corrections round trip from Repub (REPLACE leaves) is not built yet.
+9. Agents are per station. If SoK wants one agent list across stations (or sign-in with the
+   archive.org account Scribe3 uses), that is a central service; decide before Repub integration.
+10. `_meta.xml` writes the operator's username; Scribe3 wrote the operator's email. Use email
+    addresses as usernames if Repub or IA expects that.
 
 ## Flags (Tier C)
 - Pushing to GitHub is refused from this session: the Claude GitHub App is not installed for
   ServantsOfKnowledge. Commits are local until Om pushes or installs the app.
 
 ## Summary
-First run. Main was broken (every shot crashed) and Docker could not build. Fixed both, split
+Second pass: every station now needs a signed-in scan agent. Admins manage settings and agents;
+agents scan. Books, leaves and status events record who did them, and a shell command recovers a
+locked-out station. 43 tests and a full browser drive pass. processor.py is kept by decision.
+
+First run: main was broken (every shot crashed) and Docker could not build. Fixed both, split
 settings into station (Station page, `station.json`) and book (Details tab, database), replaced raw
 state buttons with Finish, Reopen, Package and Send actions, and added background JP2 conversion.
 27 tests and a full browser drive pass. Docker build and real cameras are still unverified.

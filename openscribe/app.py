@@ -2,6 +2,11 @@
 
 Run: python -m openscribe   or   uvicorn openscribe.app:create_app --factory --port 8000
 
+Every /api route except /api/auth/* needs a signed-in scan agent (session cookie).
+Changing requests must also carry the header "X-OpenScribe: 1"; a page on another site
+cannot add it, so it cannot drive the station through an agent's browser.
+Station settings, cameras and agents need the admin role.
+
 Routes follow the settings scopes:
   /api/station            station settings (global: identity, cameras, packaging, rules, new-book defaults)
   /api/items/{id}         one book (details, capture actions, packaging)
@@ -12,12 +17,14 @@ from __future__ import annotations
 import base64
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pathlib import Path
 
+from . import auth
+from .auth import AuthError
 from .cameras import CameraError
 from .config import CAMERA_BACKENDS, PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, CameraConfig, Settings, load_settings
 from .service import Station, WorkflowError
@@ -46,6 +53,24 @@ class LeafEdit(BaseModel):
     rotate_degree: int | None = None
 
 
+class Credentials(BaseModel):
+    username: str
+    password: str
+
+
+class Setup(Credentials):
+    name: str
+
+
+class NewAgent(Setup):
+    role: str = "agent"
+
+
+class PasswordChange(BaseModel):
+    current: str
+    new: str
+
+
 class CameraTest(BaseModel):
     role: str = "test"
     config: dict
@@ -64,6 +89,75 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     app.state.station = station
     app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
 
+    # ---- sign-in -------------------------------------------------------------
+    def current_agent(request: Request) -> dict:
+        op = station.session_agent(request.cookies.get(auth.COOKIE))
+        if not op:
+            raise AuthError("Sign in to use this station")
+        return op
+
+    def admin(op: dict = Depends(current_agent)) -> dict:
+        if op["role"] != "admin":
+            raise AuthError("Only a station admin can do this", 403)
+        return op
+
+    def set_cookie(response: Response, token: str) -> None:
+        response.set_cookie(auth.COOKIE, token, max_age=int(station.s.session_hours * 3600),
+                            httponly=True, samesite="strict", path="/")
+
+    @app.middleware("http")
+    async def same_site_only(request: Request, call_next):
+        if request.url.path.startswith("/api/") and request.method in ("POST", "PUT", "PATCH", "DELETE") \
+                and request.headers.get("x-openscribe") != "1":
+            return JSONResponse({"detail": "Missing X-OpenScribe header"}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(AuthError)
+    async def auth_error(_: Request, exc: AuthError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.get("/api/auth/status")
+    def auth_status(request: Request):
+        op = station.session_agent(request.cookies.get(auth.COOKIE))
+        return {"setup_needed": station.setup_needed(), "agent": auth.public(op),
+                "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center}}
+
+    @app.post("/api/auth/setup")
+    def auth_setup(body: Setup, response: Response):
+        op, token = station.setup_admin(body.username, body.name, body.password)
+        set_cookie(response, token)
+        return {"agent": auth.public(op)}
+
+    @app.post("/api/auth/login")
+    def auth_login(body: Credentials, response: Response):
+        op, token = station.login(body.username, body.password)
+        set_cookie(response, token)
+        return {"agent": auth.public(op)}
+
+    @app.post("/api/auth/logout")
+    def auth_logout(request: Request, response: Response):
+        station.logout(request.cookies.get(auth.COOKIE))
+        response.delete_cookie(auth.COOKIE, path="/")
+        return {"ok": True}
+
+    @app.post("/api/auth/password")
+    def auth_password(body: PasswordChange, request: Request, op: dict = Depends(current_agent)):
+        station.change_own_password(op, body.current, body.new, request.cookies.get(auth.COOKIE))
+        return {"ok": True}
+
+    # ---- agents (admin) -------------------------------------------------------
+    @app.get("/api/agents")
+    def agents(op: dict = Depends(admin)):
+        return station.list_agents()
+
+    @app.post("/api/agents", status_code=201)
+    def add_agent(body: NewAgent, op: dict = Depends(admin)):
+        return station.add_agent(body.username, body.name, body.role, body.password)
+
+    @app.patch("/api/agents/{agent_id}")
+    def edit_agent(agent_id: int, body: dict, op: dict = Depends(admin)):
+        return station.update_agent(agent_id, body, op)
+
     @app.exception_handler(WorkflowError)
     async def workflow_error(_: Request, exc: WorkflowError):
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
@@ -78,7 +172,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     # ---- reference data for the UI -------------------------------------------
     @app.get("/api/config")
-    def config():
+    def config(op: dict = Depends(current_agent)):
         s = station.s
         return {
             "page_types": PAGE_TYPES,
@@ -94,21 +188,21 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     # ---- station settings ---------------------------------------------------
     @app.get("/api/station")
-    def get_station():
+    def get_station(op: dict = Depends(admin)):
         return {"settings": station.station_settings(), "cameras": station.rig.status(),
                 "saved_to": str(station.s.station_file)}
 
     @app.put("/api/station")
-    def put_station(body: dict):
+    def put_station(body: dict, op: dict = Depends(admin)):
         saved = station.update_station(body)
         return {"settings": saved, "cameras": station.rig.status(), "saved_to": str(station.s.station_file)}
 
     @app.get("/api/cameras")
-    def cameras():
+    def cameras(op: dict = Depends(current_agent)):
         return station.rig.status()
 
     @app.get("/api/station/cameras/detect")
-    def detect_cameras():
+    def detect_cameras(op: dict = Depends(admin)):
         from .cameras.gphoto2_driver import detect_cameras as detect_usb
         from .cameras.ptp_camera import detect_ptp_cameras
         found, problems = [], []
@@ -121,7 +215,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return {"cameras": found, "problems": problems}
 
     @app.post("/api/station/cameras/test")
-    def test_camera(body: CameraTest):
+    def test_camera(body: CameraTest, op: dict = Depends(admin)):
         """Fire one camera with a configuration that is not saved yet, and return the shot."""
         from .cameras import camera_for
         role = body.role if body.role in ROLES else "left"
@@ -135,65 +229,66 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     # ---- books ----------------------------------------------------------------
     @app.get("/api/items")
-    def items():
+    def items(op: dict = Depends(current_agent)):
         return station.store.list_items()
 
     @app.post("/api/items", status_code=201)
-    def create_item(body: NewItem):
+    def create_item(body: NewItem, op: dict = Depends(current_agent)):
         data = body.model_dump()
-        return station.create_item(identifier=data.pop("identifier"), title=data.pop("title"), **data)
+        data.pop("operator", None)  # the signed-in agent is the operator
+        return station.create_item(identifier=data.pop("identifier"), title=data.pop("title"), actor=op, **data)
 
     @app.get("/api/items/{identifier}")
-    def item(identifier: str):
+    def item(identifier: str, op: dict = Depends(current_agent)):
         return station.get_item(identifier)
 
     @app.patch("/api/items/{identifier}")
-    def edit_book(identifier: str, body: dict):
-        return station.update_book(identifier, body)
+    def edit_book(identifier: str, body: dict, op: dict = Depends(current_agent)):
+        return station.update_book(identifier, body, op)
 
     @app.post("/api/items/{identifier}/shoot")
-    def shoot(identifier: str):
-        return station.shoot_spread(identifier)
+    def shoot(identifier: str, op: dict = Depends(current_agent)):
+        return station.shoot_spread(identifier, op)
 
     @app.post("/api/items/{identifier}/shoot-insert")
-    def shoot_insert(identifier: str):
-        return station.shoot_insert(identifier)
+    def shoot_insert(identifier: str, op: dict = Depends(current_agent)):
+        return station.shoot_insert(identifier, op)
 
     @app.get("/api/items/{identifier}/qc")
-    def qc(identifier: str):
+    def qc(identifier: str, op: dict = Depends(current_agent)):
         return station.qc(identifier)
 
     @app.post("/api/items/{identifier}/finish")
-    def finish(identifier: str):
-        return station.finish(identifier)
+    def finish(identifier: str, op: dict = Depends(current_agent)):
+        return station.finish(identifier, op)
 
     @app.post("/api/items/{identifier}/reopen")
-    def reopen(identifier: str):
-        return station.reopen(identifier)
+    def reopen(identifier: str, op: dict = Depends(current_agent)):
+        return station.reopen(identifier, op)
 
     @app.post("/api/items/{identifier}/package")
-    def package(identifier: str):
-        return station.package(identifier)
+    def package(identifier: str, op: dict = Depends(current_agent)):
+        return station.package(identifier, op)
 
     @app.post("/api/items/{identifier}/push")
-    def push(identifier: str):
-        return station.queue_upload(identifier)
+    def push(identifier: str, op: dict = Depends(current_agent)):
+        return station.queue_upload(identifier, op)
 
     @app.get("/api/items/{identifier}/history")
-    def history(identifier: str):
+    def history(identifier: str, op: dict = Depends(current_agent)):
         return station.history(identifier)
 
     # ---- leaves ---------------------------------------------------------------
     @app.post("/api/items/{identifier}/leaves/{leaf}/retake")
-    def retake(identifier: str, leaf: int):
-        return station.retake(identifier, leaf)
+    def retake(identifier: str, leaf: int, op: dict = Depends(current_agent)):
+        return station.retake(identifier, leaf, op)
 
     @app.patch("/api/items/{identifier}/leaves/{leaf}")
-    def edit_leaf(identifier: str, leaf: int, body: LeafEdit):
+    def edit_leaf(identifier: str, leaf: int, body: LeafEdit, op: dict = Depends(current_agent)):
         return station.update_leaf(identifier, leaf, body.page_type, body.rotate_degree)
 
     @app.get("/api/items/{identifier}/leaves/{leaf}/thumb")
-    def thumb(identifier: str, leaf: int, size: str = "preview"):
+    def thumb(identifier: str, leaf: int, size: str = "preview", op: dict = Depends(current_agent)):
         folder = station.item_dir(identifier) / "thumbs"
         path = (folder / "small" if size == "small" else folder) / f"{leaf:04d}.jpg"
         if not path.exists():
@@ -201,7 +296,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/items/{identifier}/leaves/{leaf}/image")
-    def full_image(identifier: str, leaf: int):
+    def full_image(identifier: str, leaf: int, op: dict = Depends(current_agent)):
         """Full-resolution image turned upright by the leaf's rotation, for the magnifier."""
         return FileResponse(station.upright_image(identifier, leaf), media_type="image/jpeg",
                             headers={"Cache-Control": "no-cache"})

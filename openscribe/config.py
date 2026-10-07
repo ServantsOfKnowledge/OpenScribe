@@ -90,12 +90,14 @@ class Settings:
     auto_assert_last: bool = True       # last spread: Cover (left), Color Card (right)
     # what a new book starts from
     book_defaults: dict = field(default_factory=_default_book)
+    # agent sign-in
+    session_hours: int = 12             # a sign-in lasts one shift
     # not editable from the UI
     data_dir: Path = Path("data")
     collection_sets_file: Path = DEFAULT_COLLECTION_SETS
 
     EDITABLE = ("scanner", "scanning_center", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
-                "background_jp2", "auto_assert_first", "auto_assert_last", "book_defaults")
+                "background_jp2", "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours")
 
     # ---- derived values ------------------------------------------------
     def collection_sets(self) -> dict:
@@ -134,6 +136,8 @@ class Settings:
             raise SettingsError("JP2 compression ratio must be between 1 and 200")
         if int(self.jp2_workers) < 0:
             raise SettingsError("JP2 workers cannot be negative")
+        if not 1 <= int(self.session_hours) <= 72:
+            raise SettingsError("Sign-in length must be between 1 and 72 hours")
         b = self.book_defaults
         if b.get("page_progression") not in PAGE_PROGRESSIONS:
             raise SettingsError("Default page progression must be lr or rl")
@@ -169,7 +173,7 @@ class Settings:
                     value = tuple(int(v) for v in value)
                 elif key in ("jp2_ratio",):
                     value = float(value)
-                elif key in ("jp2_workers",):
+                elif key in ("jp2_workers", "session_hours"):
                     value = int(value)
                 elif key in ("background_jp2", "auto_assert_first", "auto_assert_last"):
                     value = bool(value)

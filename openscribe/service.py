@@ -22,6 +22,8 @@ from PIL import Image
 
 from .cameras import CameraRig, build_rig
 from .config import PAGE_PROGRESSIONS, PAGE_TYPES, ROTATIONS, Settings, SettingsError
+from . import auth
+from .auth import AuthError
 from .packager import build_package, convert_to_jp2, jp2_is_fresh
 from .repub import OutboxClient, RepubClient
 from .store import BOOK_FIELDS, Store
@@ -54,6 +56,7 @@ class Station:
         self._jobs: dict[tuple[str, int], Future] = {}
         self._jobs_lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=settings.worker_count(), thread_name_prefix="jp2")
+        self.throttle = auth.LoginThrottle()
 
     def close(self) -> None:
         self._pool.shutdown(wait=True)
@@ -87,8 +90,8 @@ class Station:
             raise WorkflowError(f"No item {identifier}", 404)
         return item
 
-    def _event(self, item: dict, event: str) -> None:
-        ts = self.store.add_event(item["id"], event)
+    def _event(self, item: dict, event: str, actor: dict | None = None) -> None:
+        ts = self.store.add_event(item["id"], event, operator=actor["username"] if actor else "")
         with open(self.item_dir(item["identifier"]) / "status_history.log", "a") as fh:
             fh.write(f"{ts:.7f},{event}\n")
 
@@ -130,13 +133,14 @@ class Station:
     def _scene(page_type: str) -> str | None:
         return {"Color Card": "color_card", "Cover": "cover"}.get(page_type)
 
-    def _add_leaf(self, item: dict, number: int, side: str, shot, page_type: str) -> dict:
+    def _add_leaf(self, item: dict, number: int, side: str, shot, page_type: str, actor: dict | None = None) -> dict:
         rotation = self.s.default_rotation(side)
         self._save_shot(item["identifier"], number, shot.jpeg, rotation)
         return self.store.add_leaf(
             item["id"], leaf_number=number, side=side, page_type=page_type,
             rotate_degree=rotation, camera_time=shot.camera_time,
-            orig_file_name=f"{number:04d}.jpg", camera_file=shot.camera_file)
+            orig_file_name=f"{number:04d}.jpg", camera_file=shot.camera_file,
+            captured_by=actor["username"] if actor else "")
 
     # ---- background JP2 conversion ----------------------------------------
     def _queue_jp2(self, identifier: str, leaf_number: int) -> None:
@@ -197,7 +201,7 @@ class Station:
             clean[key] = value
         return clean
 
-    def create_item(self, *, identifier: str, title: str, **fields) -> dict:
+    def create_item(self, *, identifier: str, title: str, actor: dict | None = None, **fields) -> dict:
         identifier = identifier.strip()
         if not IDENTIFIER_RE.match(identifier):
             raise WorkflowError("Identifier needs 3 to 101 letters, digits, dots, dashes or underscores", 422)
@@ -205,15 +209,19 @@ class Station:
             raise WorkflowError(f"Identifier {identifier} already exists")
         defaults = {k: v for k, v in self.s.book_defaults.items() if k in BOOK_FIELDS}
         given = {k: v for k, v in fields.items() if v not in (None, "")}
+        if actor:  # the signed-in agent is the book's operator
+            given["operator"] = actor["username"]
         values = self._check_book_fields({**defaults, **given, "title": title})
         item = self.store.create_item(identifier=identifier, state="identifier_assigned", **values)
         self.item_dir(identifier).mkdir(parents=True, exist_ok=True)
-        self._event(item, "uuid_assigned")
-        self._event(item, "identifier_assigned")
+        self._event(item, "uuid_assigned", actor)
+        self._event(item, "identifier_assigned", actor)
         return item
 
-    def update_book(self, identifier: str, fields: dict) -> dict:
+    def update_book(self, identifier: str, fields: dict, actor: dict | None = None) -> dict:
         item = self._item(identifier)
+        if "operator" in fields and actor and actor["role"] != "admin":
+            raise WorkflowError("Only an admin can change a book's operator", 403)
         if item["state"] not in REVIEWING:
             raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
         clean = self._check_book_fields(fields)
@@ -230,32 +238,32 @@ class Station:
         return item
 
     # ---- capture ---------------------------------------------------------
-    def _begin_scribing(self, item: dict) -> None:
+    def _begin_scribing(self, item: dict, actor: dict | None = None) -> None:
         if item["state"] == "identifier_assigned":
             self.store.set_state(item["id"], "scribing")
-            self._event(item, "scribing")
+            self._event(item, "scribing", actor)
 
-    def shoot_spread(self, identifier: str) -> list[dict]:
+    def shoot_spread(self, identifier: str, actor: dict | None = None) -> list[dict]:
         item = self._item(identifier)
         self._require_state(item, CAPTURING, "shoot")
         number = self.store.next_leaf_number(item["id"])
         first = number == 0 and self.s.auto_assert_first
         shots = self.rig.shoot(list(SPREAD_SIDES), {"left": "color_card", "right": "cover"} if first else None)
-        self._begin_scribing(item)
+        self._begin_scribing(item, actor)
         types = {"left": "Color Card", "right": "Cover"} if first else {}
-        return [self._add_leaf(item, number + i, role, shots[role], types.get(role, "Normal"))
+        return [self._add_leaf(item, number + i, role, shots[role], types.get(role, "Normal"), actor)
                 for i, role in enumerate(SPREAD_SIDES)]
 
-    def shoot_insert(self, identifier: str) -> dict:
+    def shoot_insert(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, CAPTURING, "shoot")
         number = self.store.next_leaf_number(item["id"])
         if number < 2:
             raise WorkflowError("Shoot the first spread before an insert")
         shot = self.rig.shoot(["insert"])["insert"]
-        return self._add_leaf(item, number, "insert", shot, "Normal")
+        return self._add_leaf(item, number, "insert", shot, "Normal", actor)
 
-    def retake(self, identifier: str, leaf_number: int) -> dict:
+    def retake(self, identifier: str, leaf_number: int, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, REVIEWING, "retake")
         leaf = self.store.get_leaf(item["id"], leaf_number)
@@ -270,7 +278,7 @@ class Station:
         self._save_shot(identifier, leaf_number, shot.jpeg, leaf["rotate_degree"])
         return self.store.update_leaf(item["id"], leaf_number, camera_time=shot.camera_time,
                                       camera_file=shot.camera_file, retakes=leaf["retakes"] + 1,
-                                      captured_at=time.time())
+                                      captured_at=time.time(), captured_by=actor["username"] if actor else "")
 
     def update_leaf(self, identifier: str, leaf_number: int, page_type: str | None = None,
                     rotate_degree: int | None = None) -> dict:
@@ -337,7 +345,7 @@ class Station:
                             + " (after reopening, retype the old closing spread)")
         return {"errors": errors, "warnings": warnings}
 
-    def finish(self, identifier: str) -> dict:
+    def finish(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, ("scribing",), "finish capture")
         leaves = self.store.list_leaves(item["id"])
@@ -352,43 +360,43 @@ class Station:
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
         self.store.set_state(item["id"], "ready_for_packaging")
-        self._event(item, "ready_for_packaging")
+        self._event(item, "ready_for_packaging", actor)
         return report
 
-    def reopen(self, identifier: str) -> dict:
+    def reopen(self, identifier: str, actor: dict | None = None) -> dict:
         """Back to scribing, to shoot more pages, retake, or edit book details.
         A package built earlier is discarded because it no longer matches the book."""
         item = self._item(identifier)
         self._require_state(item, REOPENABLE, "reopen")
         shutil.rmtree(self.item_dir(identifier) / "package", ignore_errors=True)
         self.store.set_state(item["id"], "scribing")
-        self._event(item, "capture_resumed")
+        self._event(item, "capture_resumed", actor)
         for leaf in self.store.list_leaves(item["id"]):  # JP2s were cleaned after packaging
             if not self._jp2_path(identifier, leaf["leaf_number"]).exists():
                 self._queue_jp2(identifier, leaf["leaf_number"])
         return self.get_item(identifier)
 
     # ---- package and queue -----------------------------------------------
-    def package(self, identifier: str) -> dict:
+    def package(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, ("ready_for_packaging",), "package")
         report = self.qc(identifier)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
         self.store.set_state(item["id"], "packaging")
-        self._event(item, "packaging_started")
+        self._event(item, "packaging_started", actor)
         self._wait_jp2(identifier)
         try:
             summary = build_package(
                 item=item, leaves=self.store.list_leaves(item["id"]),
                 cset=self.collection_sets[item["collection_set"]], settings=self.s,
                 item_dir=self.item_dir(identifier), camera=self._camera_model(),
-                log=lambda event: self._event(item, event))
+                log=lambda event: self._event(item, event, actor))
         except Exception:
             self.store.set_state(item["id"], "ready_for_packaging")
-            self._event(item, "packaging_failed")
+            self._event(item, "packaging_failed", actor)
             raise
-        self._event(item, "packaging_completed")
+        self._event(item, "packaging_completed", actor)
         self.store.set_state(item["id"], "packaging_completed")
         return summary
 
@@ -396,13 +404,107 @@ class Station:
         models = {c["model"] for c in self.rig.status() if c.get("model")}
         return ", ".join(sorted(models)) or "USB PTP Class Camera"
 
-    def queue_upload(self, identifier: str) -> dict:
+    def queue_upload(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, ("packaging_completed",), "queue the upload")
         result = self.repub.submit(identifier, self.item_dir(identifier) / "package")
-        self._event(item, "upload_queued")
+        self._event(item, "upload_queued", actor)
         self.store.set_state(item["id"], "upload_queued")
         return result
 
     def history(self, identifier: str) -> list[dict]:
         return self.store.events(self._item(identifier)["id"])
+
+    # ---- scan agents --------------------------------------------------------
+    def setup_needed(self) -> bool:
+        return self.store.count_operators() == 0
+
+    def setup_admin(self, username: str, name: str, password: str) -> tuple[dict, str]:
+        """Create the first admin on a new station and sign them in. Refused once any agent exists."""
+        if not self.setup_needed():
+            raise AuthError("This station is already set up. Sign in instead.", 409)
+        op = self._new_agent(username, name, "admin", password)
+        return op, self._start_session(op)
+
+    def login(self, username: str, password: str) -> tuple[dict, str]:
+        username = (username or "").strip().lower()
+        self.throttle.check(username)
+        op = self.store.get_operator_by_username(username)
+        if not op or not auth.verify_password(password or "", op["password_hash"]):
+            self.throttle.failed(username)
+            raise AuthError("Wrong username or password")
+        if not op["active"]:
+            raise AuthError("This agent is deactivated. Ask a station admin.", 403)
+        self.throttle.succeeded(username)
+        return op, self._start_session(op)
+
+    def _start_session(self, op: dict) -> str:
+        token = auth.new_token()
+        self.store.create_session(auth.token_hash(token), op["id"], self.s.session_hours)
+        self.store.update_operator(op["id"], last_login=time.time())
+        return token
+
+    def session_agent(self, token: str | None) -> dict | None:
+        return self.store.session_operator(auth.token_hash(token)) if token else None
+
+    def logout(self, token: str | None) -> None:
+        if token:
+            self.store.delete_session(auth.token_hash(token))
+
+    def list_agents(self) -> list[dict]:
+        return [auth.public(op) for op in self.store.list_operators()]
+
+    def _new_agent(self, username: str, name: str, role: str, password: str) -> dict:
+        username = auth.check_username(username)
+        name = (name or "").strip()
+        if not name:
+            raise AuthError("Name is required", 422)
+        if role not in auth.ROLES:
+            raise AuthError(f"Role must be one of {', '.join(auth.ROLES)}", 422)
+        auth.check_password_rules(password)
+        if self.store.get_operator_by_username(username):
+            raise AuthError(f"Username {username} is taken", 409)
+        return self.store.create_operator(username=username, name=name, role=role,
+                                          password_hash=auth.hash_password(password))
+
+    def add_agent(self, username: str, name: str, role: str, password: str) -> dict:
+        return auth.public(self._new_agent(username, name, role, password))
+
+    def update_agent(self, op_id: int, fields: dict, actor: dict) -> dict:
+        op = self.store.get_operator(op_id)
+        if not op:
+            raise AuthError("No such agent", 404)
+        changes = {}
+        if "name" in fields:
+            if not str(fields["name"]).strip():
+                raise AuthError("Name is required", 422)
+            changes["name"] = str(fields["name"]).strip()
+        if "role" in fields:
+            if fields["role"] not in auth.ROLES:
+                raise AuthError(f"Role must be one of {', '.join(auth.ROLES)}", 422)
+            changes["role"] = fields["role"]
+        if "active" in fields:
+            changes["active"] = 1 if fields["active"] else 0
+        if "password" in fields:
+            auth.check_password_rules(fields["password"])
+            changes["password_hash"] = auth.hash_password(fields["password"])
+        if not changes:
+            raise AuthError("Nothing to change", 422)
+        loses_admin = op["role"] == "admin" and op["active"] and (
+            changes.get("role", "admin") != "admin" or changes.get("active", 1) == 0)
+        if loses_admin and self.store.count_operators(role="admin", active_only=True) <= 1:
+            raise AuthError("A station needs at least one active admin", 409)
+        if op["id"] == actor["id"] and changes.get("active") == 0:
+            raise AuthError("You cannot deactivate yourself", 409)
+        updated = self.store.update_operator(op_id, **changes)
+        if changes.get("active") == 0 or "password_hash" in changes or "role" in changes:
+            self.store.delete_operator_sessions(op_id)  # sign them out everywhere
+        return auth.public(updated)
+
+    def change_own_password(self, actor: dict, current: str, new: str, token: str) -> None:
+        op = self.store.get_operator(actor["id"])
+        if not auth.verify_password(current or "", op["password_hash"]):
+            raise AuthError("Current password is wrong", 403)
+        auth.check_password_rules(new)
+        self.store.update_operator(op["id"], password_hash=auth.hash_password(new))
+        self.store.delete_operator_sessions(op["id"], keep=auth.token_hash(token))  # other devices sign in again

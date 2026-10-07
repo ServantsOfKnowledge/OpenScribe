@@ -42,6 +42,22 @@ CREATE TABLE IF NOT EXISTS leaves (
     captured_at REAL NOT NULL,
     UNIQUE (item_id, leaf_number)
 );
+CREATE TABLE IF NOT EXISTS operators (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL,
+    last_login REAL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    operator_id INTEGER NOT NULL REFERENCES operators(id),
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS status_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id TEXT NOT NULL REFERENCES items(id),
@@ -59,6 +75,8 @@ ITEM_MIGRATIONS = {
     "isbn": "TEXT NOT NULL DEFAULT ''",
     "notes": "TEXT NOT NULL DEFAULT ''",
 }
+LEAF_MIGRATIONS = {"captured_by": "TEXT NOT NULL DEFAULT ''"}
+EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
 BOOK_FIELDS = ("title", "creator", "language", "collection_set", "page_progression", "operator",
                "ppi", "publisher", "date", "volume", "isbn", "notes")
 
@@ -69,10 +87,12 @@ class Store:
         self._lock = threading.RLock()
         with self.conn() as c:
             c.executescript(SCHEMA)
-            have = {row["name"] for row in c.execute("PRAGMA table_info(items)")}
-            for column, decl in ITEM_MIGRATIONS.items():
-                if column not in have:
-                    c.execute(f"ALTER TABLE items ADD COLUMN {column} {decl}")
+            for table, columns in (("items", ITEM_MIGRATIONS), ("leaves", LEAF_MIGRATIONS),
+                                   ("status_history", EVENT_MIGRATIONS)):
+                have = {row["name"] for row in c.execute(f"PRAGMA table_info({table})")}
+                for column, decl in columns.items():
+                    if column not in have:
+                        c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     @contextmanager
     def conn(self):
@@ -157,13 +177,79 @@ class Store:
         return self.get_leaf(item_id, leaf_number)
 
     # status history
-    def add_event(self, item_id: str, event: str, ts: float | None = None) -> float:
+    def add_event(self, item_id: str, event: str, ts: float | None = None, operator: str = "") -> float:
         ts = ts or time.time()
         with self.conn() as c:
-            c.execute("INSERT INTO status_history (item_id, ts, event) VALUES (?, ?, ?)", (item_id, ts, event))
+            c.execute("INSERT INTO status_history (item_id, ts, event, operator) VALUES (?, ?, ?, ?)",
+                      (item_id, ts, event, operator))
         return ts
 
     def events(self, item_id: str) -> list[dict]:
         with self.conn() as c:
-            rows = c.execute("SELECT ts, event FROM status_history WHERE item_id = ? ORDER BY id", (item_id,)).fetchall()
+            rows = c.execute("SELECT ts, event, operator FROM status_history WHERE item_id = ? ORDER BY id", (item_id,)).fetchall()
         return [dict(r) for r in rows]
+
+    # agents
+    def count_operators(self, role: str | None = None, active_only: bool = False) -> int:
+        sql, args = "SELECT COUNT(*) AS n FROM operators WHERE 1=1", []
+        if role:
+            sql += " AND role = ?"; args.append(role)
+        if active_only:
+            sql += " AND active = 1"
+        with self.conn() as c:
+            return c.execute(sql, args).fetchone()["n"]
+
+    def create_operator(self, *, username: str, name: str, role: str, password_hash: str) -> dict:
+        with self.conn() as c:
+            cur = c.execute("INSERT INTO operators (username, name, role, password_hash, active, created_at) "
+                            "VALUES (?, ?, ?, ?, 1, ?)", (username, name, role, password_hash, time.time()))
+            op_id = cur.lastrowid
+        return self.get_operator(op_id)
+
+    def get_operator(self, op_id: int) -> dict | None:
+        with self.conn() as c:
+            row = c.execute("SELECT * FROM operators WHERE id = ?", (op_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_operator_by_username(self, username: str) -> dict | None:
+        with self.conn() as c:
+            row = c.execute("SELECT * FROM operators WHERE username = ?", (username,)).fetchone()
+        return dict(row) if row else None
+
+    def list_operators(self) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute("SELECT * FROM operators ORDER BY active DESC, name").fetchall()
+        return [dict(r) for r in rows]
+
+    def update_operator(self, op_id: int, **fields) -> dict:
+        allowed = {"name", "role", "active", "password_hash", "last_login"}
+        if set(fields) - allowed:
+            raise ValueError(f"Not an agent field: {', '.join(sorted(set(fields) - allowed))}")
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self.conn() as c:
+            c.execute(f"UPDATE operators SET {sets} WHERE id = ?", [*fields.values(), op_id])
+        return self.get_operator(op_id)
+
+    # sessions
+    def create_session(self, token_hash: str, operator_id: int, hours: float) -> None:
+        now = time.time()
+        with self.conn() as c:
+            c.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+            c.execute("INSERT INTO sessions (token_hash, operator_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                      (token_hash, operator_id, now, now + hours * 3600))
+
+    def session_operator(self, token_hash: str) -> dict | None:
+        """The active agent for a live session, or None."""
+        with self.conn() as c:
+            row = c.execute("SELECT o.* FROM sessions s JOIN operators o ON o.id = s.operator_id "
+                            "WHERE s.token_hash = ? AND s.expires_at > ? AND o.active = 1",
+                            (token_hash, time.time())).fetchone()
+        return dict(row) if row else None
+
+    def delete_session(self, token_hash: str) -> None:
+        with self.conn() as c:
+            c.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    def delete_operator_sessions(self, operator_id: int, keep: str | None = None) -> None:
+        with self.conn() as c:
+            c.execute("DELETE FROM sessions WHERE operator_id = ? AND token_hash != ?", (operator_id, keep or ""))

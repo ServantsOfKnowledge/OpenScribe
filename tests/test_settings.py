@@ -16,11 +16,6 @@ from openscribe.store import Store
 BOOK = {"identifier": "sok.test.book0001", "title": "Settings Book", "operator": "om"}
 
 
-@pytest.fixture
-def client(tmp_path):
-    settings = Settings(data_dir=tmp_path, sim_size=(300, 200), jp2_ratio=10.0, jp2_workers=2)
-    with TestClient(create_app(settings)) as c:
-        yield c
 
 
 def shoot(client, base, spreads):

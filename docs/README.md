@@ -20,12 +20,47 @@ python -m openscribe                       # http://127.0.0.1:8000
 
 Tests: `pip install -r requirements-dev.txt && pytest`.
 
+## Sign-in and scan agents
+
+Each station has its own agents, kept in its database. Nothing on the station works until an
+agent signs in.
+
+- **First start:** the station asks for the first admin account. Once one agent exists, this
+  setup screen is gone for good.
+- **Admins** change Station settings, bind cameras and manage agents on **Station → Agents** (add,
+  change role, reset password, deactivate). Admins can also scan.
+- **Agents** create books, shoot, review, package and send to Repub. They do not see the Station page.
+- **Switch agent** (header) signs the current agent out so the next one can sign in. A sign-in
+  lasts a shift (**Station → Identity → Sign-in length**, 12 hours by default).
+- Each agent can change their own password from their name in the header; other devices they
+  are signed in on are signed out.
+- **Who did what** is recorded: a new book's operator is the agent who created it (only an admin
+  can reassign it), each leaf records who shot it, and each status event records who triggered it.
+  The book's **Details** tab shows these. The scribe-format `status_history.log` stays `epoch,event`.
+- Deactivating an agent, resetting their password or changing their role signs them out everywhere.
+  A station always keeps at least one active admin, and admins cannot deactivate themselves.
+- Five wrong passwords for one username within five minutes lock that username for a minute.
+- Passwords are stored as PBKDF2-SHA256 hashes; the session cookie is HttpOnly and SameSite=Strict
+  and only its SHA-256 is stored. Changing requests must carry the header `X-OpenScribe: 1`, which a
+  page on another site cannot add.
+- **Locked out?** From a shell on the station (same `OPENSCRIBE_DATA`):
+
+  ```bash
+  python -m openscribe reset-password USERNAME   # new password, reactivates, signs out everywhere
+  python -m openscribe add-admin USERNAME        # add another admin
+  ```
+
+The app serves plain HTTP. On a station that is reached over the network (for example the Docker
+setup, which listens on 0.0.0.0), put it behind HTTPS so passwords and cookies are not sent in
+the clear.
+
 ## Where each setting lives
 
 | Scope | Edited on | Stored in | Examples |
 | --- | --- | --- | --- |
-| Station: applies to every book | **Station** page (header) | `<data>/station.json` | Scanner name, scanning center, camera per role and its default rotation, JP2 compression and workers, background conversion, page-type rules, new-book defaults |
-| Book: one book | **New book** form, then the book's **Details** tab | `station.db` | Identifier, title, creator, language, collection set, page progression, operator, ppi, publisher, date, volume, ISBN, notes |
+| Station: applies to every book (admin) | **Station** page (header) | `<data>/station.json` | Scanner name, scanning center, sign-in length, camera per role and its default rotation, JP2 compression and workers, background conversion, page-type rules, new-book defaults |
+| Agents: who may use the station (admin) | **Station → Agents** | `station.db` | Name, username, role, password, active |
+| Book: one book | **New book** form, then the book's **Details** tab | `station.db` | Identifier, title, creator, language, collection set, page progression, ppi, publisher, date, volume, ISBN, notes; operator is the signed-in agent |
 | Leaf: one page image | Book's **Capture** and **Pages** tabs | `station.db` | Page type, rotation, retake |
 
 - A new book copies the station's **New book defaults**. Changing the defaults later does not touch
@@ -95,8 +130,16 @@ baseline. The real-camera backends are not yet tested on hardware.
 
 ## API
 
+Every route below except `/api/auth/*` needs a signed-in agent; `/api/station*` and
+`/api/agents*` need an admin. POST, PUT, PATCH and DELETE need the header `X-OpenScribe: 1`.
+
 | Method and path | Purpose |
 | --- | --- |
+| `GET /api/auth/status` | Whether the station needs setup, and the signed-in agent |
+| `POST /api/auth/setup` | Create the first admin (only while the station has no agents) |
+| `POST /api/auth/login`, `/logout` | Sign in and out (session cookie) |
+| `POST /api/auth/password` | Change your own password |
+| `GET` / `POST /api/agents`, `PATCH /api/agents/{id}` | List, add and change agents (admin) |
 | `GET /api/config` | Page types, rotations, collection sets, new-book defaults, camera status |
 | `GET` / `PUT /api/station` | Station settings (PUT takes a partial update, validates, saves, rebinds cameras) |
 | `GET /api/station/cameras/detect` | Cameras found by gphoto2 and PTP/IP |
@@ -125,7 +168,8 @@ selected leaf. The logo and the Inter font ship in `openscribe/static/assets/` s
 - `vijaya-evening-college` is missing from the collection sets: its collection string was not
   visible in the Scribe3 screenshot.
 - `_meta.xml` omits `rcs_key` and `repub_state`; the Repub client will decide what it needs.
-- `openscribe/processor.py` (crop, deskew, dewarp vendored from Repub) is not used by the station.
+- `openscribe/processor.py` (crop, deskew, dewarp vendored from Repub) is kept for upcoming station-side
+  processing; nothing calls it yet. It needs `opencv-python-headless` (and `page-dewarp` for dewarping).
 
 ## Next: Repub integration
 

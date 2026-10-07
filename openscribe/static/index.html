@@ -173,18 +173,29 @@ ol.hist{margin:8px 0 0;padding-left:22px;font-size:13px;max-height:360px;overflo
 .found{margin-top:12px;font-size:14px}
 .found li{margin:4px 0}
 .savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line2);padding:12px 0;display:flex;gap:14px;align-items:center;margin-top:-10px}
+/* sign-in */
+.signin{max-width:400px;margin:56px auto 0}
+.signin .hero{justify-content:center;text-align:center;flex-direction:column;gap:10px;padding-top:0}
+.signin form{display:grid;gap:12px}
+.agent{display:inline-flex;align-items:center;gap:10px;margin-left:18px;font-size:13px}
+.agent b{color:var(--ink);font-weight:600}
+.agent .role{font-size:11.5px;padding:0 6px;border:1px solid var(--line2);border-radius:4px}
+.agent button{padding:4px 10px;font-size:13px}
+table.agents td{padding:8px 10px}
+tr.inactive td{color:#9a9a98}
 @media (max-width:980px){.books,.pages-wrap,.details,.station{grid-template-columns:1fr}.viewers{grid-template-columns:1fr}.station nav{display:none}.steps{flex-wrap:wrap}}
 </style>
 </head>
 <body>
 <header class="bar">
   <a class="brand" href="#/"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
-  <nav class="nav" aria-label="Main">
+  <nav class="nav" aria-label="Main" id="mainnav" hidden>
     <a href="#/" id="nav-books">Books</a>
     <a href="#/station" id="nav-station">Station</a>
   </nav>
   <span class="spacer"></span>
-  <a class="cams" id="cams" href="#/station/cameras" title="Camera status. Set cameras up on the Station page." aria-live="polite"></a>
+  <a class="cams" id="cams" href="#/station/cameras" title="Camera status" aria-live="polite"></a>
+  <span class="agent" id="agent" hidden></span>
 </header>
 <main id="view"></main>
 <footer class="site">OpenScribe, built for <a href="https://archive.org/details/ServantsOfKnowledge">Servants of Knowledge</a>. Packages go to Repub.</footer>
@@ -202,14 +213,17 @@ const ROLE_HINT = {left:'Shoots the left page of each spread', right:'Shoots the
 const BACKEND = {simulated:'Simulated (no hardware)', gphoto2:'gphoto2 over USB', ptp:'PTP (USB or network)', http:'HTTP snapshot URL', v4l2:'Video device (v4l2)'};
 const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:port for PTP/IP', http:'http://camera/snapshot.jpg', v4l2:'/dev/video0'};
 const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];
-let cfg = null, item = null, busy = false, message = {text:'', err:false};
+let cfg = null, me = null, item = null, busy = false, message = {text:'', err:false};
 let sel = null, shown = [], tab = 'capture', jp2Timer = null;
 let mag = localStorage.mag || '1';
 let showShots = localStorage.showShots !== '0';
 
 async function api(method, url, body) {
-  const res = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  const headers = {'X-OpenScribe': '1'};
+  if (body) headers['Content-Type'] = 'application/json';
+  const res = await fetch(url, {method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin'});
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !url.startsWith('/api/auth/')) { showSignIn('Your sign-in has ended. Sign in again.'); throw new Error('Signed out'); }
   if (!res.ok) {
     const d = data.detail;
     throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? d.map(x => x.msg).join('; ') : 'Request failed (' + res.status + ')');
@@ -234,10 +248,16 @@ async function route() {
   clearInterval(jp2Timer);
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   try {
+    if (!me) return;
+    if (parts[0] === 'station' && me.role !== 'admin') { location.hash = '#/'; return; }
     if (parts[0] === 'station') { setNav('station'); await showStation(parts[1]); }
+    else if (parts[0] === 'account') { setNav(''); showAccount(); }
     else if (parts[0] === 'book' && parts[1]) { setNav('books'); await openBook(parts[1], parts[2] || 'capture'); }
     else { setNav('books'); await showBooks(); }
-  } catch (err) { $('#view').innerHTML = `<p class="notice err">${esc(err.message)}</p><p><a href="#/">Back to books</a></p>`; }
+  } catch (err) {
+    if (!me) return;  // signed out mid-request: the sign-in screen is already showing
+    $('#view').innerHTML = `<p class="notice err">${esc(err.message)}</p><p><a href="#/">Back to books</a></p>`;
+  }
 }
 window.addEventListener('hashchange', route);
 
@@ -263,14 +283,14 @@ async function showBooks() {
         <div class="two"><label class="f">Language<input name="language" value="${esc(d.language)}"></label>
           <label class="f">Page progression<select name="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
         <label class="f">Collection set<select name="collection_set">${options(sets, d.collection_set)}</select></label>
-        <label class="f">Operator<input name="operator" value="${esc(localStorage.operator || '')}"></label>
+        <p class="small" style="margin:0">Operator: <b class="ident">${esc(me.name)}</b> (${esc(me.username)}), the signed-in agent.</p>
         <details class="more"><summary>More details (optional)</summary><div class="grid" style="display:grid;gap:12px">
           <div class="two"><label class="f">Publisher<input name="publisher"></label><label class="f">Date<input name="date" placeholder="1921"></label></div>
           <div class="two"><label class="f">Volume<input name="volume"></label><label class="f">ISBN or ISSN<input name="isbn"></label></div>
           <label class="f">PPI<input name="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"><span class="hint">Station default ${esc(d.ppi)}. Change only if this book is shot differently.</span></label>
           <label class="f">Notes<textarea name="notes" rows="2"></textarea></label></div></details>
         <button class="primary" type="submit">Start capturing</button>
-        <p class="small muted" style="margin:0">Defaults come from the <a href="#/station/defaults">Station page</a>.</p>
+        <p class="small muted" style="margin:0">Defaults come from the station${me.role === 'admin' ? ' (<a href="#/station/defaults">change</a>)' : ''}.</p>
         <div id="msg" class="msg" role="status"></div>
       </form>
     </div>`;
@@ -284,7 +304,6 @@ async function showBooks() {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
     body.ppi = body.ppi ? +body.ppi : null;
-    localStorage.operator = body.operator;
     try { const made = await api('POST', '/api/items', body); location.hash = '#/book/' + encodeURIComponent(made.identifier); }
     catch (err) { say(err.message, true); }
   };
@@ -393,7 +412,7 @@ function inspector(l) {
     <label class="f">Page type<select id="ptype" ${can ? '' : 'disabled'}>${options(cfg.page_types, l.page_type)}</select></label>
     <label class="f">Rotation<select id="rot" ${can ? '' : 'disabled'}>${options(cfg.rotations, l.rotate_degree, r => r + '°')}</select></label>
     <button id="retake" ${can && !busy ? '' : 'disabled'}>Retake leaf<kbd>R</kbd></button>
-    <span class="small num">${esc(SIDE[l.side])} camera, ${l.camera_time.toFixed(2)} s, ${l.retakes} retake${l.retakes === 1 ? '' : 's'}</span></div>`;
+    <span class="small num">${esc(SIDE[l.side])} camera, ${l.camera_time.toFixed(2)} s, ${l.retakes} retake${l.retakes === 1 ? '' : 's'}${l.captured_by ? ', shot by ' + esc(l.captured_by) : ''}</span></div>`;
 }
 
 /* pages tab */
@@ -404,10 +423,10 @@ function pagesTab() {
       <td class="num ident">${x.leaf_number}</td><td>${esc(SIDE[x.side])}</td>
       <td><span style="display:inline-flex;gap:6px;align-items:center">${sw(x.page_type)}<select data-edit="page_type" data-n="${x.leaf_number}" aria-label="Page type for leaf ${x.leaf_number}" ${can ? '' : 'disabled'}>${options(cfg.page_types, x.page_type)}</select></span></td>
       <td><select data-edit="rotate_degree" data-n="${x.leaf_number}" aria-label="Rotation for leaf ${x.leaf_number}" ${can ? '' : 'disabled'}>${options(cfg.rotations, x.rotate_degree, r => r + '°')}</select></td>
-      <td class="num">${x.retakes}</td><td class="num">${x.camera_time.toFixed(2)} s</td>
+      <td class="num">${x.retakes}</td><td class="num">${x.camera_time.toFixed(2)} s</td><td class="small">${esc(x.captured_by)}</td>
       <td><button data-retake="${x.leaf_number}" ${can && !busy ? '' : 'disabled'}>Retake</button></td></tr>`).join('');
   return `<div class="pages-wrap">
-      <div><table class="list pages"><thead><tr><th>Page</th><th>Leaf</th><th>Camera</th><th>Page type</th><th>Rotation</th><th>Retakes</th><th>Shot in</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <div><table class="list pages"><thead><tr><th>Page</th><th>Leaf</th><th>Camera</th><th>Page type</th><th>Rotation</th><th>Retakes</th><th>Shot in</th><th>By</th><th></th></tr></thead><tbody>${rows}</tbody></table>
         ${item.leaves.length ? '' : '<p class="empty">No pages yet. Shoot the first spread on the Capture tab.</p>'}</div>
       <aside class="pv">${l ? `${frame(l)}<div class="tools" style="margin-top:8px"><span>Magnifier</span>${magSeg()}</div><div class="small num">Leaf ${l.leaf_number}, ${esc(l.page_type)}, ${esc(SIDE[l.side])} camera, rotated ${l.rotate_degree}°</div>`
         : '<p class="empty">Select a page to preview it here.</p>'}</aside>
@@ -428,7 +447,7 @@ function detailsTab() {
       <label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options(cfg.collection_sets.map(c => c.name), item.collection_set)}</select></label>
       <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
       <div class="two">${f('volume', 'Volume')}${f('isbn', 'ISBN or ISSN')}</div>
-      <div class="two">${f('operator', 'Operator')}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
+      <div class="two">${me.role === 'admin' ? f('operator', 'Operator') : `<label class="f">Operator<input value="${esc(item.operator)}" disabled><span class="hint">Set to the agent who created the book</span></label>`}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
       <label class="f">Notes<textarea name="notes" rows="3" ${can ? '' : 'disabled'}>${esc(item.notes)}</textarea></label>
       ${can ? '<div><button class="primary" type="submit">Save book details</button></div>' : ''}
     </form>
@@ -438,10 +457,17 @@ function detailsTab() {
       <div class="panel" style="margin-top:14px"><h3>From the station</h3>
         <dl class="facts"><dt>Scanner</dt><dd>${esc(cfg.station.scanner)}</dd><dt>Scanning center</dt><dd>${esc(cfg.station.scanning_center)}</dd><dt>Software</dt><dd>${esc(cfg.station.software)}</dd></dl>
         <p class="small" style="margin:10px 0 0">Written into the package when it is built. Change them on the <a href="#/station">Station page</a>.</p></div>
+      <div class="panel" style="margin-top:14px"><h3>Shot by</h3>${shotBy()}</div>
       <div class="panel" style="margin-top:14px"><h3>Status history</h3><ol class="hist" id="histlist"><li>Loading…</li></ol></div>
     </aside></div>`;
 }
 
+function shotBy() {
+  const counts = {};
+  item.leaves.forEach(l => { const k = l.captured_by || 'unknown'; counts[k] = (counts[k] || 0) + 1; });
+  const rows = Object.entries(counts);
+  return rows.length ? `<dl class="facts">${rows.map(([k, n]) => `<dt>${esc(k)}</dt><dd class="num">${n} leaf${n === 1 ? '' : 'ves'}</dd>`).join('')}</dl>` : '<p class="small" style="margin:8px 0 0">No leaves yet.</p>';
+}
 function bindBook() {
   const bind = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
   bind('shoot', () => run('shoot', 'shoot', 'Shooting both pages'));
@@ -465,11 +491,12 @@ function bindBook() {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(form));
     body.ppi = +body.ppi;
+    if (me.role !== 'admin') delete body.operator;
     try { item = await api('PATCH', base(), body); say('Book details saved.'); render(); }
     catch (err) { say(err.message, true); }
   };
   if ($('#histlist')) api('GET', `${base()}/history`).then(h => {
-    $('#histlist').innerHTML = h.map(e => `<li class="num">${new Date(e.ts * 1000).toLocaleString()} <span style="color:var(--ink)">${esc(e.event.replace(/_/g, ' '))}</span></li>`).join('');
+    $('#histlist').innerHTML = h.map(e => `<li class="num">${new Date(e.ts * 1000).toLocaleString()} <span style="color:var(--ink)">${esc(e.event.replace(/_/g, ' '))}</span>${e.operator ? ` <span class="muted">by ${esc(e.operator)}</span>` : ''}</li>`).join('');
   });
   $$('.frame[data-full]').forEach(attachMagnifier);
 }
@@ -574,12 +601,14 @@ function renderStation(res) {
   const sets = cfg.collection_sets;
   $('#view').innerHTML = `<div class="hero" style="padding-bottom:10px"><div><h1>Station</h1><p>Settings that apply to every book shot on this station. Book details, like title and collection set, are set on each book.</p></div></div>
   <div class="station">
-    <nav aria-label="Station sections"><a href="#/station/identity">Identity</a><a href="#/station/cameras">Cameras</a><a href="#/station/packaging">Packaging</a><a href="#/station/rules">Page-type rules</a><a href="#/station/defaults">New book defaults</a><a href="#/station/sets">Collection sets</a></nav>
+    <nav aria-label="Station sections"><a href="#/station/identity">Identity</a><a href="#/station/cameras">Cameras</a><a href="#/station/packaging">Packaging</a><a href="#/station/rules">Page-type rules</a><a href="#/station/defaults">New book defaults</a><a href="#/station/sets">Collection sets</a><a href="#/station/agents">Agents</a></nav>
+    <div>
     <form id="stform" autocomplete="off">
       <section id="st-identity"><h2>Identity</h2><p>Written into every package's metadata. Use the station's archive.org style name.</p>
         <div class="fields"><label class="f">Scanner<input data-k="scanner" value="${esc(st.scanner)}" required></label>
           <label class="f">Scanning center<input data-k="scanning_center" value="${esc(st.scanning_center)}" required></label>
-          <label class="f">Software<input value="${esc(cfg.station.software)}" disabled></label></div></section>
+          <label class="f">Software<input value="${esc(cfg.station.software)}" disabled></label>
+          <label class="f">Sign-in length (hours)<input data-k="session_hours" type="number" min="1" max="72" value="${esc(st.session_hours)}"><span class="hint">Agents sign in again after this long.</span></label></div></section>
       <section id="st-cameras"><h2>Cameras</h2><p>Bind a camera to each role. USB ports can change when a cable is replugged, so detect again after moving cables. Set cameras to JPEG only.</p>
         <div class="camcards">${cfg.roles.map(r => camCard(r, res.cameras)).join('')}</div>
         <div class="found"><button type="button" id="detect">Detect cameras</button> <span class="small" id="detectmsg"></span><ul id="foundlist"></ul></div>
@@ -603,8 +632,12 @@ function renderStation(res) {
         </tbody></table></section>
       <div class="savebar"><button class="primary" type="submit" id="stsave">Save station settings</button><span id="msg" class="msg small" role="status">${esc(message.text)}</span><span class="spacer" style="flex:1"></span><span class="small">Saved to ${esc(res.saved_to)}</span></div>
     </form>
+    <section id="st-agents"><h2>Agents</h2><p>Scan agents sign in to this station. Admins can also change these settings and manage agents. Books, leaves and status events record who did them.</p>
+        <div id="agentsbox"><p class="small">Loading…</p></div></section>
+    </div>
   </div>`;
   bindStation();
+  loadAgents();
 }
 function readStation() {
   const out = {cameras: {}, book_defaults: {}};
@@ -675,9 +708,95 @@ function bindStation() {
 }
 window.addEventListener('beforeunload', e => { if (stDirty && location.hash.startsWith('#/station')) { e.preventDefault(); e.returnValue = ''; } });
 
-(async function start() {
+/* ---------- agents (Station page, admin) ---------- */
+async function loadAgents() {
+  const box = $('#agentsbox'); if (!box) return;
+  const list = await api('GET', '/api/agents');
+  const when = ts => ts ? new Date(ts * 1000).toLocaleString() : 'never';
+  box.innerHTML = `<table class="list agents"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+    ${list.map(a => `<tr class="${a.active ? '' : 'inactive'}" data-agent="${a.id}"><td class="ident">${esc(a.name)}${a.id === me.id ? ' <span class="muted small">(you)</span>' : ''}</td><td class="small">${esc(a.username)}</td>
+      <td><select data-agentrole="${a.id}" aria-label="Role for ${esc(a.name)}">${options(['agent', 'admin'], a.role)}</select></td>
+      <td class="small num">${a.active ? when(a.last_login) : 'Deactivated'}</td>
+      <td style="white-space:nowrap"><button type="button" data-reset="${a.id}">Reset password</button> <button type="button" data-active="${a.id}" data-to="${a.active ? 0 : 1}" ${a.id === me.id ? 'disabled' : ''}>${a.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}
+    </tbody></table>
+    <form id="newagent" class="panel" style="margin-top:14px;display:grid;gap:12px;max-width:900px"><h3>Add an agent</h3>
+      <div class="fields"><label class="f">Name<input name="name" required></label><label class="f">Username<input name="username" required placeholder="name or email" autocomplete="off"></label>
+        <label class="f">Role<select name="role"><option value="agent">Agent: scans books</option><option value="admin">Admin: also manages the station</option></select></label>
+        <label class="f">First password<input name="password" type="password" minlength="8" required autocomplete="new-password"><span class="hint">At least 8 characters. Tell the agent to change it.</span></label></div>
+      <div><button type="submit">Add agent</button> <span class="small" id="agentmsg"></span></div></form>`;
+  const note = (text, err) => { const m = $('#agentmsg'); m.textContent = text; m.style.color = err ? 'var(--bad)' : ''; };
+  const patch = (id, body, done) => api('PATCH', '/api/agents/' + id, body).then(() => { loadAgents(); if (done) setTimeout(() => note(done), 50); }).catch(e => { loadAgents(); setTimeout(() => note(e.message, true), 50); });
+  $$('select[data-agentrole]').forEach(s => s.onchange = () => patch(+s.dataset.agentrole, {role: s.value}, 'Role changed. That agent signs in again.'));
+  $$('button[data-active]').forEach(b => b.onclick = () => patch(+b.dataset.active, {active: b.dataset.to === '1'}, b.dataset.to === '1' ? 'Agent reactivated.' : 'Agent deactivated and signed out.'));
+  $$('button[data-reset]').forEach(b => b.onclick = () => {
+    const pw = prompt('New password for this agent (at least 8 characters). They will be signed out.');
+    if (pw) patch(+b.dataset.reset, {password: pw}, 'Password reset. Give the agent the new password.');
+  });
+  $('#newagent').onsubmit = async e => {
+    e.preventDefault();
+    try { const a = await api('POST', '/api/agents', Object.fromEntries(new FormData(e.target))); await loadAgents(); note(`${a.name} can now sign in as ${a.username}.`); }
+    catch (err) { note(err.message, true); }
+  };
+}
+
+/* ---------- account: change own password ---------- */
+function showAccount() {
+  item = null;
+  $('#view').innerHTML = `<div class="signin" style="margin-top:20px"><div class="panel"><h2>Your account</h2>
+    <p class="small">${esc(me.name)} (${esc(me.username)}), ${esc(me.role)} on ${esc(cfg.station.scanner)}.</p>
+    <form id="pw" style="display:grid;gap:12px"><label class="f">Current password<input name="current" type="password" required autocomplete="current-password"></label>
+      <label class="f">New password<input name="new" type="password" minlength="8" required autocomplete="new-password"><span class="hint">At least 8 characters. Other devices are signed out.</span></label>
+      <button class="primary" type="submit">Change password</button><div id="msg" class="msg" role="status"></div></form></div></div>`;
+  $('#pw').onsubmit = async e => {
+    e.preventDefault();
+    try { await api('POST', '/api/auth/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); say('Password changed.'); }
+    catch (err) { say(err.message, true); }
+  };
+}
+
+/* ---------- sign-in ---------- */
+function signedIn(agent) {
+  me = agent;
+  $('#mainnav').hidden = false;
+  $('#nav-station').hidden = me.role !== 'admin';
+  $('#cams').href = me.role === 'admin' ? '#/station/cameras' : '#/';
+  const chip = $('#agent');
+  chip.hidden = false;
+  chip.innerHTML = `<a href="#/account" title="Your account"><b>${esc(me.name)}</b></a><span class="role">${esc(me.role)}</span><button id="switch" title="Sign out so another agent can sign in">Switch agent</button>`;
+  $('#switch').onclick = async () => { await api('POST', '/api/auth/logout'); showSignIn('Signed out. The next agent can sign in.'); };
+}
+function showSignIn(note = '', setup = false, station = null) {
+  me = null; item = null; clearInterval(jp2Timer);
+  $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = '';
+  const name = station ? station.scanner : (cfg && cfg.station.scanner) || '';
+  $('#view').innerHTML = `<div class="signin"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>${setup ? 'Set up this station' : 'Sign in'}</h1><p>${esc(name)}</p></div></div>
+    <form id="signin" class="panel">
+      ${setup ? '<p class="small" style="margin:0">No one has signed in to this station yet. Create the first admin account; that admin then adds the scan agents.</p><label class="f">Your name<input name="name" required autocomplete="name"></label>' : ''}
+      <label class="f">Username<input name="username" required autocomplete="username" autofocus></label>
+      <label class="f">Password<input name="password" type="password" required ${setup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'}>${setup ? '<span class="hint">At least 8 characters</span>' : ''}</label>
+      <button class="primary" type="submit">${setup ? 'Create admin and sign in' : 'Sign in'}</button>
+      <div id="msg" class="msg ${note ? '' : ''}" role="status">${esc(note)}</div>
+    </form></div>`;
+  $('#signin').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const res = await api('POST', setup ? '/api/auth/setup' : '/api/auth/login', Object.fromEntries(new FormData(e.target)));
+      await enter(res.agent);
+    } catch (err) { say(err.message, true); }
+  };
+}
+async function enter(agent) {
+  signedIn(agent);
   cfg = await api('GET', '/api/config'); renderCams();
+  if (location.hash.startsWith('#/station') && me.role !== 'admin') location.hash = '#/';
   route();
+}
+
+(async function start() {
+  const status = await api('GET', '/api/auth/status');
+  if (status.setup_needed) return showSignIn('', true, status.station);
+  if (!status.agent) return showSignIn('', false, status.station);
+  await enter(status.agent);
 })();
 </script>
 </body>

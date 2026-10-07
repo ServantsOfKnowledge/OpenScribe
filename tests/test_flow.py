@@ -13,10 +13,7 @@ ITEM = {"identifier": "rkas.1265.testbook0000abc", "title": "A Test Book", "crea
         "collection_set": "ServantsOfKnowledge-Print", "operator": "tester"}
 
 
-@pytest.fixture
-def client(tmp_path):
-    settings = Settings(data_dir=tmp_path, sim_size=(300, 200), jp2_ratio=10.0)
-    return TestClient(create_app(settings))
+from conftest import signed_in_client
 
 
 def capture_book(client, spreads=3):
@@ -120,8 +117,7 @@ def test_guards(client):
 
 
 def test_last_spread_needs_color_card_when_auto_assert_is_off(tmp_path):
-    settings = Settings(data_dir=tmp_path, sim_size=(300, 200), jp2_ratio=10.0, auto_assert_last=False)
-    client = TestClient(create_app(settings))
+    client = signed_in_client(tmp_path, auto_assert_last=False)
     base = capture_book(client, spreads=2)
     blocked = client.post(f"{base}/finish")
     assert blocked.status_code == 409 and "Color Card" in blocked.json()["detail"]
