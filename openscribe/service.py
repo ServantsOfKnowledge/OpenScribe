@@ -1,53 +1,38 @@
-"""The capture workflow. Framework independent, so the CLI, tests and web app share it."""
+"""The capture workflow. Framework independent, so the CLI, tests and web app share it.
+
+Book states, using the scribe's event names:
+
+    identifier_assigned -> scribing -> ready_for_packaging -> packaging -> packaging_completed -> upload_queued
+                              ^                |                                   |
+                              +---- reopen ----+-----------------------------------+
+
+Moves between states happen only through the actions below (shoot, finish, reopen,
+package, queue_upload), each with its own checks. There is no free-form state change.
+"""
 from __future__ import annotations
 
-import io
 import re
+import shutil
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
 
 from .cameras import CameraRig, build_rig
-from .config import PAGE_TYPES, ROTATIONS, Settings
-from .packager import build_package
+from .config import PAGE_PROGRESSIONS, PAGE_TYPES, ROTATIONS, Settings, SettingsError
+from .packager import build_package, convert_to_jp2, jp2_is_fresh
 from .repub import OutboxClient, RepubClient
-from .store import Store
+from .store import BOOK_FIELDS, Store
 
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,100}$")
-EDITABLE = ("identifier_assigned", "scribing")  # capture allowed
-REVIEWABLE = EDITABLE + ("ready_for_packaging",)  # edits to leaves allowed
+CAPTURING = ("identifier_assigned", "scribing")                 # shooting allowed
+REVIEWING = CAPTURING + ("ready_for_packaging",)                # leaf and book edits allowed
+REOPENABLE = ("ready_for_packaging", "packaging_completed")     # back to scribing
 SPREAD_SIDES = ("left", "right")
 THUMB_SIZE = 900
 SMALL_SIZE = 240
-
-# Valid state transitions with required conditions
-STATE_TRANSITIONS = {
-    "identifier_assigned": {
-        "scribing": lambda s, i: True,  # start capture
-    },
-    "scribing": {
-        "ready_for_packaging": lambda s, i: True,  # finish (validated in finish())
-        "identifier_assigned": lambda s, i: True,  # abort/reset
-    },
-    "ready_for_packaging": {
-        "scribing": lambda s, i: True,  # resume capture
-        "packaging": lambda s, i: True,  # package
-        "identifier_assigned": lambda s, i: True,  # abort
-    },
-    "packaging": {
-        "ready_for_packaging": lambda s, i: True,  # retry on failure
-        "packaging_completed": lambda s, i: True,  # success (handled in package())
-    },
-    "packaging_completed": {
-        "scribing": lambda s, i: True,  # resume capture (re-opens for retakes)
-        "upload_queued": lambda s, i: True,  # queue upload
-        "ready_for_packaging": lambda s, i: True,  # re-package
-    },
-    "upload_queued": {
-        "packaging_completed": lambda s, i: True,  # re-queue
-    },
-}
 
 
 class WorkflowError(Exception):
@@ -66,8 +51,33 @@ class Station:
         self.rig = rig or build_rig(settings)
         self.repub = repub or OutboxClient(self.root / "outbox")
         self.collection_sets = settings.collection_sets()
+        self._jobs: dict[tuple[str, int], Future] = {}
+        self._jobs_lock = threading.Lock()
+        self._pool = ThreadPoolExecutor(max_workers=settings.worker_count(), thread_name_prefix="jp2")
 
-    # ---- helpers ---------------------------------------------------------
+    def close(self) -> None:
+        self._pool.shutdown(wait=True)
+
+    # ---- station settings -------------------------------------------------
+    def station_settings(self) -> dict:
+        return self.s.to_dict()
+
+    def update_station(self, data: dict) -> dict:
+        """Apply station settings, save them to <data_dir>/station.json and rebind cameras."""
+        old_workers = self.s.worker_count()
+        try:
+            self.s.apply(data)
+        except SettingsError as exc:
+            raise WorkflowError(str(exc), 422) from exc
+        self.s.save()
+        if "cameras" in data or "sim_size" in data:
+            self.rig = build_rig(self.s)
+        if self.s.worker_count() != old_workers:
+            old, self._pool = self._pool, ThreadPoolExecutor(max_workers=self.s.worker_count(), thread_name_prefix="jp2")
+            old.shutdown(wait=False)
+        return self.station_settings()
+
+    # ---- helpers -------------------------------------------------------
     def item_dir(self, identifier: str) -> Path:
         return self.root / "items" / identifier
 
@@ -82,64 +92,141 @@ class Station:
         with open(self.item_dir(item["identifier"]) / "status_history.log", "a") as fh:
             fh.write(f"{ts:.7f},{event}\n")
 
-    def _require_state(self, item: dict, allowed: tuple[str, ...], action: str) -> None:
+    @staticmethod
+    def _require_state(item: dict, allowed: tuple[str, ...], action: str) -> None:
         if item["state"] not in allowed:
-            raise WorkflowError(f"Cannot {action} while the item is {item['state'].replace('_', ' ')}")
+            raise WorkflowError(f"Cannot {action} while the book is {item['state'].replace('_', ' ')}")
 
-    def _save_shot(self, item: dict, leaf_number: int, jpeg: bytes, rotate_degree: int = 0) -> None:
-        folder = self.item_dir(item["identifier"])
-        (folder / "capture").mkdir(exist_ok=True)
-        (folder / "thumbs").mkdir(exist_ok=True)
-        (folder / "capture" / f"{leaf_number:04d}.jpg").write_bytes(jpeg)
-        with Image.open(io.BytesIO(jpeg)) as im:
+    def _capture_path(self, identifier: str, leaf_number: int) -> Path:
+        return self.item_dir(identifier) / "capture" / f"{leaf_number:04d}.jpg"
+
+    def _jp2_path(self, identifier: str, leaf_number: int) -> Path:
+        return self.item_dir(identifier) / "jp2" / f"{leaf_number:04d}.jp2"
+
+    def _write_thumbs(self, identifier: str, leaf_number: int, rotate_degree: int) -> None:
+        """Upright preview (900 px) and list thumbnail (240 px) from the camera JPEG."""
+        folder = self.item_dir(identifier) / "thumbs"
+        (folder / "small").mkdir(parents=True, exist_ok=True)
+        with Image.open(self._capture_path(identifier, leaf_number)) as im:
             im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
             im = im.convert("RGB")
-            # Apply inverse rotation to make thumbnail upright (PIL rotate is CCW positive)
             if rotate_degree:
-                im = im.rotate(-rotate_degree, expand=True)
+                im = im.rotate(-rotate_degree, expand=True)  # PIL turns counter-clockwise
             im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-            im.save(folder / "thumbs" / f"{leaf_number:04d}.jpg", quality=80)
-            (folder / "thumbs" / "small").mkdir(exist_ok=True)
+            im.save(folder / f"{leaf_number:04d}.jpg", quality=80)
             im.thumbnail((SMALL_SIZE, SMALL_SIZE))
-            im.save(folder / "thumbs" / "small" / f"{leaf_number:04d}.jpg", quality=75)
+            im.save(folder / "small" / f"{leaf_number:04d}.jpg", quality=75)
+
+    def _save_shot(self, identifier: str, leaf_number: int, jpeg: bytes, rotate_degree: int) -> None:
+        path = self._capture_path(identifier, leaf_number)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(jpeg)
+        tmp.replace(path)
+        self._write_thumbs(identifier, leaf_number, rotate_degree)
+        self._queue_jp2(identifier, leaf_number)
 
     @staticmethod
     def _scene(page_type: str) -> str | None:
         return {"Color Card": "color_card", "Cover": "cover"}.get(page_type)
 
     def _add_leaf(self, item: dict, number: int, side: str, shot, page_type: str) -> dict:
-        rotate_deg = self.s.default_rotation[side]
-        self._save_shot(item, number, shot.jpeg, rotate_deg)
+        rotation = self.s.default_rotation(side)
+        self._save_shot(item["identifier"], number, shot.jpeg, rotation)
         return self.store.add_leaf(
             item["id"], leaf_number=number, side=side, page_type=page_type,
-            rotate_degree=rotate_deg, camera_time=shot.camera_time,
+            rotate_degree=rotation, camera_time=shot.camera_time,
             orig_file_name=f"{number:04d}.jpg", camera_file=shot.camera_file)
 
-    # ---- items -----------------------------------------------------------
-    def create_item(self, *, identifier: str, title: str, creator: str = "", language: str = "Eng",
-                    collection_set: str, page_progression: str = "lr", operator: str = "") -> dict:
+    # ---- background JP2 conversion ----------------------------------------
+    def _queue_jp2(self, identifier: str, leaf_number: int) -> None:
+        if not self.s.background_jp2:
+            return
+        src, dst = self._capture_path(identifier, leaf_number), self._jp2_path(identifier, leaf_number)
+        ratio = self.s.jp2_ratio
+
+        def job() -> None:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            convert_to_jp2(src, dst, ratio)  # writes to a temp name, then renames
+
+        with self._jobs_lock:
+            self._jobs[(identifier, leaf_number)] = self._pool.submit(job)
+
+    def _wait_jp2(self, identifier: str) -> None:
+        with self._jobs_lock:
+            pending = [f for (ident, _), f in self._jobs.items() if ident == identifier]
+        for future in pending:
+            try:
+                future.result()
+            except Exception:  # packaging converts this leaf again and reports a real failure
+                pass
+        with self._jobs_lock:
+            for key in [k for k in self._jobs if k[0] == identifier]:
+                del self._jobs[key]
+
+    def jp2_progress(self, identifier: str) -> dict:
+        item = self._item(identifier)
+        leaves = self.store.list_leaves(item["id"])
+        ready = sum(1 for l in leaves if jp2_is_fresh(self._capture_path(identifier, l["leaf_number"]),
+                                                      self._jp2_path(identifier, l["leaf_number"])))
+        return {"ready": ready, "total": len(leaves), "background": self.s.background_jp2}
+
+    # ---- books -----------------------------------------------------------
+    def _check_book_fields(self, fields: dict) -> dict:
+        clean = {}
+        for key, value in fields.items():
+            if key not in BOOK_FIELDS:
+                raise WorkflowError(f"Not a book field: {key}", 422)
+            if key == "ppi":
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    raise WorkflowError("ppi must be a whole number", 422) from None
+                if not 72 <= value <= 1200:
+                    raise WorkflowError("ppi must be between 72 and 1200", 422)
+            else:
+                value = str(value or "").strip()
+            if key == "title" and not value:
+                raise WorkflowError("Title is required", 422)
+            if key == "collection_set" and value not in self.collection_sets:
+                raise WorkflowError(f"Unknown collection set: {value}", 422)
+            if key == "page_progression" and value not in PAGE_PROGRESSIONS:
+                raise WorkflowError("Page progression must be lr or rl", 422)
+            if key == "language" and not value:
+                value = "Eng"
+            clean[key] = value
+        return clean
+
+    def create_item(self, *, identifier: str, title: str, **fields) -> dict:
+        identifier = identifier.strip()
         if not IDENTIFIER_RE.match(identifier):
             raise WorkflowError("Identifier needs 3 to 101 letters, digits, dots, dashes or underscores", 422)
-        if not title.strip():
-            raise WorkflowError("Title is required", 422)
-        if collection_set not in self.collection_sets:
-            raise WorkflowError(f"Unknown collection set: {collection_set}", 422)
-        if page_progression not in ("lr", "rl"):
-            raise WorkflowError("Page progression must be lr or rl", 422)
         if self.store.get_item(identifier):
             raise WorkflowError(f"Identifier {identifier} already exists")
-        item = self.store.create_item(
-            identifier=identifier, title=title.strip(), creator=creator.strip(), language=language.strip() or "Eng",
-            collection_set=collection_set, page_progression=page_progression, operator=operator.strip(),
-            state="identifier_assigned")
+        defaults = {k: v for k, v in self.s.book_defaults.items() if k in BOOK_FIELDS}
+        given = {k: v for k, v in fields.items() if v not in (None, "")}
+        values = self._check_book_fields({**defaults, **given, "title": title})
+        item = self.store.create_item(identifier=identifier, state="identifier_assigned", **values)
         self.item_dir(identifier).mkdir(parents=True, exist_ok=True)
         self._event(item, "uuid_assigned")
         self._event(item, "identifier_assigned")
         return item
 
+    def update_book(self, identifier: str, fields: dict) -> dict:
+        item = self._item(identifier)
+        if item["state"] not in REVIEWING:
+            raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
+        clean = self._check_book_fields(fields)
+        if not clean:
+            raise WorkflowError("Nothing to change", 422)
+        self.store.update_item(item["id"], **clean)
+        return self.get_item(identifier)
+
     def get_item(self, identifier: str) -> dict:
         item = self._item(identifier)
         item["leaves"] = self.store.list_leaves(item["id"])
+        item["jp2"] = self.jp2_progress(identifier)
+        item["qc"] = self.qc(identifier) if item["leaves"] else {"errors": [], "warnings": []}
         return item
 
     # ---- capture ---------------------------------------------------------
@@ -150,11 +237,10 @@ class Station:
 
     def shoot_spread(self, identifier: str) -> list[dict]:
         item = self._item(identifier)
-        self._require_state(item, EDITABLE, "shoot")
+        self._require_state(item, CAPTURING, "shoot")
         number = self.store.next_leaf_number(item["id"])
         first = number == 0 and self.s.auto_assert_first
-        scenes = {"left": "color_card", "right": "cover"} if first else None
-        shots = self.rig.shoot(["left", "right"], scenes)
+        shots = self.rig.shoot(list(SPREAD_SIDES), {"left": "color_card", "right": "cover"} if first else None)
         self._begin_scribing(item)
         types = {"left": "Color Card", "right": "Cover"} if first else {}
         return [self._add_leaf(item, number + i, role, shots[role], types.get(role, "Normal"))
@@ -162,7 +248,7 @@ class Station:
 
     def shoot_insert(self, identifier: str) -> dict:
         item = self._item(identifier)
-        self._require_state(item, EDITABLE, "shoot")
+        self._require_state(item, CAPTURING, "shoot")
         number = self.store.next_leaf_number(item["id"])
         if number < 2:
             raise WorkflowError("Shoot the first spread before an insert")
@@ -171,18 +257,17 @@ class Station:
 
     def retake(self, identifier: str, leaf_number: int) -> dict:
         item = self._item(identifier)
-        self._require_state(item, REVIEWABLE, "retake")
+        self._require_state(item, REVIEWING, "retake")
         leaf = self.store.get_leaf(item["id"], leaf_number)
         if not leaf:
             raise WorkflowError(f"No leaf {leaf_number}", 404)
         role = leaf["side"]
-        rotate_deg = self.s.default_rotation[role]
         shot = self.rig.shoot([role], {role: self._scene(leaf["page_type"])})[role]
         folder = self.item_dir(identifier)
         (folder / "retakes").mkdir(exist_ok=True)
-        current = folder / "capture" / f"{leaf_number:04d}.jpg"
-        current.rename(folder / "retakes" / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg")
-        self._save_shot(item, leaf_number, shot.jpeg, rotate_deg)
+        self._capture_path(identifier, leaf_number).rename(folder / "retakes" / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg")
+        self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
+        self._save_shot(identifier, leaf_number, shot.jpeg, leaf["rotate_degree"])
         return self.store.update_leaf(item["id"], leaf_number, camera_time=shot.camera_time,
                                       camera_file=shot.camera_file, retakes=leaf["retakes"] + 1,
                                       captured_at=time.time())
@@ -190,9 +275,8 @@ class Station:
     def update_leaf(self, identifier: str, leaf_number: int, page_type: str | None = None,
                     rotate_degree: int | None = None) -> dict:
         item = self._item(identifier)
-        self._require_state(item, REVIEWABLE, "edit leaves")
-        leaf = self.store.get_leaf(item["id"], leaf_number)
-        if not leaf:
+        self._require_state(item, REVIEWING, "edit leaves")
+        if not self.store.get_leaf(item["id"], leaf_number):
             raise WorkflowError(f"No leaf {leaf_number}", 404)
         fields = {}
         if page_type is not None:
@@ -206,29 +290,29 @@ class Station:
         if not fields:
             raise WorkflowError("Nothing to change", 422)
         updated = self.store.update_leaf(item["id"], leaf_number, **fields)
-        # Regenerate thumbnail if rotation changed
-        if "rotate_degree" in fields:
-            self._regenerate_thumb(item, leaf_number, fields["rotate_degree"])
+        if "rotate_degree" in fields:  # the JP2 stays unrotated; only the previews change
+            self._write_thumbs(identifier, leaf_number, fields["rotate_degree"])
         return updated
 
-    def _regenerate_thumb(self, item: dict, leaf_number: int, rotate_degree: int) -> None:
-        """Regenerate thumbnail with new rotation from the captured JPEG."""
-        folder = self.item_dir(item["identifier"])
-        capture_path = folder / "capture" / f"{leaf_number:04d}.jpg"
-        if not capture_path.exists():
-            return
-        with Image.open(capture_path) as im:
-            im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
-            im = im.convert("RGB")
-            # Apply inverse rotation to make thumbnail upright
-            if rotate_degree:
-                im = im.rotate(-rotate_degree, expand=True)
-            im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-            (folder / "thumbs").mkdir(exist_ok=True)
-            im.save(folder / "thumbs" / f"{leaf_number:04d}.jpg", quality=80)
-            (folder / "thumbs" / "small").mkdir(exist_ok=True)
-            im.thumbnail((SMALL_SIZE, SMALL_SIZE))
-            im.save(folder / "thumbs" / "small" / f"{leaf_number:04d}.jpg", quality=75)
+    def upright_image(self, identifier: str, leaf_number: int) -> Path:
+        """Full-resolution image turned upright, for the magnifier. Cached per rotation."""
+        item = self._item(identifier)
+        leaf = self.store.get_leaf(item["id"], leaf_number)
+        src = self._capture_path(identifier, leaf_number)
+        if not leaf or not src.exists():
+            raise WorkflowError("No image for that leaf", 404)
+        rotation = leaf["rotate_degree"] % 360
+        if rotation == 0:
+            return src
+        out = self.item_dir(identifier) / "upright" / f"{leaf_number:04d}_r{rotation}.jpg"
+        if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
+            out.parent.mkdir(exist_ok=True)
+            turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rotation]
+            with Image.open(src) as im:
+                tmp = out.with_suffix(".part")
+                im.convert("RGB").transpose(turn).save(tmp, "JPEG", quality=95)
+                tmp.replace(out)
+        return out
 
     # ---- finish and QC ---------------------------------------------------
     def qc(self, identifier: str) -> dict:
@@ -246,6 +330,11 @@ class Station:
             warnings.append("Leaf 1 is not typed Cover")
         if len(spreads) >= 4 and not any(l["page_type"] == "Color Card" for l in spreads[-2:]):
             errors.append("The last spread needs a Color Card")
+        ends = {0} | {l["leaf_number"] for l in spreads[-2:]}  # where color cards belong
+        middle_cards = [l["leaf_number"] for l in leaves if l["page_type"] == "Color Card" and l["leaf_number"] not in ends]
+        if middle_cards:
+            warnings.append("Color Card in the middle of the book at leaf " + ", ".join(map(str, middle_cards))
+                            + " (after reopening, retype the old closing spread)")
         return {"errors": errors, "warnings": warnings}
 
     def finish(self, identifier: str) -> dict:
@@ -266,69 +355,52 @@ class Station:
         self._event(item, "ready_for_packaging")
         return report
 
-    def resume_capture(self, identifier: str) -> dict:
-        """Return item to scribing state to capture more pages or retake existing ones."""
+    def reopen(self, identifier: str) -> dict:
+        """Back to scribing, to shoot more pages, retake, or edit book details.
+        A package built earlier is discarded because it no longer matches the book."""
         item = self._item(identifier)
-        self._require_state(item, ("ready_for_packaging", "packaging_completed"), "resume capture")
+        self._require_state(item, REOPENABLE, "reopen")
+        shutil.rmtree(self.item_dir(identifier) / "package", ignore_errors=True)
         self.store.set_state(item["id"], "scribing")
         self._event(item, "capture_resumed")
-        return self.get_item(identifier)
-
-    def transition_state(self, identifier: str, new_state: str) -> dict:
-        """Change item state with validation. Allowed transitions defined in STATE_TRANSITIONS."""
-        item = self._item(identifier)
-        current = item["state"]
-        if current == new_state:
-            return {"state": current, "message": f"Already in state '{current}'"}
-        allowed = STATE_TRANSITIONS.get(current, {})
-        if new_state not in allowed:
-            raise WorkflowError(f"Cannot transition from '{current}' to '{new_state}'. Allowed: {list(allowed.keys())}")
-        # Run condition check
-        if not allowed[new_state](self, item):
-            raise WorkflowError(f"Conditions not met for '{current}' -> '{new_state}'")
-        # Special handling for certain transitions
-        if current == "scribing" and new_state == "ready_for_packaging":
-            # This should go through finish() for QC
-            raise WorkflowError("Use 'finish' endpoint to complete capture")
-        if current == "ready_for_packaging" and new_state == "packaging":
-            # This should go through package()
-            raise WorkflowError("Use 'package' endpoint to create package")
-        if current == "packaging_completed" and new_state == "upload_queued":
-            # This should go through queue_upload()
-            raise WorkflowError("Use 'push' endpoint to queue for Repub")
-        if current == "packaging" and new_state == "packaging_completed":
-            raise WorkflowError("Packaging completes automatically via 'package' endpoint")
-        self.store.set_state(item["id"], new_state)
-        self._event(item, f"state_changed_{current}_to_{new_state}")
+        for leaf in self.store.list_leaves(item["id"]):  # JP2s were cleaned after packaging
+            if not self._jp2_path(identifier, leaf["leaf_number"]).exists():
+                self._queue_jp2(identifier, leaf["leaf_number"])
         return self.get_item(identifier)
 
     # ---- package and queue -----------------------------------------------
     def package(self, identifier: str) -> dict:
         item = self._item(identifier)
-        self._require_state(item, ("ready_for_packaging", "packaging_completed"), "package")
+        self._require_state(item, ("ready_for_packaging",), "package")
         report = self.qc(identifier)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
         self.store.set_state(item["id"], "packaging")
         self._event(item, "packaging_started")
+        self._wait_jp2(identifier)
         try:
             summary = build_package(
-                item=item, leaves=self.store.list_leaves(item["id"]), cset=self.collection_sets[item["collection_set"]],
-                settings=self.s, item_dir=self.item_dir(identifier),
-                camera=self.rig.status()[0]["model"] or "USB PTP Class Camera",
+                item=item, leaves=self.store.list_leaves(item["id"]),
+                cset=self.collection_sets[item["collection_set"]], settings=self.s,
+                item_dir=self.item_dir(identifier), camera=self._camera_model(),
                 log=lambda event: self._event(item, event))
         except Exception:
             self.store.set_state(item["id"], "ready_for_packaging")
+            self._event(item, "packaging_failed")
             raise
         self._event(item, "packaging_completed")
         self.store.set_state(item["id"], "packaging_completed")
         return summary
 
+    def _camera_model(self) -> str:
+        models = {c["model"] for c in self.rig.status() if c.get("model")}
+        return ", ".join(sorted(models)) or "USB PTP Class Camera"
+
     def queue_upload(self, identifier: str) -> dict:
         item = self._item(identifier)
         self._require_state(item, ("packaging_completed",), "queue the upload")
-        self._event(item, "upload_queued")
         result = self.repub.submit(identifier, self.item_dir(identifier) / "package")
+        self._event(item, "upload_queued")
         self.store.set_state(item["id"], "upload_queued")
         return result
 

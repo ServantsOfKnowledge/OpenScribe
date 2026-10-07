@@ -136,10 +136,10 @@ def test_thumbnail_and_config(client):
     small = client.get(f"{base}/leaves/0/thumb?size=small")
     assert small.headers["content-type"] == "image/jpeg" and len(small.content) < len(client.get(f"{base}/leaves/0/thumb").content)
     full = client.get(f"{base}/leaves/0/image")
-    assert full.status_code == 200 and full.content[:2] == b"\xff\xd8"  # the untouched camera JPEG
+    assert full.status_code == 200 and full.content[:2] == b"\xff\xd8"  # full-resolution JPEG, turned upright
     assert client.get(f"{base}/leaves/9/image").status_code == 404
     cfg = client.get("/api/config").json()
-    assert "Title" in cfg["page_types"] and cfg["backend"] == "simulated"
+    assert "Title" in cfg["page_types"] and {c["role"] for c in cfg["cameras"]} == {"left", "right", "insert"}
     assert client.get("/").status_code == 200
     assert client.get("/assets/sok-logo.png").headers["content-type"] == "image/png"
     assert client.get("/assets/InterVariable.woff2").status_code == 200

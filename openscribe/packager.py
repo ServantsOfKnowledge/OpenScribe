@@ -20,10 +20,17 @@ from PIL import Image
 
 
 def convert_to_jp2(src: Path, dst: Path, ratio: float) -> None:
-    """JPEG to JPEG 2000, 8-bit sRGB, full size, no rotation."""
+    """JPEG to JPEG 2000, 8-bit sRGB, full size, no rotation. Written under a temporary
+    name and renamed, so a half-written file never counts as converted."""
+    tmp = dst.with_name(dst.name + ".part")
     with Image.open(src) as im:
-        im = im.convert("RGB")
-        im.save(dst, "JPEG2000", quality_mode="rates", quality_layers=[ratio], irreversible=True)
+        im.convert("RGB").save(tmp, "JPEG2000", quality_mode="rates", quality_layers=[ratio], irreversible=True)
+    os.replace(tmp, dst)
+
+
+def jp2_is_fresh(src: Path, jp2: Path) -> bool:
+    """True when the JP2 exists and was made from the current camera JPEG."""
+    return jp2.exists() and src.exists() and jp2.stat().st_mtime >= src.stat().st_mtime
 
 
 def build_scandata(leaves: list[dict], ppi: int, omit_first_name: bool) -> dict:
@@ -39,6 +46,8 @@ def build_scandata(leaves: list[dict], ppi: int, omit_first_name: bool) -> dict:
 
 
 def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: str) -> bytes:
+    """Item metadata. Book fields come from the book; scanner, scanning center and
+    software come from the station settings at the time of packaging."""
     root = ET.Element("metadata")
 
     def add(tag: str, value: str) -> None:
@@ -57,6 +66,9 @@ def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: s
     add("mediatype", "texts")
     if cset.get("never_index"):
         add("noindex", "true")
+    for tag in ("publisher", "date", "volume", "isbn"):
+        if item.get(tag):
+            add(tag, item[tag])
     add("operator", item["operator"])
     add("page-progression", item["page_progression"])
     add("scanner", settings.scanner)
@@ -65,6 +77,7 @@ def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: s
     add("scribe_software", settings.software)
     if "printdisabled" in cset["collections"]:
         add("access-restricted-item", "true")
+    add("ppi", str(item.get("ppi") or settings.ppi))
     add("imagecount", str(image_count))
     add("scandate", time.strftime("%Y%m%d%H%M%S", time.gmtime()))
     ET.indent(root)
@@ -95,20 +108,30 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
     identifier = item["identifier"]
 
     log("create_image_stack")
-    workers = settings.jp2_workers or os.cpu_count() or 1
-    jobs = [(item_dir / "capture" / f"{leaf['leaf_number']:04d}.jpg", stack_dir / f"{leaf['leaf_number']:04d}.jp2")
-            for leaf in leaves]
+    ppi = int(item.get("ppi") or settings.ppi)
+    cache = item_dir / "jp2"  # filled in the background while the book is shot
+    jobs, reused = [], 0
+    for leaf in leaves:
+        name = f"{leaf['leaf_number']:04d}"
+        src, cached, dst = item_dir / "capture" / f"{name}.jpg", cache / f"{name}.jp2", stack_dir / f"{name}.jp2"
+        if jp2_is_fresh(src, cached):
+            os.replace(cached, dst)
+            reused += 1
+        else:
+            jobs.append((src, dst))
+    workers = settings.worker_count() if hasattr(settings, "worker_count") else (os.cpu_count() or 1)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(lambda job: convert_to_jp2(job[0], job[1], settings.jp2_ratio), jobs))
+    shutil.rmtree(cache, ignore_errors=True)
     log("image_stack_created")
 
     scandata_path = stack_dir / "scandata.json"
     scandata_path.write_text(json.dumps(
-        build_scandata(leaves, settings.ppi, settings.omit_orig_name_on_first_leaf), indent=1))
+        build_scandata(leaves, ppi, settings.omit_orig_name_on_first_leaf), indent=1))
 
     log("create_preimage_zip")
     zip_path = pkg_dir / f"{identifier}_preimage.zip"
-    members = [dst for _, dst in jobs] + [scandata_path]
+    members = [stack_dir / f"{leaf['leaf_number']:04d}.jp2" for leaf in leaves] + [scandata_path]
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:  # JP2 does not compress further
         for member in members:
             zf.write(member, arcname=member.name)
@@ -135,5 +158,7 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         "checksums": str(pkg_dir / f"{identifier}_checksums.json"),
         "zip_files": len(members),
         "zip_bytes": zip_path.stat().st_size,
+        "jp2_reused": reused,
+        "jp2_converted": len(jobs),
         "seconds": round(time.perf_counter() - started, 2),
     }

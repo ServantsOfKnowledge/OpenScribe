@@ -18,6 +18,12 @@ CREATE TABLE IF NOT EXISTS items (
     collection_set TEXT NOT NULL,
     page_progression TEXT NOT NULL DEFAULT 'lr',
     operator TEXT NOT NULL DEFAULT '',
+    ppi INTEGER NOT NULL DEFAULT 360,
+    publisher TEXT NOT NULL DEFAULT '',
+    date TEXT NOT NULL DEFAULT '',
+    volume TEXT NOT NULL DEFAULT '',
+    isbn TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL,
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
@@ -44,6 +50,18 @@ CREATE TABLE IF NOT EXISTS status_history (
 );
 """
 
+# Columns added after the first release; existing station databases get them on start-up.
+ITEM_MIGRATIONS = {
+    "ppi": "INTEGER NOT NULL DEFAULT 360",
+    "publisher": "TEXT NOT NULL DEFAULT ''",
+    "date": "TEXT NOT NULL DEFAULT ''",
+    "volume": "TEXT NOT NULL DEFAULT ''",
+    "isbn": "TEXT NOT NULL DEFAULT ''",
+    "notes": "TEXT NOT NULL DEFAULT ''",
+}
+BOOK_FIELDS = ("title", "creator", "language", "collection_set", "page_progression", "operator",
+               "ppi", "publisher", "date", "volume", "isbn", "notes")
+
 
 class Store:
     def __init__(self, db_path: Path):
@@ -51,6 +69,10 @@ class Store:
         self._lock = threading.RLock()
         with self.conn() as c:
             c.executescript(SCHEMA)
+            have = {row["name"] for row in c.execute("PRAGMA table_info(items)")}
+            for column, decl in ITEM_MIGRATIONS.items():
+                if column not in have:
+                    c.execute(f"ALTER TABLE items ADD COLUMN {column} {decl}")
 
     @contextmanager
     def conn(self):
@@ -90,6 +112,14 @@ class Store:
                 "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count "
                 "FROM items i ORDER BY created_at DESC").fetchall()
         return [dict(r) for r in rows]
+
+    def update_item(self, item_id: str, **fields) -> None:
+        bad = set(fields) - set(BOOK_FIELDS)
+        if bad:
+            raise ValueError(f"Not a book field: {', '.join(sorted(bad))}")
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self.conn() as c:
+            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
 
     def set_state(self, item_id: str, state: str) -> None:
         with self.conn() as c:

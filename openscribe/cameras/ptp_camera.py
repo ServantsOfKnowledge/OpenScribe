@@ -53,17 +53,11 @@ class PtpCamera(Camera):
                 raise CameraError(f"{self.role} camera: {exc}") from exc
             
             if result.returncode != 0 or not target.exists():
-                # Fallback: try generic PTP capture
-                fallback_cmd = self._build_fallback_cmd(target)
-                try:
-                    result = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=30)
-                except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-                    raise CameraError(f"{self.role} fallback: {exc}") from exc
-                
-                if result.returncode != 0 or not target.exists():
-                    detail = (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no output"]
-                    raise CameraError(f"{self.role} camera on {self.port} failed: {detail[0]}")
-            
+                # No fallback: downloading files already on the card could save an old
+                # photo as this page. A failed capture is reported, and the operator shoots again.
+                detail = (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no output"]
+                raise CameraError(f"{self.role} camera on {self.port} failed: {detail[0]}")
+
             elapsed = time.perf_counter() - start
             return Shot(self.role, target.read_bytes(), elapsed, f"{self.role}-{int(start)}.JPG")
 
@@ -82,19 +76,6 @@ class PtpCamera(Camera):
                 "gphoto2", "--port", self.port,
                 "--capture-image-and-download",
                 "--filename", str(target), "--force-overwrite"
-            ]
-
-    def _build_fallback_cmd(self, target: Path) -> list[str]:
-        """Fallback for cameras that don't support --capture-image-and-download."""
-        if self.use_ptp_ip:
-            return [
-                "gphoto2", "--port", f"ptpip:{self.port}",
-                "--get-all-files", "--filename", str(target), "--force-overwrite"
-            ]
-        else:
-            return [
-                "gphoto2", "--port", self.port,
-                "--get-all-files", "--filename", str(target), "--force-overwrite"
             ]
 
     def _get_capabilities(self) -> dict:
@@ -131,39 +112,34 @@ class HttpCamera(Camera):
         self.auth = auth
         self._session = None
 
+    def _request(self, timeout: float):
+        import base64
+        import urllib.request
+        req = urllib.request.Request(self.url)
+        if self.auth:
+            token = base64.b64encode(f"{self.auth[0]}:{self.auth[1]}".encode()).decode()
+            req.add_header("Authorization", f"Basic {token}")
+        return urllib.request.urlopen(req, timeout=timeout)
+
     def status(self) -> dict:
         try:
-            import requests
-            resp = requests.get(self.url, auth=self.auth, timeout=5, stream=True)
-            ok = resp.status_code == 200
-            return {
-                "role": self.role,
-                "model": f"HTTP Camera ({self.url[:50]})",
-                "port": self.url,
-                "ok": ok,
-                "detail": "HTTP/RTSP stream" if ok else f"HTTP {resp.status_code}",
-            }
+            with self._request(5) as resp:
+                ok = resp.status == 200
+            return {"role": self.role, "model": f"HTTP camera ({self.url[:50]})", "port": self.url,
+                    "ok": ok, "detail": "" if ok else f"HTTP {resp.status}"}
         except Exception as e:
             return {"role": self.role, "model": "", "port": self.url, "ok": False, "detail": str(e)}
 
     def capture(self, scene: str | None = None) -> Shot:
-        import requests
         start = time.perf_counter()
-        
         try:
-            resp = requests.get(self.url, auth=self.auth, timeout=15, stream=True)
-            resp.raise_for_status()
-            
-            # Read image data
-            img_data = resp.content
-            if not img_data:
-                raise CameraError("Empty response from camera")
-            
-            elapsed = time.perf_counter() - start
-            return Shot(self.role, img_data, elapsed, f"{self.role}-{int(start)}.JPG")
-            
+            with self._request(15) as resp:
+                img_data = resp.read()
         except Exception as e:
-            raise CameraError(f"HTTP capture failed: {e}") from e
+            raise CameraError(f"{self.role} HTTP capture failed: {e}") from e
+        if not img_data:
+            raise CameraError(f"{self.role}: empty response from camera")
+        return Shot(self.role, img_data, time.perf_counter() - start, f"{self.role}-{int(start)}.JPG")
 
 
 class UsbVideoCamera(Camera):

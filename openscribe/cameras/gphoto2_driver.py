@@ -18,17 +18,27 @@ from pathlib import Path
 from .base import Camera, CameraError, Shot
 
 
-def detect_cameras() -> list[tuple[str, str]]:
+_DETECT_CACHE: tuple[float, list] = (0.0, [])
+_DETECT_TTL = 5.0  # seconds; status checks for three cameras share one auto-detect
+
+
+def detect_cameras(fresh: bool = False) -> list[tuple[str, str]]:
     """Return [(model, port)] from `gphoto2 --auto-detect`."""
+    global _DETECT_CACHE
+    if not fresh and time.monotonic() - _DETECT_CACHE[0] < _DETECT_TTL:
+        return _DETECT_CACHE[1]
     try:
         out = subprocess.run(["gphoto2", "--auto-detect"], capture_output=True, text=True, timeout=15)
     except FileNotFoundError as exc:
         raise CameraError("gphoto2 is not installed (sudo apt install gphoto2)") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise CameraError("gphoto2 --auto-detect timed out; check the USB connections") from exc
     found = []
     for line in out.stdout.splitlines()[2:]:
         m = re.match(r"^(.*?)\s{2,}(usb:\d+,\d+)\s*$", line.strip())
         if m:
             found.append((m.group(1).strip(), m.group(2)))
+    _DETECT_CACHE = (time.monotonic(), found)
     return found
 
 

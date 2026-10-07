@@ -1,0 +1,249 @@
+"""Station settings vs book settings, reopen, and background JP2 conversion."""
+import json
+import sqlite3
+import time
+import zipfile
+from xml.etree import ElementTree as ET
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from openscribe.app import create_app
+from openscribe.config import Settings, SettingsError, load_settings
+from openscribe.store import Store
+
+BOOK = {"identifier": "sok.test.book0001", "title": "Settings Book", "operator": "om"}
+
+
+@pytest.fixture
+def client(tmp_path):
+    settings = Settings(data_dir=tmp_path, sim_size=(300, 200), jp2_ratio=10.0, jp2_workers=2)
+    with TestClient(create_app(settings)) as c:
+        yield c
+
+
+def shoot(client, base, spreads):
+    for _ in range(spreads):
+        assert client.post(f"{base}/shoot").status_code == 200
+
+
+def wait_jp2(client, base, total, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        jp2 = client.get(base).json()["jp2"]
+        if jp2["ready"] == total:
+            return jp2
+        time.sleep(0.1)
+    raise AssertionError(f"JP2 not ready: {jp2}")
+
+
+# ---- station settings ------------------------------------------------------------
+
+def test_station_settings_save_to_the_data_folder(client, tmp_path):
+    put = client.put("/api/station", json={"scanner": "ttscribe20.sok.archive.org",
+                                           "cameras": {"insert": {"rotation": 180}},
+                                           "book_defaults": {"ppi": 400, "language": "Kan"}})
+    assert put.status_code == 200, put.text
+    saved = json.loads((tmp_path / "station.json").read_text())
+    assert saved["scanner"] == "ttscribe20.sok.archive.org"
+    assert saved["cameras"]["insert"]["rotation"] == 180
+    assert saved["cameras"]["left"]["rotation"] == -90  # untouched roles keep their values
+    assert saved["book_defaults"] == {"language": "Kan", "collection_set": "ServantsOfKnowledge-Print",
+                                      "page_progression": "lr", "ppi": 400}
+    reloaded = load_settings(path="/nonexistent.json", data_dir=tmp_path)
+    assert reloaded.scanner == "ttscribe20.sok.archive.org" and reloaded.default_rotation("insert") == 180
+
+
+@pytest.mark.parametrize("bad", [
+    {"cameras": {"left": {"rotation": 45}}},
+    {"cameras": {"left": {"backend": "gphoto2", "port": None}}},
+    {"cameras": {"top": {"backend": "simulated"}}},
+    {"jp2_ratio": 0},
+    {"book_defaults": {"ppi": 10}},
+    {"book_defaults": {"collection_set": "Nope"}},
+    {"scanner": "  "},
+    {"title": "a book field is not a station setting"},
+])
+def test_invalid_station_settings_are_rejected_and_nothing_changes(client, tmp_path, bad):
+    before = client.get("/api/station").json()["settings"]
+    assert client.put("/api/station", json=bad).status_code == 422
+    assert client.get("/api/station").json()["settings"] == before
+    assert not (tmp_path / "station.json").exists()
+
+
+def test_station_camera_rotation_is_the_default_for_new_leaves(client):
+    client.put("/api/station", json={"cameras": {"left": {"rotation": 0}, "insert": {"rotation": 270}}})
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json=BOOK)
+    shoot(client, base, 1)
+    insert = client.post(f"{base}/shoot-insert").json()
+    leaves = client.get(base).json()["leaves"]
+    assert [l["rotate_degree"] for l in leaves] == [0, 90, 270]
+    assert insert["rotate_degree"] == 270
+
+
+def test_legacy_config_file_is_migrated(tmp_path):
+    cfg = tmp_path / "openscribe.json"
+    cfg.write_text(json.dumps({"camera_backend": "gphoto2", "camera_ports": {"left": "usb:001,008", "right": "usb:001,007"},
+                               "ppi": 300, "scanner": "ttscribe14.sok.archive.org"}))
+    s = load_settings(path=str(cfg), data_dir=tmp_path / "data")
+    assert (s.camera("left").backend, s.camera("left").port, s.camera("left").rotation) == ("gphoto2", "usb:001,008", -90)
+    assert s.camera("insert").backend == "simulated"  # no port given for insert
+    assert s.ppi == 300 and s.scanner == "ttscribe14.sok.archive.org"
+
+
+def test_unknown_key_in_config_file_is_an_error(tmp_path):
+    cfg = tmp_path / "openscribe.json"
+    cfg.write_text(json.dumps({"scaner": "typo"}))
+    with pytest.raises(SettingsError):
+        load_settings(path=str(cfg), data_dir=tmp_path)
+
+
+# ---- book settings ---------------------------------------------------------------
+
+def test_new_book_takes_station_defaults_then_keeps_its_own(client):
+    client.put("/api/station", json={"book_defaults": {"language": "Kan", "ppi": 400, "page_progression": "rl"}})
+    made = client.post("/api/items", json=BOOK).json()
+    assert (made["language"], made["ppi"], made["page_progression"]) == ("Kan", 400, "rl")
+    client.put("/api/station", json={"book_defaults": {"language": "Eng", "ppi": 360}})
+    book = client.get(f"/api/items/{BOOK['identifier']}").json()
+    assert (book["language"], book["ppi"]) == ("Kan", 400)  # a station change does not touch existing books
+    other = client.post("/api/items", json={**BOOK, "identifier": "sok.test.book0002", "ppi": 300}).json()
+    assert other["ppi"] == 300 and other["language"] == "Eng"  # values on the form win over defaults
+
+
+def test_book_details_edit_and_lock(client):
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json=BOOK)
+    edited = client.patch(base, json={"publisher": "Mysore Press", "date": "1921", "ppi": 400})
+    assert edited.status_code == 200 and edited.json()["publisher"] == "Mysore Press"
+    assert client.patch(base, json={"scanner": "x"}).status_code == 422  # station field, not a book field
+    assert client.patch(base, json={"title": " "}).status_code == 422
+    assert client.patch(base, json={"ppi": 5}).status_code == 422
+    assert client.patch(base, json={"collection_set": "Nope"}).status_code == 422
+    shoot(client, base, 2)
+    client.post(f"{base}/finish")
+    assert client.patch(base, json={"volume": "2"}).status_code == 200  # still editable before packaging
+    client.post(f"{base}/package")
+    locked = client.patch(base, json={"volume": "3"})
+    assert locked.status_code == 409 and "Reopen" in locked.json()["detail"]
+
+    pkg = client.get(base).json()
+    meta = ET.parse(client.app.state.station.item_dir(BOOK["identifier"]) / "package" / f"{BOOK['identifier']}_meta.xml").getroot()
+    assert meta.findtext("publisher") == "Mysore Press" and meta.findtext("date") == "1921" and meta.findtext("volume") == "2"
+    assert meta.findtext("ppi") == "400" and pkg["ppi"] == 400
+
+
+def test_book_ppi_goes_into_scandata(client):
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json={**BOOK, "ppi": 300})
+    shoot(client, base, 2)
+    client.post(f"{base}/finish")
+    zip_path = client.post(f"{base}/package").json()["zip"]
+    with zipfile.ZipFile(zip_path) as zf:
+        scandata = json.loads(zf.read("scandata.json"))
+    assert scandata["bookData"]["ppi"] == 300 and scandata["pageData"]["2"]["ppi"] == 300
+
+
+def test_old_database_gets_new_book_columns(tmp_path):
+    db = tmp_path / "station.db"
+    con = sqlite3.connect(db)
+    con.executescript("""CREATE TABLE items (id TEXT PRIMARY KEY, identifier TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+        creator TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT 'Eng', collection_set TEXT NOT NULL,
+        page_progression TEXT NOT NULL DEFAULT 'lr', operator TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
+        created_at REAL NOT NULL, updated_at REAL NOT NULL);
+        INSERT INTO items VALUES ('1','old.book','Old','','Eng','ServantsOfKnowledge','lr','','scribing',0,0);""")
+    con.commit(); con.close()
+    item = Store(db).get_item("old.book")
+    assert item["ppi"] == 360 and item["publisher"] == ""
+
+
+# ---- flow ---------------------------------------------------------------------
+
+def test_reopen_discards_the_package_and_allows_more_pages(client):
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json=BOOK)
+    shoot(client, base, 2)
+    assert client.post(f"{base}/reopen").status_code == 409  # still scribing
+    client.post(f"{base}/finish")
+    client.post(f"{base}/package")
+    pkg_dir = client.app.state.station.item_dir(BOOK["identifier"]) / "package"
+    assert pkg_dir.exists()
+    reopened = client.post(f"{base}/reopen").json()
+    assert reopened["state"] == "scribing" and not pkg_dir.exists()
+    shoot(client, base, 1)
+    qc = client.get(f"{base}/qc").json()
+    assert any("middle of the book at leaf 3" in w for w in qc["warnings"])
+    # the old closing spread is now in the middle of the book; retype it
+    client.patch(f"{base}/leaves/2", json={"page_type": "Normal"})
+    client.patch(f"{base}/leaves/3", json={"page_type": "Normal"})
+    assert client.get(f"{base}/qc").json()["warnings"] == []
+    assert client.post(f"{base}/finish").status_code == 200
+    summary = client.post(f"{base}/package").json()
+    assert summary["zip_files"] == 7
+    events = [e["event"] for e in client.get(f"{base}/history").json()]
+    assert "capture_resumed" in events and events.count("packaging_completed") == 2
+    client.post(f"{base}/push")
+    assert client.post(f"{base}/reopen").status_code == 409  # queued for Repub: no reopening
+
+
+def test_no_free_form_state_changes(client):
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json=BOOK)
+    assert client.post(f"{base}/state", json={"state": "packaging_completed"}).status_code in (404, 405)
+
+
+def test_background_jp2_is_reused_at_packaging(client):
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json=BOOK)
+    shoot(client, base, 2)
+    client.post(f"{base}/shoot-insert")
+    wait_jp2(client, base, 5)
+    client.post(f"{base}/leaves/3/retake")  # the retaken leaf is converted again
+    wait_jp2(client, base, 5)
+    client.post(f"{base}/finish")
+    summary = client.post(f"{base}/package").json()
+    assert summary["jp2_reused"] == 5 and summary["jp2_converted"] == 0
+    item_dir = client.app.state.station.item_dir(BOOK["identifier"])
+    assert not (item_dir / "jp2").exists()  # the stack is cleaned after zipping, as on the scribe
+    with zipfile.ZipFile(summary["zip"]) as zf:
+        assert sorted(zf.namelist())[:5] == [f"{n:04d}.jp2" for n in range(5)]
+        assert not [n for n in zf.namelist() if n.endswith(".part")]
+
+
+def test_stale_jp2_is_converted_again(client):
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json=BOOK)
+    shoot(client, base, 2)
+    wait_jp2(client, base, 4)
+    item_dir = client.app.state.station.item_dir(BOOK["identifier"])
+    capture = item_dir / "capture" / "0002.jpg"
+    later = time.time() + 5
+    import os
+    os.utime(capture, (later, later))  # the camera file is now newer than its JP2
+    assert client.get(base).json()["jp2"]["ready"] == 3
+    client.post(f"{base}/finish")
+    summary = client.post(f"{base}/package").json()
+    assert summary["jp2_reused"] == 3 and summary["jp2_converted"] == 1
+
+
+def test_upright_image_follows_the_leaf_rotation(client):
+    base = f"/api/items/{BOOK['identifier']}"
+    client.post("/api/items", json=BOOK)
+    shoot(client, base, 2)
+    import io
+    raw = Image.open(client.app.state.station.item_dir(BOOK["identifier"]) / "capture" / "0002.jpg")
+    turned = Image.open(io.BytesIO(client.get(f"{base}/leaves/2/image").content))
+    assert raw.size == (300, 200) and turned.size == (200, 300)  # -90: landscape frame, portrait page
+    client.patch(f"{base}/leaves/2", json={"rotate_degree": 0})
+    assert Image.open(io.BytesIO(client.get(f"{base}/leaves/2/image").content)).size == (300, 200)
+
+
+def test_camera_test_shot_and_detect(client):
+    shot = client.post("/api/station/cameras/test", json={"role": "insert", "config": {"backend": "simulated"}})
+    assert shot.status_code == 200 and shot.json()["jpeg_base64"]
+    bad = client.post("/api/station/cameras/test", json={"role": "left", "config": {"backend": "gphoto2"}})
+    assert bad.status_code == 422  # gphoto2 needs a port
+    detect = client.get("/api/station/cameras/detect").json()
+    assert "cameras" in detect and "problems" in detect
