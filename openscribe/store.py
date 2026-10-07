@@ -76,6 +76,7 @@ ITEM_MIGRATIONS = {
     "notes": "TEXT NOT NULL DEFAULT ''",
 }
 LEAF_MIGRATIONS = {"captured_by": "TEXT NOT NULL DEFAULT ''"}
+OPERATOR_MIGRATIONS = {"source": "TEXT NOT NULL DEFAULT 'local'"}  # local, or portal (synced)
 EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
 BOOK_FIELDS = ("title", "creator", "language", "collection_set", "page_progression", "operator",
                "ppi", "publisher", "date", "volume", "isbn", "notes")
@@ -88,7 +89,7 @@ class Store:
         with self.conn() as c:
             c.executescript(SCHEMA)
             for table, columns in (("items", ITEM_MIGRATIONS), ("leaves", LEAF_MIGRATIONS),
-                                   ("status_history", EVENT_MIGRATIONS)):
+                                   ("status_history", EVENT_MIGRATIONS), ("operators", OPERATOR_MIGRATIONS)):
                 have = {row["name"] for row in c.execute(f"PRAGMA table_info({table})")}
                 for column, decl in columns.items():
                     if column not in have:
@@ -157,6 +158,7 @@ class Store:
         marks = ", ".join("?" for _ in row)
         with self.conn() as c:
             c.execute(f"INSERT INTO leaves ({cols}) VALUES ({marks})", list(row.values()))
+            c.execute("UPDATE items SET updated_at = ? WHERE id = ?", (time.time(), item_id))  # leaf count changed
         return self.get_leaf(item_id, fields["leaf_number"])
 
     def get_leaf(self, item_id: str, leaf_number: int) -> dict | None:
@@ -184,6 +186,19 @@ class Store:
                       (item_id, ts, event, operator))
         return ts
 
+    def events_since(self, after_id: int, limit: int = 2000) -> list[dict]:
+        """Status events newer than a sync cursor, with the book's identifier."""
+        with self.conn() as c:
+            rows = c.execute("SELECT h.id AS local_id, i.identifier, h.ts, h.event, h.operator FROM status_history h "
+                             "JOIN items i ON i.id = h.item_id WHERE h.id > ? ORDER BY h.id LIMIT ?", (after_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def items_updated_since(self, after: float, limit: int = 500) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute("SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count FROM items i "
+                             "WHERE i.updated_at > ? ORDER BY i.updated_at LIMIT ?", (after, limit)).fetchall()
+        return [dict(r) for r in rows]
+
     def events(self, item_id: str) -> list[dict]:
         with self.conn() as c:
             rows = c.execute("SELECT ts, event, operator FROM status_history WHERE item_id = ? ORDER BY id", (item_id,)).fetchall()
@@ -199,10 +214,11 @@ class Store:
         with self.conn() as c:
             return c.execute(sql, args).fetchone()["n"]
 
-    def create_operator(self, *, username: str, name: str, role: str, password_hash: str) -> dict:
+    def create_operator(self, *, username: str, name: str, role: str, password_hash: str,
+                        source: str = "local", active: bool = True) -> dict:
         with self.conn() as c:
-            cur = c.execute("INSERT INTO operators (username, name, role, password_hash, active, created_at) "
-                            "VALUES (?, ?, ?, ?, 1, ?)", (username, name, role, password_hash, time.time()))
+            cur = c.execute("INSERT INTO operators (username, name, role, password_hash, active, created_at, source) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)", (username, name, role, password_hash, 1 if active else 0, time.time(), source))
             op_id = cur.lastrowid
         return self.get_operator(op_id)
 
@@ -222,7 +238,7 @@ class Store:
         return [dict(r) for r in rows]
 
     def update_operator(self, op_id: int, **fields) -> dict:
-        allowed = {"name", "role", "active", "password_hash", "last_login"}
+        allowed = {"name", "role", "active", "password_hash", "last_login", "source"}
         if set(fields) - allowed:
             raise ValueError(f"Not an agent field: {', '.join(sorted(set(fields) - allowed))}")
         sets = ", ".join(f"{k} = ?" for k in fields)

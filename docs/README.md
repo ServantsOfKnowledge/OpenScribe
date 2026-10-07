@@ -18,7 +18,9 @@ python -m openscribe                       # http://127.0.0.1:8000
 | `OPENSCRIBE_CONFIG` | `./openscribe.json` if present | Seed settings for a new station (see `openscribe.example.json`) |
 | `OPENSCRIBE_HOST` / `OPENSCRIBE_PORT` | `127.0.0.1` / `8000` | Where `python -m openscribe` listens |
 
-Tests: `pip install -r requirements-dev.txt && pytest`.
+Tests: `pip install -r requirements-dev.txt && pytest`. `tests/test_portal_link.py` runs the station against the
+real portal when the `openscribe-portal` repo is cloned next to this one (or `OPENSCRIBE_PORTAL_SRC` points at
+it); otherwise it is skipped.
 
 ## Sign-in and scan agents
 
@@ -54,12 +56,38 @@ The app serves plain HTTP. On a station that is reached over the network (for ex
 setup, which listens on 0.0.0.0), put it behind HTTPS so passwords and cookies are not sent in
 the clear.
 
+## Central portal (optional)
+
+A station can run on its own or be connected to an
+[OpenScribe portal](https://github.com/ServantsOfKnowledge/openscribe-portal), which manages scanning
+centers, stations, people and collection sets in one place and shows every station's books.
+
+- **Connect:** an admin adds the station in the portal and gets a one-time code. On a new station choose
+  **Connect to a central portal**; on one already in use, a station admin uses **Station → Central portal**.
+  Enter the portal's address and the code.
+- **Once connected,** the portal sets the station's identity, packaging, page-type rules, new-book defaults,
+  sign-in length, collection sets and agents. Those fields are read-only on the Station page. Cameras stay
+  local. Local agents can no longer sign in; the portal's admins (station admins here) and agents can.
+- **Sync** runs every 30 seconds (and on **Sync now**): the station sends its camera status, changed books and
+  status events, and gets its settings, collection sets and agents back. The header shows **Portal** with a
+  green dot when the last sync worked.
+- **Offline:** the last answer is cached in `<data>/portal_config.json`. Agents sign in from the synced
+  password hashes, books are scanned and packaged as usual, and everything is sent once the portal is back.
+  Changing a password needs the portal, so it works at every station.
+- **Revoked** in the portal: the station says so on the Station page and keeps working with its cached copy.
+- **Disconnect** returns the station to running on its own: it keeps the current settings and turns the
+  portal's agents into local agents.
+- Packages still go from the station straight to Repub; the portal only tracks their status.
+
+Files in the data folder: `portal.json` (address, station token, sync cursors), `portal_config.json` (last
+answer), `collection_sets.json` (sets from the portal).
+
 ## Where each setting lives
 
 | Scope | Edited on | Stored in | Examples |
 | --- | --- | --- | --- |
-| Station: applies to every book (admin) | **Station** page (header) | `<data>/station.json` | Scanner name, scanning center, sign-in length, camera per role and its default rotation, JP2 compression and workers, background conversion, page-type rules, new-book defaults |
-| Agents: who may use the station (admin) | **Station → Agents** | `station.db` | Name, username, role, password, active |
+| Station: applies to every book (admin) | **Station** page (header), or the portal when connected | `<data>/station.json` (cameras only when connected) | Scanner name, scanning center, sign-in length, camera per role and its default rotation, JP2 compression and workers, background conversion, page-type rules, new-book defaults |
+| Agents: who may use the station (admin) | **Station → Agents**, or the portal's People page when connected | `station.db` | Name, username, role, password, active |
 | Book: one book | **New book** form, then the book's **Details** tab | `station.db` | Identifier, title, creator, language, collection set, page progression, ppi, publisher, date, volume, ISBN, notes; operator is the signed-in agent |
 | Leaf: one page image | Book's **Capture** and **Pages** tabs | `station.db` | Page type, rotation, retake |
 
@@ -135,7 +163,9 @@ Every route below except `/api/auth/*` needs a signed-in agent; `/api/station*` 
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/auth/status` | Whether the station needs setup, and the signed-in agent |
+| `GET /api/auth/status` | Whether the station needs setup, the signed-in agent, the portal connection |
+| `POST /api/auth/enroll` | First run only: connect a new station to a portal |
+| `GET /api/portal`, `POST /api/portal/enroll`, `/sync`, `/disconnect` | Central portal connection (admin) |
 | `POST /api/auth/setup` | Create the first admin (only while the station has no agents) |
 | `POST /api/auth/login`, `/logout` | Sign in and out (session cookie) |
 | `POST /api/auth/password` | Change your own password |

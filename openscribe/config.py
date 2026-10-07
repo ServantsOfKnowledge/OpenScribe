@@ -30,6 +30,9 @@ PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
 DEFAULT_COLLECTION_SETS = Path(__file__).with_name("collection_sets.json")
 STATION_FILE = "station.json"
+# Set in the central portal when the station is connected to one; cameras stay local.
+CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
+                "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours")
 
 
 class SettingsError(ValueError):
@@ -95,6 +98,8 @@ class Settings:
     # not editable from the UI
     data_dir: Path = Path("data")
     collection_sets_file: Path = DEFAULT_COLLECTION_SETS
+    managed: bool = False               # True while a central portal sets the CENTRAL_KEYS
+    portal_sync_seconds: int = 30       # 0 turns the background sync off (tests)
 
     EDITABLE = ("scanner", "scanning_center", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
                 "background_jp2", "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours")
@@ -152,11 +157,17 @@ class Settings:
         out["sim_size"] = list(self.sim_size)
         return out
 
-    def apply(self, data: dict) -> None:
-        """Apply a partial update, validate, and keep the old values if it is invalid."""
+    def apply(self, data: dict, central: bool = False) -> None:
+        """Apply a partial update, validate, and keep the old values if it is invalid.
+        While the station is managed by a portal, only the portal (central=True) may change
+        the central keys."""
         unknown = set(data) - set(self.EDITABLE)
         if unknown:
             raise SettingsError(f"Not a station setting: {', '.join(sorted(unknown))}")
+        if self.managed and not central:
+            locked = sorted(set(data) & set(CENTRAL_KEYS))
+            if locked:
+                raise SettingsError(f"Set in the central portal: {', '.join(locked)}")
         before = {k: getattr(self, k) for k in self.EDITABLE}
         try:
             for key, value in data.items():
@@ -186,11 +197,16 @@ class Settings:
                 setattr(self, key, value)
             raise exc if isinstance(exc, SettingsError) else SettingsError(str(exc))
 
+    def local_dict(self) -> dict:
+        """What station.json holds: everything while standalone, only local keys while managed."""
+        data = self.to_dict()
+        return {k: v for k, v in data.items() if k not in CENTRAL_KEYS} if self.managed else data
+
     def save(self) -> Path:
         path = self.station_file
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), indent=2))
+        tmp.write_text(json.dumps(self.local_dict(), indent=2))
         tmp.replace(path)  # atomic, so a crash never leaves half a settings file
         return path
 

@@ -26,7 +26,9 @@ from pathlib import Path
 from . import auth
 from .auth import AuthError
 from .cameras import CameraError
-from .config import CAMERA_BACKENDS, PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, CameraConfig, Settings, load_settings
+from .config import (CAMERA_BACKENDS, CENTRAL_KEYS, PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, CameraConfig,
+                     Settings, load_settings)
+from .portal_link import PortalError
 from .service import Station, WorkflowError
 
 STATIC = Path(__file__).with_name("static")
@@ -71,6 +73,11 @@ class PasswordChange(BaseModel):
     new: str
 
 
+class Enrollment(BaseModel):
+    url: str
+    code: str
+
+
 class CameraTest(BaseModel):
     role: str = "test"
     config: dict
@@ -82,8 +89,9 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        station.portal.start(station.s.portal_sync_seconds)
         yield
-        station.close()  # let background JP2 conversions finish
+        station.close()  # stop syncing, let background JP2 conversions finish
 
     app = FastAPI(title="OpenScribe capture station", lifespan=lifespan)
     app.state.station = station
@@ -116,11 +124,44 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     async def auth_error(_: Request, exc: AuthError):
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
+    @app.exception_handler(PortalError)
+    async def portal_error(_: Request, exc: PortalError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status if exc.status < 500 else 502)
+
     @app.get("/api/auth/status")
     def auth_status(request: Request):
         op = station.session_agent(request.cookies.get(auth.COOKIE))
+        p = station.portal.status()
         return {"setup_needed": station.setup_needed(), "agent": auth.public(op),
-                "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center}}
+                "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center},
+                "portal": {"enrolled": p["enrolled"], "url": p["url"], "online": p["online"]}}
+
+    @app.post("/api/auth/enroll")
+    def auth_enroll(body: Enrollment):
+        """First run: connect a new station to a portal. Refused once the station has agents or a portal."""
+        if not station.setup_needed():
+            raise AuthError("This station is already set up. Sign in as a station admin to change its portal.", 409)
+        return station.portal_enroll(body.url, body.code)
+
+    # ---- central portal (admin) ------------------------------------------------
+    @app.get("/api/portal")
+    def portal_status(op: dict = Depends(admin)):
+        return station.portal.status()
+
+    @app.post("/api/portal/enroll")
+    def portal_enroll(body: Enrollment, op: dict = Depends(admin)):
+        if station.portal.enrolled:
+            raise WorkflowError("Already connected. Disconnect first to connect to another portal.")
+        return station.portal_enroll(body.url, body.code)
+
+    @app.post("/api/portal/sync")
+    def portal_sync(op: dict = Depends(admin)):
+        return station.portal_sync()
+
+    @app.post("/api/portal/disconnect")
+    def portal_disconnect(op: dict = Depends(admin)):
+        station.portal_disconnect()
+        return station.portal.status()
 
     @app.post("/api/auth/setup")
     def auth_setup(body: Setup, response: Response):
@@ -184,18 +225,23 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "station": {"scanner": s.scanner, "scanning_center": s.scanning_center, "software": s.software},
             "book_defaults": s.book_defaults,
             "cameras": station.rig.status(),
+            "portal": station.portal.status(),
         }
 
     # ---- station settings ---------------------------------------------------
     @app.get("/api/station")
     def get_station(op: dict = Depends(admin)):
         return {"settings": station.station_settings(), "cameras": station.rig.status(),
-                "saved_to": str(station.s.station_file)}
+                "saved_to": str(station.s.station_file), "managed": station.s.managed,
+                "central_keys": list(CENTRAL_KEYS), "portal": station.portal.status()}
 
     @app.put("/api/station")
     def put_station(body: dict, op: dict = Depends(admin)):
+        if station.s.managed:  # the page sends every field; drop the ones the portal owns
+            body = {k: v for k, v in body.items() if k not in CENTRAL_KEYS}
         saved = station.update_station(body)
-        return {"settings": saved, "cameras": station.rig.status(), "saved_to": str(station.s.station_file)}
+        return {"settings": saved, "cameras": station.rig.status(), "saved_to": str(station.s.station_file),
+                "managed": station.s.managed, "central_keys": list(CENTRAL_KEYS), "portal": station.portal.status()}
 
     @app.get("/api/cameras")
     def cameras(op: dict = Depends(current_agent)):

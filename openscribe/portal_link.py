@@ -1,0 +1,252 @@
+"""The station's connection to a central OpenScribe portal.
+
+Connect once with the portal's address and a one-time enrollment code from the portal. After
+that, one sync call (every 30 seconds, and after an admin presses Sync now):
+
+  sends    a heartbeat (version, camera status, JP2 queue), the books that changed and the
+           status events since the last sync
+  gets     the station's central settings (identity, packaging, page-type rules, new-book
+           defaults, sign-in length), the active collection sets, and the agents allowed here
+
+The last answer is cached in <data>/portal_config.json, so a station that restarts while the
+network is down still has its settings, collection sets and agents, and agents sign in from
+those cached password hashes. Books and events that could not be sent wait for the next sync:
+the cursors in <data>/portal.json only move when the portal acknowledges them.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+from . import auth
+from .auth import AuthError
+
+log = logging.getLogger("openscribe.portal")
+STATE_FILE = "portal.json"
+CACHE_FILE = "portal_config.json"
+SETS_FILE = "collection_sets.json"
+ONLINE_WITHIN = 90  # seconds since the last good sync for the station to count as online
+
+
+class PortalError(Exception):
+    def __init__(self, message: str, status: int = 502):
+        super().__init__(message)
+        self.status = status
+
+
+class PortalLink:
+    def __init__(self, station, http=None):
+        self.station = station
+        self.root = Path(station.root)
+        self._http = http  # anything with .post(url, json=..., headers=...) returning a response; tests pass the portal's TestClient
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.state = self._read(STATE_FILE) or {}
+        cached = self._read(CACHE_FILE)
+        if self.enrolled and cached:
+            self._apply(cached, startup=True)  # offline start: last known settings, sets and agents
+
+    # ---- files ----------------------------------------------------------------
+    def _read(self, name: str) -> dict | None:
+        path = self.root / name
+        try:
+            return json.loads(path.read_text()) if path.exists() else None
+        except (OSError, ValueError):
+            log.warning("Could not read %s; ignoring it", path)
+            return None
+
+    def _write(self, name: str, data) -> None:
+        path = self.root / name
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2))
+        tmp.replace(path)
+
+    def _save_state(self) -> None:
+        self._write(STATE_FILE, self.state)
+
+    @property
+    def enrolled(self) -> bool:
+        return bool(self.state.get("token"))
+
+    def status(self) -> dict:
+        last = self.state.get("last_sync")
+        return {"enrolled": self.enrolled, "url": self.state.get("url"), "station": self.state.get("station_name"),
+                "center": self.state.get("center"), "last_sync": last, "last_error": self.state.get("last_error"),
+                "online": bool(self.enrolled and last and time.time() - last < ONLINE_WITHIN and not self.state.get("last_error")),
+                "revoked": bool(self.state.get("revoked"))}
+
+    # ---- http -----------------------------------------------------------------
+    def _client(self):
+        if self._http is None:
+            import httpx
+            self._http = httpx.Client(timeout=20, follow_redirects=False)
+        return self._http
+
+    def _post(self, path: str, body: dict, token: str | None = None, url: str | None = None) -> dict:
+        base = (url or self.state.get("url") or "").rstrip("/")
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            resp = self._client().post(base + path, json=body, headers=headers)
+        except Exception as exc:  # network down, DNS, TLS, timeout
+            raise PortalError(f"Cannot reach the portal at {base}: {exc.__class__.__name__}") from exc
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        if resp.status_code >= 400:
+            raise PortalError(data.get("detail") or f"Portal answered {resp.status_code}", resp.status_code)
+        return data
+
+    # ---- connect and disconnect ------------------------------------------------
+    def enroll(self, url: str, code: str) -> dict:
+        url = (url or "").strip().rstrip("/")
+        if not url.startswith(("http://", "https://")):
+            raise PortalError("Portal address must start with http:// or https://", 422)
+        if not (code or "").strip():
+            raise PortalError("Enter the enrollment code from the portal", 422)
+        answer = self._post("/api/station/enroll", {"code": code, "client": {"version": self.station.s.software}}, url=url)
+        with self._lock:
+            self.state = {"url": url, "token": answer["station_token"], "station_id": answer["station"]["id"],
+                          "station_name": answer["station"]["name"], "connected_at": time.time(),
+                          "events_through": 0, "books_through": 0}
+            self._save_state()
+        self.sync_now()
+        return self.status()
+
+    def disconnect(self) -> None:
+        """Run on its own again. Agents from the portal become local agents, so they can still sign in."""
+        with self._lock:
+            for path in (self.root / STATE_FILE, self.root / CACHE_FILE):
+                path.unlink(missing_ok=True)
+            self.state = {}
+            store = self.station.store
+            for op in store.list_operators():
+                if op["source"] == "portal":
+                    store.update_operator(op["id"], source="local")
+            self.station.s.managed = False
+            self.station.s.save()  # station.json now carries the central values too
+
+    # ---- sync -----------------------------------------------------------------
+    def _payload(self) -> dict:
+        st, store = self.station, self.station.store
+        books = [{"identifier": b["identifier"], "title": b["title"], "creator": b["creator"],
+                  "collection_set": b["collection_set"], "operator": b["operator"], "state": b["state"],
+                  "leaf_count": b["leaf_count"], "created_at": b["created_at"], "updated_at": b["updated_at"]}
+                 for b in store.items_updated_since(self.state.get("books_through", 0))]
+        events = store.events_since(self.state.get("events_through", 0))
+        try:
+            cameras = st.rig.status()
+        except Exception as exc:  # a camera check must never stop the sync
+            cameras = [{"role": "?", "ok": False, "detail": str(exc)}]
+        with st._jobs_lock:
+            queued = sum(1 for f in st._jobs.values() if not f.done())
+        return {"version": st.s.software, "station_time": time.time(), "cameras": cameras,
+                "queue": {"jp2_pending": queued}, "books": books, "events": events,
+                "books_through": self.state.get("books_through", 0)}
+
+    def sync_now(self) -> dict:
+        if not self.enrolled:
+            raise PortalError("This station is not connected to a portal", 409)
+        with self._lock:
+            payload = self._payload()
+            try:
+                answer = self._post("/api/station/sync", payload, token=self.state["token"])
+            except PortalError as exc:
+                self.state["last_error"] = str(exc)
+                if exc.status == 401:
+                    self.state["revoked"] = True
+                self._save_state()
+                raise
+            acks = answer.get("acks", {})
+            self.state["events_through"] = max(self.state.get("events_through", 0), int(acks.get("events_through") or 0))
+            self.state["books_through"] = max(self.state.get("books_through", 0), float(acks.get("books_through") or 0))
+            self.state.update(last_sync=time.time(), last_error=None, revoked=False,
+                              station_name=answer["station"]["name"], center=answer["station"].get("center"))
+            self._write(CACHE_FILE, answer)
+            self._apply(answer)
+            self._save_state()
+        return self.status()
+
+    def _apply(self, cfg: dict, startup: bool = False) -> None:
+        """Put the portal's answer into effect: collection sets, central settings, agents."""
+        st, s = self.station, self.station.s
+        self._write(SETS_FILE, cfg["collection_sets"])
+        s.collection_sets_file = self.root / SETS_FILE
+        st.collection_sets = s.collection_sets()
+        s.managed = True
+        central = dict(cfg["settings"])
+        old_workers = s.worker_count()
+        try:
+            s.apply(central, central=True)
+        except Exception as exc:
+            log.error("Portal settings rejected, keeping the current ones: %s", exc)
+            if not startup:
+                self.state["last_error"] = f"Portal settings rejected: {exc}"
+        if s.worker_count() != old_workers:
+            st.resize_pool()
+        self._sync_agents(cfg.get("agents", []))
+
+    def _sync_agents(self, agents: list[dict]) -> None:
+        store = self.station.store
+        seen = set()
+        for a in agents:
+            try:
+                username = auth.check_username(a["username"])
+            except AuthError:
+                continue
+            seen.add(username)
+            role = a["role"] if a.get("role") in auth.ROLES else "agent"
+            active = 1 if a.get("active") else 0
+            op = store.get_operator_by_username(username)
+            if not op:
+                store.create_operator(username=username, name=a.get("name") or username, role=role,
+                                      password_hash=a["password_hash"], source="portal", active=bool(active))
+                continue
+            changed = op["password_hash"] != a["password_hash"] or op["role"] != role or op["active"] != active
+            store.update_operator(op["id"], name=a.get("name") or username, role=role, active=active,
+                                  password_hash=a["password_hash"], source="portal")
+            if changed:
+                store.delete_operator_sessions(op["id"])  # new password, role or deactivation: sign in again
+        for op in store.list_operators():
+            if op["source"] == "portal" and op["username"] not in seen and op["active"]:
+                store.update_operator(op["id"], active=0)  # no longer allowed on this station
+                store.delete_operator_sessions(op["id"])
+
+    def change_password(self, username: str, current: str, new: str) -> str:
+        if not self.enrolled:
+            raise PortalError("Not connected to a portal", 409)
+        answer = self._post("/api/station/password", {"username": username, "current": current, "new": new},
+                            token=self.state["token"])
+        return answer["password_hash"]
+
+    # ---- background loop ------------------------------------------------------
+    def start(self, every: int) -> None:
+        if every <= 0 or (self._thread and self._thread.is_alive()):
+            return
+        self._stop.clear()
+
+        def loop():
+            while not self._stop.wait(every):
+                if self.enrolled:
+                    try:
+                        self.sync_now()
+                    except Exception as exc:  # logged in state; the loop keeps going
+                        log.info("Portal sync failed: %s", exc)
+
+        if self.enrolled:  # first sync right away, in the background
+            threading.Thread(target=lambda: self._safe_sync(), daemon=True).start()
+        self._thread = threading.Thread(target=loop, name="portal-sync", daemon=True)
+        self._thread.start()
+
+    def _safe_sync(self) -> None:
+        try:
+            self.sync_now()
+        except Exception as exc:
+            log.info("Portal sync failed: %s", exc)
+
+    def stop(self) -> None:
+        self._stop.set()

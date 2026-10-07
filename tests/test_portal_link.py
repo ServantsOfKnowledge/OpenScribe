@@ -1,0 +1,230 @@
+"""The station connected to a real portal, in one process.
+
+Needs the portal code: the openscribe-portal repo cloned next to this one, or its path in
+OPENSCRIBE_PORTAL_SRC. Skipped otherwise, so this repo's tests still run on their own.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+PORTAL_SRC = Path(os.environ.get("OPENSCRIBE_PORTAL_SRC", Path(__file__).resolve().parents[2] / "openscribe-portal"))
+if PORTAL_SRC.exists():
+    sys.path.insert(0, str(PORTAL_SRC))
+portal_app = pytest.importorskip("portal.app", reason="openscribe-portal not found next to this repo")
+
+from openscribe.app import create_app  # noqa: E402
+from openscribe.config import Settings, SettingsError  # noqa: E402
+from openscribe.service import Station  # noqa: E402
+
+H = {"X-OpenScribe": "1"}
+PORTAL_ADMIN = {"username": "om@sok.in", "name": "Om", "password": "portal-pass-1", "center_code": "tt_sok", "center_name": "SoK Bengaluru"}
+URL = "http://testserver"
+
+
+class Down:
+    """A network that is down."""
+    def post(self, *a, **k):
+        raise ConnectionError("network unreachable")
+
+
+@pytest.fixture
+def portal(tmp_path):
+    c = TestClient(portal_app.create_app(data_dir=str(tmp_path / "portal")), headers=H)
+    assert c.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    return c
+
+
+def portal_station(portal, name="ttscribe13.sok.archive.org"):
+    cid = portal.get("/api/centers").json()[0]["id"]
+    return portal.post("/api/stations", json={"name": name, "center_id": cid}).json()
+
+
+def station_app(tmp_path, http, name="station"):
+    settings = Settings(data_dir=tmp_path / name, sim_size=(300, 200), jp2_ratio=10.0, jp2_workers=2, portal_sync_seconds=0)
+    st = Station(settings, portal_http=http)
+    return TestClient(create_app(settings, st), headers=H), st
+
+
+def connect(portal, tmp_path, name="station"):
+    """A new station enrolled from its first-run screen, with the portal admin signed in."""
+    ps = portal_station(portal)
+    client, st = station_app(tmp_path, portal, name)
+    r = client.post("/api/auth/enroll", json={"url": URL, "code": ps["enroll_code"]})
+    assert r.status_code == 200, r.text
+    assert client.post("/api/auth/login", json={"username": PORTAL_ADMIN["username"], "password": PORTAL_ADMIN["password"]}).status_code == 200
+    return client, st, ps
+
+
+def sign_in(client, username, password):
+    client.cookies.clear()
+    return client.post("/api/auth/login", json={"username": username, "password": password})
+
+
+def test_first_run_connects_and_brings_agents(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    status = client.get("/api/auth/status").json()
+    assert status["setup_needed"] is False and status["portal"]["enrolled"] is True and status["portal"]["online"] is True
+    assert status["agent"]["role"] == "admin"  # portal admins are station admins
+    client.cookies.clear()
+    assert client.post("/api/auth/setup", json={"username": "x", "name": "X", "password": "local-pass-1"}).status_code == 409
+    assert client.post("/api/auth/enroll", json={"url": URL, "code": "AAAA-BBBB-CCCC"}).status_code == 409
+    assert portal.get(f"/api/stations/{ps['id']}").json()["online"] is True
+
+
+def test_bad_code_and_bad_address(portal, tmp_path):
+    client, _ = station_app(tmp_path, portal)
+    assert client.post("/api/auth/enroll", json={"url": URL, "code": "WRONG-CODE-1"}).status_code == 422
+    assert client.post("/api/auth/enroll", json={"url": "ftp://portal", "code": "x"}).status_code == 422
+    down, _ = station_app(tmp_path, Down(), "down")
+    r = down.post("/api/auth/enroll", json={"url": URL, "code": "AAAA-BBBB-CCCC"})
+    assert r.status_code == 502 and "Cannot reach" in r.json()["detail"]
+    assert client.get("/api/auth/status").json()["setup_needed"] is True  # nothing half-done
+
+
+def test_central_settings_apply_and_lock(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    portal.patch(f"/api/stations/{ps['id']}/settings", json={"jp2_ratio": 22, "scanning_center": "tt_sok_b",
+                                                             "book_defaults": {"language": "Kan", "ppi": 400}})
+    client.post("/api/portal/sync")
+    got = client.get("/api/station").json()
+    assert got["managed"] is True and got["settings"]["jp2_ratio"] == 22 and got["settings"]["scanning_center"] == "tt_sok_b"
+    assert got["settings"]["scanner"] == "ttscribe13.sok.archive.org"
+    # the station page sends everything; central keys are dropped, cameras still save
+    put = client.put("/api/station", json={**got["settings"], "jp2_ratio": 99, "cameras": {"insert": {"rotation": 180}}})
+    assert put.status_code == 200 and put.json()["settings"]["jp2_ratio"] == 22
+    assert put.json()["settings"]["cameras"]["insert"]["rotation"] == 180
+    saved = json.loads((tmp_path / "station" / "station.json").read_text())
+    assert "jp2_ratio" not in saved and saved["cameras"]["insert"]["rotation"] == 180  # station.json keeps only local settings
+    with pytest.raises(SettingsError):
+        st.s.apply({"jp2_ratio": 10})
+    book = client.post("/api/items", json={"identifier": "sok.central.0001", "title": "Central"}).json()
+    assert (book["language"], book["ppi"]) == ("Kan", 400)
+
+
+def test_collection_sets_come_from_the_portal(portal, tmp_path):
+    client, st, _ = connect(portal, tmp_path)
+    portal.post("/api/collection-sets", json={"name": "vijaya-evening-college", "collections": ["vijaya-evening-college", "JaiGyan"],
+                                              "contributor": "Servants of Knowledge"})
+    assert client.post("/api/items", json={"identifier": "sok.cs.0001", "title": "T", "collection_set": "vijaya-evening-college"}).status_code == 422
+    client.post("/api/portal/sync")
+    assert "vijaya-evening-college" in [c["name"] for c in client.get("/api/config").json()["collection_sets"]]
+    assert client.post("/api/items", json={"identifier": "sok.cs.0001", "title": "T", "collection_set": "vijaya-evening-college"}).status_code == 201
+
+
+def test_agents_follow_the_portal(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    cid = portal.get("/api/centers").json()[0]["id"]
+    ravi = portal.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "agent-pass-1", "role": "agent", "center_id": cid}).json()
+    assert sign_in(client, "ravi", "agent-pass-1").status_code == 401  # not synced yet
+    sign_in(client, PORTAL_ADMIN["username"], PORTAL_ADMIN["password"]); client.post("/api/portal/sync")
+    agent = TestClient(client.app, headers=H)
+    assert sign_in(agent, "ravi", "agent-pass-1").status_code == 200
+    assert agent.get("/api/station").status_code == 403  # agents are agents here too
+    assert client.post("/api/agents", json={"username": "local", "name": "L", "password": "local-pass-1"}).status_code == 409
+    assert [a["source"] for a in client.get("/api/agents").json()] == ["portal", "portal"]
+    # deactivated in the portal: signed out at the station on the next sync
+    portal.patch(f"/api/users/{ravi['id']}", json={"active": False})
+    client.post("/api/portal/sync")
+    assert agent.get("/api/items").status_code == 401
+    assert sign_in(agent, "ravi", "agent-pass-1").status_code == 403
+    # limited to another station: removed from this one
+    other = portal_station(portal, "ttscribe14.sok.archive.org")
+    portal.patch(f"/api/users/{ravi['id']}", json={"active": True, "stations": [other["id"]]})
+    client.post("/api/portal/sync")
+    assert sign_in(agent, "ravi", "agent-pass-1").status_code == 403
+
+
+def test_local_agents_cannot_sign_in_once_connected(portal, tmp_path):
+    client, st = station_app(tmp_path, portal)
+    client.post("/api/auth/setup", json={"username": "local-admin", "name": "Local", "password": "local-pass-1"})
+    ps = portal_station(portal)
+    assert client.post("/api/portal/enroll", json={"url": URL, "code": ps["enroll_code"]}).status_code == 200
+    client.cookies.clear()
+    assert sign_in(client, "local-admin", "local-pass-1").status_code == 401
+    assert sign_in(client, PORTAL_ADMIN["username"], PORTAL_ADMIN["password"]).status_code == 200
+
+
+def test_books_and_events_reach_the_portal(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    base = "/api/items/sok.push.0001"
+    client.post("/api/items", json={"identifier": "sok.push.0001", "title": "Pushed"})
+    for _ in range(2):
+        client.post(f"{base}/shoot")
+    client.post("/api/portal/sync")
+    row = portal.get("/api/books").json()[0]
+    assert (row["identifier"], row["state"], row["leaf_count"], row["operator"]) == ("sok.push.0001", "scribing", 4, PORTAL_ADMIN["username"])
+    client.post(f"{base}/finish"); client.post(f"{base}/package"); client.post(f"{base}/push")
+    client.post("/api/portal/sync")
+    detail = portal.get(f"/api/stations/{ps['id']}/books/sok.push.0001").json()
+    assert detail["state"] == "upload_queued"
+    events = [e["event"] for e in detail["events"]]
+    assert events[0] == "uuid_assigned" and events[-1] == "upload_queued" and "packaging_completed" in events
+    assert len(events) == len(set((e["event"], e["ts"]) for e in detail["events"]))  # nothing sent twice
+    cams = portal.get(f"/api/stations/{ps['id']}").json()["status"]["cameras"]
+    assert {c["role"] for c in cams} == {"left", "right", "insert"}
+
+
+def test_offline_station_keeps_working_and_catches_up(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    cid = portal.get("/api/centers").json()[0]["id"]
+    portal.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "agent-pass-1", "role": "agent", "center_id": cid})
+    client.post("/api/portal/sync")
+    st.portal._http = Down()  # the network goes down
+    r = client.post("/api/portal/sync")
+    assert r.status_code == 502 and client.get("/api/portal").json()["online"] is False
+    agent = TestClient(client.app, headers=H)
+    assert sign_in(agent, "ravi", "agent-pass-1").status_code == 200  # from the synced copy
+    agent.post("/api/items", json={"identifier": "sok.offline.0001", "title": "Offline"})
+    agent.post("/api/items/sok.offline.0001/shoot")
+    pw = agent.post("/api/auth/password", json={"current": "agent-pass-1", "new": "agent-pass-2"})
+    assert pw.status_code == 503 and "reach the portal" in pw.json()["detail"]
+    # a restart while still offline: settings, sets and agents come from the cache
+    client2, st2 = station_app(tmp_path, Down())
+    assert st2.s.managed is True and st2.portal.enrolled is True
+    assert sign_in(client2, "ravi", "agent-pass-1").status_code == 200
+    # back online: what happened offline arrives
+    st.portal._http = portal
+    client.post("/api/portal/sync")
+    row = next(b for b in portal.get("/api/books").json() if b["identifier"] == "sok.offline.0001")
+    assert row["leaf_count"] == 2 and row["operator"] == "ravi"
+
+
+def test_password_change_goes_through_the_portal(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    cid = portal.get("/api/centers").json()[0]["id"]
+    portal.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "agent-pass-1", "role": "agent", "center_id": cid})
+    client.post("/api/portal/sync")
+    agent = TestClient(client.app, headers=H)
+    sign_in(agent, "ravi", "agent-pass-1")
+    assert agent.post("/api/auth/password", json={"current": "agent-pass-1", "new": "agent-pass-2"}).status_code == 200
+    assert sign_in(agent, "ravi", "agent-pass-2").status_code == 200
+    # a second station gets the new password from the portal
+    other = portal_station(portal, "ttscribe14.sok.archive.org")
+    c2, _ = station_app(tmp_path, portal, "station2")
+    c2.post("/api/auth/enroll", json={"url": URL, "code": other["enroll_code"]})
+    assert sign_in(c2, "ravi", "agent-pass-2").status_code == 200
+
+
+def test_revoked_station_says_so(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    portal.post(f"/api/stations/{ps['id']}/revoke")
+    r = client.post("/api/portal/sync")
+    assert r.status_code == 502 and "revoked" in r.json()["detail"]
+    status = client.get("/api/portal").json()
+    assert status["revoked"] is True and status["online"] is False and "revoked" in status["last_error"]
+
+
+def test_disconnect_returns_to_standalone(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    assert client.post("/api/portal/disconnect").status_code == 200
+    assert st.s.managed is False
+    assert client.put("/api/station", json={"jp2_ratio": 40}).json()["settings"]["jp2_ratio"] == 40
+    saved = json.loads((tmp_path / "station" / "station.json").read_text())
+    assert saved["scanner"] == "ttscribe13.sok.archive.org"  # central values kept as local ones
+    client.cookies.clear()
+    assert sign_in(client, PORTAL_ADMIN["username"], PORTAL_ADMIN["password"]).status_code == 200  # now a local agent
+    assert client.post("/api/agents", json={"username": "local", "name": "L", "password": "local-pass-1"}).status_code == 201

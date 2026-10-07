@@ -173,6 +173,14 @@ ol.hist{margin:8px 0 0;padding-left:22px;font-size:13px;max-height:360px;overflo
 .found{margin-top:12px;font-size:14px}
 .found li{margin:4px 0}
 .savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line2);padding:12px 0;display:flex;gap:14px;align-items:center;margin-top:-10px}
+/* first run and portal */
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:860px;margin:0 auto}
+.choices form{display:grid;gap:12px;align-content:start}
+.choices h2{font-size:1.05rem}
+.portal-ind{display:inline-flex;align-items:center;gap:6px;font-size:13px;margin-left:16px;text-decoration:none;color:var(--text)}
+.managed-note{background:#eef2f8;border:1px solid #c8d3e4;border-radius:8px;padding:8px 12px;font-size:13px;margin:0 0 12px;color:#25324a}
+fieldset.locked{border:0;padding:0;margin:0}
+@media (max-width:860px){.choices{grid-template-columns:1fr}}
 /* sign-in */
 .signin{max-width:400px;margin:56px auto 0}
 .signin .hero{justify-content:center;text-align:center;flex-direction:column;gap:10px;padding-top:0}
@@ -195,6 +203,7 @@ tr.inactive td{color:#9a9a98}
   </nav>
   <span class="spacer"></span>
   <a class="cams" id="cams" href="#/station/cameras" title="Camera status" aria-live="polite"></a>
+  <a class="portal-ind" id="portalind" href="#/station/portal" hidden></a>
   <span class="agent" id="agent" hidden></span>
 </header>
 <main id="view"></main>
@@ -237,7 +246,19 @@ const options = (list, cur, label = x => x) => list.map(v => `<option value="${e
 function renderCams(status) {
   if (status) cfg.cameras = status;
   $('#cams').innerHTML = cfg.cameras.map(c => `<span class="cam" title="${esc(c.model || '')} ${esc(c.port || '')} ${esc(c.detail || '')}"><i class="dot ${c.ok ? 'ok' : ''}"></i>${esc(SIDE[c.role] || c.role)}</span>`).join('');
+  renderPortal();
 }
+function renderPortal(p) {
+  if (p) cfg.portal = p;
+  const ind = $('#portalind'), pt = cfg && cfg.portal;
+  if (!ind || !pt || !pt.enrolled) { if (ind) ind.hidden = true; return; }
+  ind.hidden = false;
+  ind.href = me && me.role === 'admin' ? '#/station/portal' : '#/';
+  const ago = pt.last_sync ? Math.round((Date.now() / 1000 - pt.last_sync) / 60) : null;
+  ind.title = pt.online ? `Synced with ${pt.url}` : (pt.revoked ? 'Revoked in the portal' : `Cannot reach ${pt.url}: ${pt.last_error || 'not synced yet'}. Scanning goes on; changes sync later.`);
+  ind.innerHTML = `<i class="dot ${pt.online ? 'ok' : ''}"></i>Portal${pt.online ? '' : ago !== null ? ` offline ${ago < 1 ? '' : ago + ' min'}` : ' offline'}`;
+}
+setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
 function setNav(page) {
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
   $('#nav-station').toggleAttribute('aria-current', page === 'station'); if (page === 'station') $('#nav-station').setAttribute('aria-current', 'page');
@@ -570,11 +591,23 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- station: everything that applies to every book ---------- */
-let st = null, stDirty = false, detected = [];
+let st = null, stDirty = false, detected = [], stManaged = false, stPortal = null;
+const lockNote = () => stManaged ? `<p class="managed-note">Set in the central portal (${esc(stPortal.url)}). Change it there; the station applies it on the next sync.</p>` : '';
+function portalSection() {
+  const p = stPortal || {};
+  if (!p.enrolled) return `<section id="st-portal"><h2>Central portal</h2><p>Not connected. Connect this station to a portal to get its agents, collection sets and settings from there. Local agents can no longer sign in once connected; the portal's admins and agents can.</p>
+    <div class="fields" style="max-width:900px"><label class="f">Portal address<input id="p-url" placeholder="https://portal.servantsofknowledge.in"></label><label class="f">Enrollment code<input id="p-code" placeholder="ABCD-EFGH-JKLM" autocomplete="off"></label></div>
+    <p><button type="button" id="p-enroll">Connect</button> <span class="small" id="p-msg"></span></p></section>`;
+  return `<section id="st-portal"><h2>Central portal</h2><p>Connected. Identity, packaging, page-type rules, new-book defaults, collection sets and agents come from the portal; cameras are set here.</p>
+    <dl class="facts" style="max-width:700px"><dt>Portal</dt><dd>${esc(p.url)}</dd><dt>Station</dt><dd>${esc(p.station)}${p.center ? ', ' + esc(p.center) : ''}</dd>
+      <dt>Status</dt><dd>${p.revoked ? 'Revoked in the portal. Ask an admin for a new code.' : p.online ? 'Online' : 'Cannot reach the portal. Scanning goes on; changes sync when it is back.'}</dd>
+      <dt>Last sync</dt><dd>${p.last_sync ? new Date(p.last_sync * 1000).toLocaleString() : 'never'}</dd>${p.last_error ? `<dt>Last problem</dt><dd>${esc(p.last_error)}</dd>` : ''}</dl>
+    <p><button type="button" id="p-sync">Sync now</button> <button type="button" id="p-disc">Disconnect</button> <span class="small" id="p-msg"></span></p></section>`;
+}
 async function showStation(section) {
   item = null; message = {text:'', err:false};
   const res = await api('GET', '/api/station');
-  st = res.settings; stDirty = false; detected = [];
+  st = res.settings; stDirty = false; detected = []; stManaged = res.managed; stPortal = res.portal;
   renderCams(res.cameras);
   renderStation(res);
   if (section) document.getElementById('st-' + section)?.scrollIntoView();
@@ -601,20 +634,24 @@ function renderStation(res) {
   const sets = cfg.collection_sets;
   $('#view').innerHTML = `<div class="hero" style="padding-bottom:10px"><div><h1>Station</h1><p>Settings that apply to every book shot on this station. Book details, like title and collection set, are set on each book.</p></div></div>
   <div class="station">
-    <nav aria-label="Station sections"><a href="#/station/identity">Identity</a><a href="#/station/cameras">Cameras</a><a href="#/station/packaging">Packaging</a><a href="#/station/rules">Page-type rules</a><a href="#/station/defaults">New book defaults</a><a href="#/station/sets">Collection sets</a><a href="#/station/agents">Agents</a></nav>
+    <nav aria-label="Station sections"><a href="#/station/identity">Identity</a><a href="#/station/cameras">Cameras</a><a href="#/station/packaging">Packaging</a><a href="#/station/rules">Page-type rules</a><a href="#/station/defaults">New book defaults</a><a href="#/station/sets">Collection sets</a><a href="#/station/agents">Agents</a><a href="#/station/portal">Central portal</a></nav>
     <div>
     <form id="stform" autocomplete="off">
-      <section id="st-identity"><h2>Identity</h2><p>Written into every package's metadata. Use the station's archive.org style name.</p>
+      ${portalSection()}
+      ${stManaged ? '<fieldset class="locked" disabled>' : ''}
+      <section id="st-identity"><h2>Identity</h2>${lockNote()}<p>Written into every package's metadata. Use the station's archive.org style name.</p>
         <div class="fields"><label class="f">Scanner<input data-k="scanner" value="${esc(st.scanner)}" required></label>
           <label class="f">Scanning center<input data-k="scanning_center" value="${esc(st.scanning_center)}" required></label>
           <label class="f">Software<input value="${esc(cfg.station.software)}" disabled></label>
           <label class="f">Sign-in length (hours)<input data-k="session_hours" type="number" min="1" max="72" value="${esc(st.session_hours)}"><span class="hint">Agents sign in again after this long.</span></label></div></section>
+      ${stManaged ? '</fieldset>' : ''}
       <section id="st-cameras"><h2>Cameras</h2><p>Bind a camera to each role. USB ports can change when a cable is replugged, so detect again after moving cables. Set cameras to JPEG only.</p>
         <div class="camcards">${cfg.roles.map(r => camCard(r, res.cameras)).join('')}</div>
         <div class="found"><button type="button" id="detect">Detect cameras</button> <span class="small" id="detectmsg"></span><ul id="foundlist"></ul></div>
         <datalist id="found-ports"></datalist>
         ${anySim ? `<div class="fields" style="margin-top:14px"><label class="f">Simulated shot size<input data-k="sim_size" value="${esc(st.sim_size.join(' x '))}"><span class="hint">Width x height. A real 24 MP sensor is 6000 x 4000.</span></label></div>` : ''}</section>
-      <section id="st-packaging"><h2>Packaging</h2><p>How leaves become the preimage package of JP2 files.</p>
+      ${stManaged ? '<fieldset class="locked" disabled>' : ''}
+      <section id="st-packaging"><h2>Packaging</h2>${lockNote()}<p>How leaves become the preimage package of JP2 files.</p>
         <div class="fields"><label class="f">JP2 compression ratio<input data-k="jp2_ratio" type="number" min="1" max="200" step="1" value="${esc(st.jp2_ratio)}"><span class="hint">30 gives about 2.4 MB per 24 MP page; the samples are 2.3 to 3.0 MB.</span></label>
           <label class="f">JP2 workers<input data-k="jp2_workers" type="number" min="0" max="64" value="${esc(st.jp2_workers)}"><span class="hint">0 uses all CPUs but one.</span></label></div>
         <label class="check" style="margin-top:14px"><input type="checkbox" data-k="background_jp2" ${st.background_jp2 ? 'checked' : ''}><span>Convert to JP2 in the background<small>Each leaf is converted right after it is shot, so packaging only has to zip. About 15 s of CPU per 24 MP page.</small></span></label></section>
@@ -626,7 +663,8 @@ function renderStation(res) {
           <label class="f">Collection set<select data-d="collection_set">${options(sets.map(c => c.name), d.collection_set)}</select></label>
           <label class="f">Page progression<select data-d="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
           <label class="f">PPI<input data-d="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"></label></div></section>
-      <section id="st-sets"><h2>Collection sets</h2><p>Each book picks one. To change the list, edit <code>openscribe/collection_sets.json</code> and restart.</p>
+      ${stManaged ? '</fieldset>' : ''}
+      <section id="st-sets"><h2>Collection sets</h2><p>Each book picks one. ${stManaged ? 'The list comes from the portal and updates on each sync.' : 'To change the list, edit <code>openscribe/collection_sets.json</code> and restart.'}</p>
         <table class="list"><thead><tr><th>Name</th><th>Collections</th><th>Contributor</th><th>Sponsor</th><th>Indexing</th></tr></thead><tbody>
         ${sets.map(c => `<tr><td class="ident">${esc(c.name)}</td><td class="small">${esc(c.collections.join(', '))}</td><td class="small">${esc(c.contributor)}</td><td class="small">${esc(c.sponsor)}</td><td class="small">${c.never_index ? 'Never index' : 'Indexed'}</td></tr>`).join('')}
         </tbody></table></section>
@@ -637,7 +675,22 @@ function renderStation(res) {
     </div>
   </div>`;
   bindStation();
+  bindPortal();
   loadAgents();
+}
+function bindPortal() {
+  const note = (m, err) => { const el = $('#p-msg'); el.textContent = m; el.style.color = err ? 'var(--bad)' : ''; };
+  const refresh = async () => { cfg = await api('GET', '/api/config'); renderCams(); await showStation('portal'); };
+  if ($('#p-enroll')) $('#p-enroll').onclick = async () => {
+    note('Connecting…');
+    try { await api('POST', '/api/portal/enroll', {url: $('#p-url').value.trim(), code: $('#p-code').value.trim()}); await refresh(); say('Connected. Sign in again with your portal account if this station signs you out.'); }
+    catch (err) { note(err.message, true); }
+  };
+  if ($('#p-sync')) $('#p-sync').onclick = async () => { note('Syncing…'); try { await api('POST', '/api/portal/sync'); await refresh(); } catch (err) { note(err.message, true); } };
+  if ($('#p-disc')) $('#p-disc').onclick = async () => {
+    if (!confirm('Disconnect from the portal? The station keeps its current settings and agents as local ones and stops syncing.')) return;
+    try { await api('POST', '/api/portal/disconnect'); await refresh(); } catch (err) { note(err.message, true); }
+  };
 }
 function readStation() {
   const out = {cameras: {}, book_defaults: {}};
@@ -713,6 +766,12 @@ async function loadAgents() {
   const box = $('#agentsbox'); if (!box) return;
   const list = await api('GET', '/api/agents');
   const when = ts => ts ? new Date(ts * 1000).toLocaleString() : 'never';
+  if (stManaged || (stPortal && stPortal.enrolled)) {
+    box.innerHTML = `<p class="managed-note">Agents come from the central portal (${esc(stPortal.url)}). Add people, reset passwords and deactivate accounts there; the station picks up changes on the next sync.</p>
+      <table class="list agents"><thead><tr><th>Name</th><th>Username</th><th>Role here</th><th>Last sign-in here</th></tr></thead><tbody>
+      ${list.map(a => `<tr class="${a.active ? '' : 'inactive'}"><td class="ident">${esc(a.name)}${a.id === me.id ? ' <span class="muted small">(you)</span>' : ''}</td><td class="small">${esc(a.username)}</td><td class="small">${a.role === 'admin' ? 'Station admin' : 'Agent'}</td><td class="small num">${a.active ? when(a.last_login) : 'Deactivated'}</td></tr>`).join('')}</tbody></table>`;
+    return;
+  }
   box.innerHTML = `<table class="list agents"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
     ${list.map(a => `<tr class="${a.active ? '' : 'inactive'}" data-agent="${a.id}"><td class="ident">${esc(a.name)}${a.id === me.id ? ' <span class="muted small">(you)</span>' : ''}</td><td class="small">${esc(a.username)}</td>
       <td><select data-agentrole="${a.id}" aria-label="Role for ${esc(a.name)}">${options(['agent', 'admin'], a.role)}</select></td>
@@ -745,7 +804,7 @@ function showAccount() {
   $('#view').innerHTML = `<div class="signin" style="margin-top:20px"><div class="panel"><h2>Your account</h2>
     <p class="small">${esc(me.name)} (${esc(me.username)}), ${esc(me.role)} on ${esc(cfg.station.scanner)}.</p>
     <form id="pw" style="display:grid;gap:12px"><label class="f">Current password<input name="current" type="password" required autocomplete="current-password"></label>
-      <label class="f">New password<input name="new" type="password" minlength="8" required autocomplete="new-password"><span class="hint">At least 8 characters. Other devices are signed out.</span></label>
+      <label class="f">New password<input name="new" type="password" minlength="8" required autocomplete="new-password"><span class="hint">At least 8 characters. ${cfg.portal && cfg.portal.enrolled ? 'Changed in the portal, so it works at every station you use; needs the portal to be reachable.' : 'Other devices are signed out.'}</span></label>
       <button class="primary" type="submit">Change password</button><div id="msg" class="msg" role="status"></div></form></div></div>`;
   $('#pw').onsubmit = async e => {
     e.preventDefault();
@@ -763,11 +822,45 @@ function signedIn(agent) {
   const chip = $('#agent');
   chip.hidden = false;
   chip.innerHTML = `<a href="#/account" title="Your account"><b>${esc(me.name)}</b></a><span class="role">${esc(me.role)}</span><button id="switch" title="Sign out so another agent can sign in">Switch agent</button>`;
-  $('#switch').onclick = async () => { await api('POST', '/api/auth/logout'); showSignIn('Signed out. The next agent can sign in.'); };
+  $('#switch').onclick = async () => {
+    await api('POST', '/api/auth/logout');
+    history.replaceState(null, '', '#/');  // the next agent starts at Books, not inside someone else's book
+    showSignIn('Signed out. The next agent can sign in.');
+  };
+}
+function showFirstRun(station) {
+  me = null; $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
+  $('#view').innerHTML = `<div class="signin" style="max-width:860px"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>Set up this station</h1><p>${esc(station ? station.scanner : '')}</p></div></div></div>
+    <div class="choices">
+      <form id="enroll" class="panel"><h2>Connect to a central portal</h2>
+        <p class="small" style="margin:0">For stations run by a scanning center. Agents, collection sets and station settings come from the portal; scanning goes on if the network drops.</p>
+        <label class="f">Portal address<input name="url" required placeholder="https://portal.servantsofknowledge.in" autocomplete="url"></label>
+        <label class="f">Enrollment code<input name="code" required placeholder="ABCD-EFGH-JKLM" autocomplete="off"><span class="hint">An admin gets it in the portal under Stations.</span></label>
+        <button class="primary" type="submit">Connect</button><div id="enrollmsg" class="msg" role="status"></div></form>
+      <form id="setupform" class="panel"><h2>Run on its own</h2>
+        <p class="small" style="margin:0">For a single station. Create its first admin here; that admin adds the scan agents. You can connect to a portal later.</p>
+        <label class="f">Your name<input name="name" required autocomplete="name"></label>
+        <label class="f">Username<input name="username" required autocomplete="username"></label>
+        <label class="f">Password<input name="password" type="password" required minlength="8" autocomplete="new-password"><span class="hint">At least 8 characters</span></label>
+        <button type="submit">Create admin and sign in</button><div id="setupmsg" class="msg" role="status"></div></form></div>`;
+  $('#enroll').onsubmit = async e => {
+    e.preventDefault();
+    $('#enrollmsg').textContent = 'Connecting…'; $('#enrollmsg').className = 'msg';
+    try {
+      const p = await api('POST', '/api/auth/enroll', Object.fromEntries(new FormData(e.target)));
+      showSignIn(`Connected to ${p.url} as ${p.station}. Sign in with your portal account.`, false, {scanner: p.station});
+    } catch (err) { $('#enrollmsg').textContent = err.message; $('#enrollmsg').className = 'msg err'; }
+  };
+  $('#setupform').onsubmit = async e => {
+    e.preventDefault();
+    try { const res = await api('POST', '/api/auth/setup', Object.fromEntries(new FormData(e.target))); await enter(res.agent); }
+    catch (err) { $('#setupmsg').textContent = err.message; $('#setupmsg').className = 'msg err'; }
+  };
 }
 function showSignIn(note = '', setup = false, station = null) {
+  if (setup) return showFirstRun(station);
   me = null; item = null; clearInterval(jp2Timer);
-  $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = '';
+  $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
   const name = station ? station.scanner : (cfg && cfg.station.scanner) || '';
   $('#view').innerHTML = `<div class="signin"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>${setup ? 'Set up this station' : 'Sign in'}</h1><p>${esc(name)}</p></div></div>
     <form id="signin" class="panel">
@@ -795,7 +888,7 @@ async function enter(agent) {
 (async function start() {
   const status = await api('GET', '/api/auth/status');
   if (status.setup_needed) return showSignIn('', true, status.station);
-  if (!status.agent) return showSignIn('', false, status.station);
+  if (!status.agent) return showSignIn(status.portal.enrolled ? (status.portal.online ? 'Sign in with your portal account.' : 'Sign in with your portal account. The portal cannot be reached right now; agents who were synced before can still sign in.') : '', false, status.station);
   await enter(status.agent);
 })();
 </script>

@@ -25,6 +25,7 @@ from .config import PAGE_PROGRESSIONS, PAGE_TYPES, ROTATIONS, Settings, Settings
 from . import auth
 from .auth import AuthError
 from .packager import build_package, convert_to_jp2, jp2_is_fresh
+from .portal_link import PortalError, PortalLink
 from .repub import OutboxClient, RepubClient
 from .store import BOOK_FIELDS, Store
 
@@ -45,7 +46,7 @@ class WorkflowError(Exception):
 
 class Station:
     def __init__(self, settings: Settings, rig: CameraRig | None = None,
-                 store: Store | None = None, repub: RepubClient | None = None):
+                 store: Store | None = None, repub: RepubClient | None = None, portal_http=None):
         self.s = settings
         self.root = Path(settings.data_dir)
         (self.root / "items").mkdir(parents=True, exist_ok=True)
@@ -57,9 +58,15 @@ class Station:
         self._jobs_lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=settings.worker_count(), thread_name_prefix="jp2")
         self.throttle = auth.LoginThrottle()
+        self.portal = PortalLink(self, http=portal_http)
 
     def close(self) -> None:
+        self.portal.stop()
         self._pool.shutdown(wait=True)
+
+    def resize_pool(self) -> None:
+        old, self._pool = self._pool, ThreadPoolExecutor(max_workers=self.s.worker_count(), thread_name_prefix="jp2")
+        old.shutdown(wait=False)
 
     # ---- station settings -------------------------------------------------
     def station_settings(self) -> dict:
@@ -76,8 +83,7 @@ class Station:
         if "cameras" in data or "sim_size" in data:
             self.rig = build_rig(self.s)
         if self.s.worker_count() != old_workers:
-            old, self._pool = self._pool, ThreadPoolExecutor(max_workers=self.s.worker_count(), thread_name_prefix="jp2")
-            old.shutdown(wait=False)
+            self.resize_pool()
         return self.station_settings()
 
     # ---- helpers -------------------------------------------------------
@@ -417,10 +423,34 @@ class Station:
 
     # ---- scan agents --------------------------------------------------------
     def setup_needed(self) -> bool:
-        return self.store.count_operators() == 0
+        """A new station: not connected to a portal and no agents yet."""
+        return not self.portal.enrolled and self.store.count_operators() == 0
+
+    def _managed_agents(self) -> None:
+        if self.portal.enrolled:
+            raise AuthError("Agents are managed in the central portal", 409)
+
+    # ---- central portal ---------------------------------------------------------
+    def portal_enroll(self, url: str, code: str) -> dict:
+        try:
+            return self.portal.enroll(url, code)
+        except PortalError as exc:
+            raise WorkflowError(str(exc), 422 if exc.status in (403, 422) else 502) from exc
+
+    def portal_sync(self) -> dict:
+        try:
+            return self.portal.sync_now()
+        except PortalError as exc:
+            raise WorkflowError(str(exc), 409 if exc.status == 409 else 502) from exc
+
+    def portal_disconnect(self) -> None:
+        if not self.portal.enrolled:
+            raise WorkflowError("This station is not connected to a portal")
+        self.portal.disconnect()
 
     def setup_admin(self, username: str, name: str, password: str) -> tuple[dict, str]:
-        """Create the first admin on a new station and sign them in. Refused once any agent exists."""
+        """Create the first admin on a new station and sign them in. Refused once any agent exists
+        or once the station is connected to a portal."""
         if not self.setup_needed():
             raise AuthError("This station is already set up. Sign in instead.", 409)
         op = self._new_agent(username, name, "admin", password)
@@ -430,6 +460,8 @@ class Station:
         username = (username or "").strip().lower()
         self.throttle.check(username)
         op = self.store.get_operator_by_username(username)
+        if self.portal.enrolled and op and op["source"] != "portal":
+            op = None  # a connected station signs in only the agents the portal allows
         if not op or not auth.verify_password(password or "", op["password_hash"]):
             self.throttle.failed(username)
             raise AuthError("Wrong username or password")
@@ -452,7 +484,10 @@ class Station:
             self.store.delete_session(auth.token_hash(token))
 
     def list_agents(self) -> list[dict]:
-        return [auth.public(op) for op in self.store.list_operators()]
+        ops = self.store.list_operators()
+        if self.portal.enrolled:
+            ops = [op for op in ops if op["source"] == "portal"]
+        return [{**auth.public(op), "source": op["source"]} for op in ops]
 
     def _new_agent(self, username: str, name: str, role: str, password: str) -> dict:
         username = auth.check_username(username)
@@ -468,9 +503,11 @@ class Station:
                                           password_hash=auth.hash_password(password))
 
     def add_agent(self, username: str, name: str, role: str, password: str) -> dict:
+        self._managed_agents()
         return auth.public(self._new_agent(username, name, role, password))
 
     def update_agent(self, op_id: int, fields: dict, actor: dict) -> dict:
+        self._managed_agents()
         op = self.store.get_operator(op_id)
         if not op:
             raise AuthError("No such agent", 404)
@@ -506,5 +543,13 @@ class Station:
         if not auth.verify_password(current or "", op["password_hash"]):
             raise AuthError("Current password is wrong", 403)
         auth.check_password_rules(new)
-        self.store.update_operator(op["id"], password_hash=auth.hash_password(new))
+        if op["source"] == "portal" and self.portal.enrolled:
+            try:  # the portal holds the password; change it there so every station gets it
+                new_hash = self.portal.change_password(op["username"], current, new)
+            except PortalError as exc:
+                raise AuthError("Change your password when the station can reach the portal "
+                                f"({exc})" if exc.status >= 500 else str(exc), 503 if exc.status >= 500 else 403) from exc
+            self.store.update_operator(op["id"], password_hash=new_hash)
+        else:
+            self.store.update_operator(op["id"], password_hash=auth.hash_password(new))
         self.store.delete_operator_sessions(op["id"], keep=auth.token_hash(token))  # other devices sign in again

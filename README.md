@@ -11,8 +11,10 @@ pytest                        # after: pip install -r requirements-dev.txt
 
 Docker: `docker compose up --build -d`, then open http://localhost:8000. Keep `./data` on a volume.
 
-On first start the station asks for its first admin account; the admin then adds scan agents
-on **Station → Agents**. Locked out? `python -m openscribe reset-password USERNAME` from a shell on the station.
+On first start the station offers two ways in: **connect to a central portal**
+([openscribe-portal](https://github.com/ServantsOfKnowledge/openscribe-portal), which then manages its agents,
+collection sets and settings) or **run on its own** with a local first admin who adds scan agents on
+**Station → Agents**. Locked out? `python -m openscribe reset-password USERNAME` from a shell on the station.
 
 Real cameras: install `gphoto2`, open **Station → Cameras**, press **Detect cameras**, bind one
 camera to each role, take a test shot, save.

@@ -1,7 +1,14 @@
 # Autopilot state: OpenScribe
 
 ## Last run
-- 2026-10-07, second pass (same day): scan-agent sign-in. Om's direction: work on what this app
+- 2026-10-07, third pass: central portal. Om: the Scribe3 screenshots call for a central admin portal for
+  many users and stations, with the station as the client doing cameras and scanning. Decisions (Om, via
+  questions): stations work offline; stations send packages to Repub and the portal tracks status; the
+  portal controls collection sets, identity and rules, and packaging (cameras stay local); the portal
+  lives in a separate repo (`openscribe-portal`, built locally because this session cannot create repos).
+
+## Second pass
+- 2026-10-07: scan-agent sign-in. Om's direction: work on what this app
   uses first, then integrate with Repub; keep processor.py; add a login for each station with
   different scan agents.
 
@@ -24,6 +31,8 @@
 
 ## Direction from Om
 - Order of work: finish what the station app itself needs, then integrate with Repub.
+- Architecture: central portal (separate repo) + station client. Portal: centers, stations, people,
+  collection sets, central settings, book tracking. Station: cameras, scanning, offline-capable.
 
 ## Baseline found this run
 - All 5 tests failed on main (5fefd5c): `Station._add_leaf` indexed `settings.default_rotation`,
@@ -92,6 +101,27 @@
   attribute, so camera changes fired PATCH /api/agents/NaN; an ended sign-in showed the sign-in
   screen and then the route's error handler overwrote it.
 
+## Changed in the third pass (central portal)
+- New repo `openscribe-portal` (local, not yet on GitHub): FastAPI + SQLite; centers, people with roles
+  admin / center_admin / agent and per-station limits, stations with one-time enrollment codes and
+  hashed station tokens, central settings per station, collection sets (seeded from the station's list),
+  books and events from stations, overview, audit log, portal sign-in, `python -m portal reset-password`.
+  16 tests.
+- Station: `openscribe/portal_link.py` (enroll, 30 s sync loop, cached answer for offline start,
+  acknowledged cursors, agent sync with sign-outs, password change via the portal, disconnect).
+  `Settings.managed` locks the central keys; station.json keeps only local keys while managed;
+  operators get `source` (local/portal); only portal agents sign in when connected; leaf adds bump the
+  book's updated_at so leaf counts sync. First-run choice (connect or run on its own), header Portal
+  indicator, Station → Central portal, read-only central fields and agents.
+- `tests/test_portal_link.py` (11 tests) runs the station against the real portal in-process; skipped
+  when the portal repo is not next to this one. Station total 54.
+- End-to-end with both servers over HTTP in a browser: portal setup, add agent and station, station
+  enrolls from first run, central settings lock, agent scans and sends, portal shows the book, its
+  history and the station's cameras, a portal setting reaches the station, portal down and the agent
+  still signs in: 17 of 17 pass.
+- Fixed while testing: the first-run "run on its own" form reused the sign-in form's id; after Switch
+  agent the next agent landed inside the previous agent's book.
+
 ## Open proposals: needs your call (Tier B)
 1. (Decided 2026-10-07: keep `processor.py`.) Wire it into the station when station-side
    processing is specified; it will need opencv-python-headless and page-dewarp in the image.
@@ -107,8 +137,11 @@
 6. Page type list is provisional; replace with Scribe3's full menu when Om sends it.
 7. `upright/` magnifier cache is never cleaned; delete it after upload_queued.
 8. Corrections round trip from Repub (REPLACE leaves) is not built yet.
-9. Agents are per station. If SoK wants one agent list across stations (or sign-in with the
-   archive.org account Scribe3 uses), that is a central service; decide before Repub integration.
+9. (Done 2026-10-07: central portal with one agent list.) Sign-in with archive.org accounts is still open.
+11. Portal on SQLite: fine for one host and dozens of stations; move to Postgres if it grows.
+12. Repub status should flow back to the portal (and the corrections round trip to the station) once the
+    Repub client exists.
+13. Push the portal repo: create ServantsOfKnowledge/openscribe-portal on GitHub and push the bundle.
 10. `_meta.xml` writes the operator's username; Scribe3 wrote the operator's email. Use email
     addresses as usernames if Repub or IA expects that.
 
@@ -117,6 +150,10 @@
   ServantsOfKnowledge. Commits are local until Om pushes or installs the app.
 
 ## Summary
+Third pass: a central portal (new repo) manages centers, stations, people, collection sets and station
+settings, and shows every station's books; stations connect with a one-time code, sync every 30 s and keep
+scanning offline. 54 station tests, 16 portal tests and a two-server browser run pass.
+
 Second pass: every station now needs a signed-in scan agent. Admins manage settings and agents;
 agents scan. Books, leaves and status events record who did them, and a shell command recovers a
 locked-out station. 43 tests and a full browser drive pass. processor.py is kept by decision.
