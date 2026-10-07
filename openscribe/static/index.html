@@ -541,7 +541,7 @@ function bindAll() {
     saveGlobalEl.onclick = async () => {
       const msgEl = $('#settingsMsg');
       msgEl.textContent = 'Saving…'; msgEl.className = 'msg';
-      const body: any = {};
+      const body = {};
       ['scanner', 'scanning_center', 'software', 'ppi', 'jp2_ratio', 'jp2_workers'].forEach(k => {
         const el = $('#gs-' + k.replace('_', '-'));
         if (el) body[k] = el.type === 'number' ? +el.value : el.value;
@@ -553,7 +553,7 @@ function bindAll() {
       // Cameras
       body.cameras = {};
       ['left', 'right', 'insert'].forEach(role => {
-        const c: any = {};
+        const c = {};
         document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
           const field = el.dataset.field;
           if (el.type === 'checkbox') c[field] = el.checked;
@@ -602,7 +602,7 @@ function bindAll() {
   document.querySelectorAll('.test-cam-btn').forEach(b => {
     b.onclick = async () => {
       const role = b.dataset.role;
-      const config: any = {};
+      const config = {};
       document.querySelectorAll(`[data-role="${role}"]`).forEach(el => {
         const field = el.dataset.field;
         if (el.type === 'checkbox') config[field] = el.checked;
