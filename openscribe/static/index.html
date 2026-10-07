@@ -451,6 +451,7 @@ function bindAll() {
   $('#back').onclick = showItems;
   bind('t-capture', () => { tab = 'capture'; message = {text:'', err:false}; render(); });
   bind('t-pages', () => { tab = 'pages'; message = {text:'', err:false}; render(); });
+  bind('t-station-settings', () => { tab = 'station-settings'; message = {text:'', err:false}; render(); });
   // State transition handlers
   ['scribing', 'ready_for_packaging', 'packaging', 'packaging_completed', 'upload_queued'].forEach(s => {
     bind(`state-${s}`, () => api('POST', `/api/items/${item.identifier}/state`, {state: s}).then(res => { cfg = res; render(); say(`State changed to ${s}`); }).catch(e => say(e.message, true)));
