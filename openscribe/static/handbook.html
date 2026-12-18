@@ -10,53 +10,72 @@
   :root{--bg:#f7f7f4;--card:#fff;--ink:#171717;--text:#444441;--line:#e4e3dd;--line2:#c9c8c0;--soft:#efeee9;--accent:#1b4d3e;--accent-soft:#e8f2ed;--warn:#fff8da;--warn-bd:#e2cf66}
   *{box-sizing:border-box}
   html{scroll-behavior:smooth}
-  body{margin:0;font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);line-height:1.62;font-size:15px}
+  body{margin:0;font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;font-size:14.5px}
   header.bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:12px;padding:10px 22px;background:rgba(255,255,255,.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
   .brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-weight:700;font-size:15px}
   .brand img{width:26px;height:26px;border-radius:50%}
   .spacer{flex:1}
   a.btn,button.btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:7px;border:1px solid var(--line2);background:#fff;color:var(--ink);text-decoration:none;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
   a.btn.primary,button.btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}
-  .shell{display:grid;grid-template-columns:280px minmax(0,1fr);gap:28px;max-width:1320px;margin:22px auto 64px;padding:0 22px;align-items:start}
+  .shell{display:grid;grid-template-columns:270px minmax(0,1fr);gap:26px;max-width:1300px;margin:22px auto 64px;padding:0 22px;align-items:start}
   aside.toc{position:sticky;top:68px;max-height:calc(100vh - 86px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
-  aside.toc h3{margin:0 0 10px;font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--text)}
-  .toc-part{font-size:11.5px;font-weight:700;color:var(--accent);margin:12px 0 4px;text-transform:uppercase;letter-spacing:.04em}
-  aside.toc a{display:block;padding:4px 8px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:13px;line-height:1.35}
+  aside.toc h3{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--text)}
+  .toc-part{font-size:11px;font-weight:700;color:var(--accent);margin:12px 0 4px;text-transform:uppercase;letter-spacing:.04em}
+  aside.toc a{display:block;padding:4px 8px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:12.8px;line-height:1.35}
   aside.toc a:hover{background:var(--soft)}
-  article.book{min-width:0;display:grid;gap:22px}
-  .cover{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:44px 40px;display:grid;gap:18px}
-  .cover-top{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
-  .cover img{width:84px;height:84px;border-radius:50%}
-  .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--accent-soft);color:var(--accent);border:1px solid #bdd6c9}
-  .cover h1{margin:6px 0;font-size:2.1rem;line-height:1.15;letter-spacing:-.02em}
-  .cover .sub{font-size:1.08rem;color:var(--text);max-width:66ch;margin:0}
-  .cover-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;padding-top:14px;border-top:1px solid var(--line);font-size:13.5px}
-  .chapter{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:30px 34px}
-  .chapter .part-tag{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);margin-bottom:4px}
-  .chapter h2{margin:0 0 14px;font-size:1.45rem;padding-bottom:10px;border-bottom:1px solid var(--line);line-height:1.25}
-  .chapter h3{margin:20px 0 8px;font-size:1.06rem;color:var(--ink)}
-  .chapter p{margin:0 0 11px;color:var(--text)}
-  .chapter ul,.chapter ol{margin:0 0 12px;padding-left:22px;color:var(--text)}
-  .chapter li{margin-bottom:5px}
-  .callout{background:var(--warn);border:1px solid var(--warn-bd);border-radius:10px;padding:12px 16px;font-size:13.8px;margin:14px 0}
-  .note{background:var(--accent-soft);border:1px solid #bfd6ca;border-radius:10px;padding:12px 16px;font-size:13.8px;margin:14px 0}
-  table{width:100%;border-collapse:collapse;font-size:13.3px;margin:12px 0 16px}
-  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  article.book{min-width:0;display:grid;gap:20px}
+  .cover{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:40px 36px;display:grid;gap:16px}
+  .cover-top{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+  .cover img{width:78px;height:78px;border-radius:50%}
+  .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--accent-soft);color:var(--accent);border:1px solid #bdd6c9}
+  .cover h1{margin:6px 0;font-size:1.95rem;line-height:1.15;letter-spacing:-.02em}
+  .cover .sub{font-size:1rem;color:var(--text);max-width:64ch;margin:0}
+  .cover-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;padding-top:12px;border-top:1px solid var(--line);font-size:13px}
+  .chapter{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px 32px}
+  .chapter .part-tag{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);margin-bottom:4px}
+  .chapter h2{margin:0 0 12px;font-size:1.38rem;padding-bottom:8px;border-bottom:1px solid var(--line);line-height:1.25}
+  .chapter h3{margin:18px 0 8px;font-size:1.02rem;color:var(--ink)}
+  .chapter p{margin:0 0 10px;color:var(--text)}
+  .chapter ul,.chapter ol{margin:0 0 10px;padding-left:20px;color:var(--text)}
+  .chapter li{margin-bottom:4px}
+  table{width:100%;border-collapse:collapse;font-size:12.8px;margin:10px 0 14px;table-layout:fixed}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere;word-break:break-word}
   th{background:var(--soft);font-weight:600;color:var(--ink)}
-  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.4px;background:var(--soft);padding:1px 5px;border-radius:4px;color:var(--ink)}
-  pre{background:#18191b;color:#f1f2f0;padding:14px 16px;border-radius:10px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.4px;line-height:1.52;margin:10px 0 14px}
-  .diagram{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0;overflow:auto}
-  .formula{background:var(--soft);border-left:4px solid var(--ink);padding:10px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;border-radius:0 8px 8px 0;margin:10px 0}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.8px;background:var(--soft);padding:1px 4px;border-radius:4px;color:var(--ink);overflow-wrap:anywhere}
+  pre{background:#18191b;color:#f1f2f0;padding:12px 14px;border-radius:8px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;margin:8px 0 12px;white-space:pre-wrap;word-break:break-word}
+  .diagram{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px;margin:12px 0;overflow:hidden}
+  .formula{background:var(--soft);border-left:4px solid var(--ink);padding:8px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;border-radius:0 8px 8px 0;margin:8px 0;white-space:pre-wrap}
+  figure.shot{margin:12px 0;padding:8px;border:1px solid var(--line);border-radius:10px;background:#fafaf8;break-inside:avoid}
+  figure.shot img{display:block;width:100%;height:auto;border-radius:6px;border:1px solid var(--line)}
+  figure.shot figcaption{margin-top:6px;font-size:11.5px;color:var(--text);line-height:1.35}
   @media (max-width: 960px){.shell{grid-template-columns:1fr}.toc{position:static;max-height:none}}
-  @page{size:A4;margin:16mm 14mm}
+
+  /* 5.5 x 8.5 inch (Half-Letter / Digest Trade Paperback) Print Geometry */
+  @page{size:5.5in 8.5in;margin:0.48in 0.42in 0.50in 0.42in}
   @media print{
-    body{background:#fff;font-size:11.5px;line-height:1.48}
+    body{background:#fff;font-size:9.3pt;line-height:1.42}
     header.bar,aside.toc{display:none !important}
     .shell{display:block;max-width:none;margin:0;padding:0}
-    .cover,.chapter{border:0;border-radius:0;padding:6px 0 18px;break-inside:avoid-page}
-    .cover,.chapter{page-break-after:always}
+    .cover{border:0;border-radius:0;padding:0.4in 0 0.2in;min-height:7.2in;align-content:center;page-break-after:always}
+    .cover img{width:64px;height:64px}
+    .cover h1{font-size:19pt}
+    .cover .sub{font-size:10pt}
+    .cover-meta{grid-template-columns:1fr 1fr;font-size:8.2pt;gap:8px}
+    .chapter{border:0;border-radius:0;padding:0;margin:0;page-break-after:always}
     .chapter:last-child{page-break-after:auto}
-    table,pre,.diagram,.callout,.note{break-inside:avoid}
+    .chapter .part-tag{font-size:7.5pt}
+    .chapter h2{font-size:13pt;margin-bottom:8px;padding-bottom:4px;break-after:avoid;page-break-after:avoid}
+    .chapter h3{font-size:10pt;margin:11px 0 4px;break-after:avoid;page-break-after:avoid}
+    table{font-size:7.4pt;margin:6px 0 10px}
+    th,td{padding:3.5px 4.5px}
+    code{font-size:7.2pt}
+    pre{font-size:6.8pt;padding:7px 9px;line-height:1.35}
+    .formula{font-size:7.4pt;padding:6px 9px}
+    .diagram{padding:6px;margin:8px 0;break-inside:avoid}
+    figure.shot{margin:8px 0;padding:5px;break-inside:avoid}
+    figure.shot img{max-height:2.85in;width:auto;max-width:100%;margin:0 auto;object-fit:contain}
+    figure.shot figcaption{font-size:7.4pt;margin-top:4px}
+    table,pre,.formula{break-inside:avoid}
     a{color:inherit;text-decoration:none}
   }
 </style>
@@ -67,7 +86,7 @@
   <span class="spacer"></span>
   <a class="btn" href="/guide">Docs &amp; Brochure</a>
   <a class="btn" href="https://servantsofknowledge.in" target="_blank" rel="noopener">servantsofknowledge.in</a>
-  <button type="button" class="btn primary" onclick="window.print()">Print / Save PDF Book</button>
+  <button type="button" class="btn primary" onclick="window.print()">Print / Save 5.5&times;8.5&quot; PDF</button>
   <a class="btn" href="/">Back to Station</a>
 </header>
 
@@ -75,11 +94,11 @@
   <aside class="toc" aria-label="Table of Contents">
     <h3>Table of Contents</h3>
     <a href="#preface">Preface — Why OpenScribe Exists</a>
-    <div class="toc-part">Part I · Foundations</div>
+    <div class="toc-part">Part I · Foundations &amp; Standards</div>
     <a href="#ch1">1. Philosophy &amp; Dual-Service Design</a>
-    <a href="#ch2">2. Archival Standards (FADGI / IA)</a>
+    <a href="#ch2">2. Archival Standards &amp; Best Practices</a>
     <a href="#ch3">3. Standards, Protocols &amp; Tech Stack</a>
-    <a href="#ch4">4. System Architecture &amp; Disk Layout</a>
+    <a href="#ch4">4. Architecture &amp; System Guide</a>
     <div class="toc-part">Part II · Deployment</div>
     <a href="#ch5">5. Installation &amp; Fleet Enrollment</a>
     <div class="toc-part">Part III · Hardware &amp; Light</div>
@@ -101,16 +120,16 @@
       <div class="cover-top">
         <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
         <div>
-          <span class="pill">Complete Operations Book · Station v0.2 · OpenScribe-Portal v0.2</span>
+          <span class="pill">5.5 &times; 8.5 in Digest Handbook &middot; EPUB &amp; Web Edition &middot; v0.2</span>
           <h1>The SOK OpenScribe Handbook</h1>
-          <p class="sub">Archival Book &amp; Manuscript Digitization — Installation, Architecture, FADGI/IA Standards, Camera Optics, Illumination Engineering &amp; Fleet Operations</p>
+          <p class="sub">Archival Book &amp; Manuscript Digitization — Architecture &amp; System Guide, Archival Standards &amp; Best Practices, Installation, Camera Optics, Light Sources &amp; Fleet Operations</p>
         </div>
       </div>
       <div class="cover-meta">
         <div><b>Published For</b><br><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a></div>
-        <div><b>Audience</b><br>Scribe Operators · Shift Managers · Engineers · Administrators</div>
+        <div><b>Audience</b><br>Scribe Operators &middot; Managers &middot; Engineers &middot; Admins</div>
         <div><b>Repositories</b><br><code>OpenScribe</code> &amp; <code>OpenScribe-Portal</code></div>
-        <div><b>Verification</b><br>104 automated tests passing (86 Station + 18 Portal)</div>
+        <div><b>Verification</b><br>104 tests verified (86 Station + 18 Portal)</div>
       </div>
     </section>
 
@@ -118,207 +137,239 @@
     <section class="chapter" id="preface">
       <div class="part-tag">Front Matter</div>
       <h2>Preface — Why OpenScribe Exists</h2>
-      <p>Cultural heritage centers, monastic libraries, and community archives digitize rare books and periodicals faster than centralized labs can transport them. Traditional proprietary scanner stacks repeatedly fail reading rooms in four ways:</p>
+      <p>Physical books, periodicals, palm-leaf manuscripts, and vernacular holdings age on institutional shelves faster than centralized labs can transport or ingest them. Proprietary scanning suites routinely hamper cultural-heritage centers in four ways:</p>
       <ol>
-        <li><b>Hardware lock-in</b> forces institutions into single-vendor cameras instead of using modern DSLRs, mirrorless bodies, UVC document stands, or LAN smartphones.</li>
-        <li><b>Silent quality failures</b> allow focus blur, uneven lamps, blown highlights, or missing color cards to pass until downstream Repub/archive ingest rejects an entire batch weeks later.</li>
-        <li><b>Destructive cropping</b> overwrites raw captures, leaving no master file if an automated trim clips marginalia.</li>
-        <li><b>Network dependency</b> halts scanning crews whenever internet links drop.</li>
+        <li><b>Hardware lock-in</b> prevents pairing modern mirrorless bodies, DSLRs, overhead folio cameras, UVC capture dongles, or smartphones.</li>
+        <li><b>Silent quality failures</b> let focus blur, uneven cradle lamps, blown highlights, skew, or missing color cards slip past until ingest rejection weeks later.</li>
+        <li><b>Destructive editing</b> overwrites raw camera images during crop or deskew, making recovery impossible if marginalia is clipped.</li>
+        <li><b>Network fragility</b> halts scanning crews whenever internet links or upstream archive endpoints drop.</li>
       </ol>
-      <p><b>SOK OpenScribe</b> solves all four by combining an <b>offline-resilient local capture station</b> with a lightweight central <b>OpenScribe-Portal</b> (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener">servantsofknowledge.in</a>), automated Self-QA on every shutter click, 1:1 non-destructive raw preservation, Title/Technical OCR + external ISBN metadata confirmation, and automatic offline packaging into <code>scribe_books/</code>.</p>
+      <p><b>SOK OpenScribe</b> resolves all four: it pairs an <b>offline-resilient local capture workstation</b> (<code>OpenScribe</code>) with a lightweight fleet portal (<code>OpenScribe-Portal</code> at <a href="https://servantsofknowledge.in" target="_blank" rel="noopener">servantsofknowledge.in</a>), enforces real-time Self-QA on every shutter release, preserves untouched <code>raw/</code> masters beside 1:1 cropped deliverables, extracts bibliographic metadata from Title and Technical pages, and stages complete bundles into <code>scribe_books/</code> whenever Repub is unreachable.</p>
     </section>
 
     <!-- CH 1 -->
     <section class="chapter" id="ch1">
-      <div class="part-tag">Part I · Foundations, Standards &amp; Architecture</div>
+      <div class="part-tag">Part I &middot; Foundations &amp; Standards</div>
       <h2>Chapter 1: System Philosophy &amp; Dual-Service Design</h2>
-      <p>OpenScribe separates high-bandwidth pixel I/O from lightweight fleet governance across three coordinated tiers:</p>
+      <p>OpenScribe separates high-bandwidth pixel I/O from lightweight central governance across three coordinated tiers:</p>
       <table>
-        <thead><tr><th>Tier</th><th>Component</th><th>Core Responsibilities</th><th>Connectivity Model</th></tr></thead>
+        <thead><tr><th>Tier</th><th>Software</th><th>Responsibilities</th><th>Connectivity</th></tr></thead>
         <tbody>
-          <tr><td><b>Local Workstation</b></td><td><code>openscribe</code> (:8001 HTTP / :8443 HTTPS)</td><td>Drives cameras, stores untouched <code>raw/</code> JPEGs, runs Self-QA, slices 1:1 crops, encodes JP2s, extracts Title/Technical OCR &amp; ISBN proposals, keeps 10-step undo, builds ZIP/PDF packages.</td><td>High-speed local USB &amp; disk; runs <b>100% offline</b>.</td></tr>
-          <tr><td><b>Central Fleet Portal</b></td><td><code>OpenScribe-Portal</code> (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener">servantsofknowledge.in</a>, :8100)</td><td>Manages scanning centers, enrollment codes, central policies (<code>CENTRAL_KEYS</code>), collection sets, operator credentials, remote camera diagnostics &amp; book ledgers.</td><td>30-second REST JSON heartbeat; never handles book images.</td></tr>
-          <tr><td><b>Preservation Target</b></td><td>Repub / Internet Archive or <code>scribe_books/</code></td><td>Receives <code>&lt;id&gt;_preimage.zip</code>, <code>_meta.xml</code>, <code>_checksums.json</code> (plus optional <code>.pdf</code>, <code>_hocr.html.gz</code>, <code>_djvu.txt</code>) and returns <code>under_correction</code> notes.</td><td>Async multipart upload or local SSD transport.</td></tr>
+          <tr><td><b>Capture Station</b></td><td><code>openscribe</code> (:8001 / :8443)</td><td>Drives cameras, saves untouched <code>raw/</code> JPEGs, runs Self-QA, slices 1:1 crops, encodes JP2s, extracts Title/Technical OCR &amp; ISBN proposals, keeps 10-step undo, builds ZIP/PDF packages.</td><td>Local USB &amp; disk; operates <b>100% offline</b>.</td></tr>
+          <tr><td><b>Central Portal</b></td><td><code>OpenScribe-Portal</code> (:8100)</td><td>Manages scanning centers, enrollment codes, central policies (<code>CENTRAL_KEYS</code>), collection sets, operators, hardware diagnostics telemetry &amp; book ledgers.</td><td>30 s JSON heartbeat; never moves book images.</td></tr>
+          <tr><td><b>Downstream Archive</b></td><td>Repub / IA or <code>scribe_books/</code></td><td>Receives <code>_preimage.zip</code>, <code>_meta.xml</code>, <code>_checksums.json</code>, optional PDF/OCR, and triggers <code>under_correction</code> retakes.</td><td>Async HTTP upload or offline SSD handoff.</td></tr>
         </tbody>
       </table>
     </section>
 
     <!-- CH 2 -->
     <section class="chapter" id="ch2">
-      <div class="part-tag">Part I · Foundations, Standards &amp; Architecture</div>
-      <h2>Chapter 2: Archival Standards to Be Met</h2>
-      <p>SOK OpenScribe Operational Standards unify principles from <b>FADGI (Still Image Working Group)</b>, <b>Metamorfoze</b>, and the <b>Internet Archive Scribe / Repub Specification</b> so captured volumes remain faithful preservation surrogates.</p>
+      <div class="part-tag">Part I &middot; Foundations &amp; Standards</div>
+      <h2>Chapter 2: Archival Standards &amp; Best Practices</h2>
+      <p>Preservation digitization produces a surrogate faithful enough to outlive both deteriorating paper and software obsolescence. OpenScribe unifies measurable baselines from <b>FADGI</b>, <b>Metamorfoze</b>, and the <b>Internet Archive Scribe / Repub Specification</b>.</p>
+      <h3>2.1 International Standards Alignment</h3>
       <table>
-        <thead><tr><th>Standard Pillar</th><th>Archival Requirement</th><th>Exact OpenScribe Enforcement &amp; Thresholds</th></tr></thead>
+        <thead><tr><th>Standard</th><th>Focus</th><th>OpenScribe Enforcement</th></tr></thead>
         <tbody>
-          <tr><td><b>Spatial Resolution</b></td><td><b>300–400+ PPI</b> true object-plane resolution (IA baseline 300–360 PPI). Never upsample software pixels.</td><td>Default <code>ppi = 360</code>. <code>crop_image()</code> slices NumPy arrays strictly <b>1:1 (0% DPI loss)</b>. Untouched <code>raw/</code> files remain saved. Scale calibrates via optics, 280 mm Color Card, or known book size.</td></tr>
-          <tr><td><b>Color &amp; Tone Calibration</b></td><td>Every volume opens and closes with a physical color target shot under identical cradle lighting.</td><td>Enforces <b>Leaf 0 Left = Color Card</b> and <b>Leaf 1 Right = Cover</b>; closes with Cover + Color Card. Visual HSV checker (<code>sat &ge; 75</code>, <code>&ge; 4</code> hue bins) rejects text pages labeled as Color Card.</td></tr>
-          <tr><td><b>Exposure &amp; Clipping</b></td><td>Preserve paper fiber highlights and readable ink shadows.</td><td>Self-QA warns on <code>underexposed</code> (<code>mean_luma &lt; 45</code>), <code>overexposed</code> (&gt; <b>28%</b> pixels <code>&ge; 250</code>), and <code>blank_frame</code> (<code>std_luma &lt; 8.0</code>).</td></tr>
-          <tr><td><b>Uniform Lighting &amp; Glare</b></td><td>Even edge-to-edge falloff and zero specular reflection off glass/coated stock.</td><td>Checks inner 70% quadrants: <code>uneven_lighting</code> (L/R &Delta; &ge; 34 or T/B &Delta; &ge; 38), <code>glare_hotspot</code> (&ge; 12% quadrant &ge; 252), and spread <code>lamp_imbalance</code> (Left vs Right &Delta; &ge; 40).</td></tr>
-          <tr><td><b>Sharpness &amp; Skew</b></td><td>Sharp letter edges and straight baseline geometry.</td><td>Laplacian variance checks sharpness vs <code>blur_threshold</code> (default <b>60.0</b>); <code>skewed</code> flags <code>|angle| &gt; 2.0&deg;</code> with 1-click Auto-Deskew and optional <code>page_dewarp</code>.</td></tr>
-          <tr><td><b>Metrology &amp; Format</b></td><td>Documented physical object dimensions in metric and imperial units.</td><td>Dual <code>cm/mm</code> &amp; <code>in</code> rulers + 17 bibliographic book sizes (<i>Half-Letter 5.5&times;8.5 in</i>, <i>A5</i>, <i>6&times;9 Octavo</i>, <i>A4</i>, <i>Folio</i>) written into <code>scandata.json</code> and <code>_meta.xml</code>.</td></tr>
-          <tr><td><b>Preservation Deliverables</b></td><td>Open container formats, descriptive XML, cryptographic fixity, and searchable text.</td><td>Full-size unrotated JPEG 2000s (<code>jp2_ratio = 30.0</code>, sRGB 8-bit) in <code>_preimage.zip</code>, Dublin Core <code>_meta.xml</code>, MD5/SHA1/SHA256/CRC32 <code>_checksums.json</code>, plus optional <code>.pdf</code>, <code>_hocr.html.gz</code>, <code>_djvu.txt</code>.</td></tr>
+          <tr><td><b>FADGI (2–4 Star)</b></td><td><b>300–400+ PPI</b> resolution, tonal fidelity, uniform cradle illumination (&lt; 10–15% falloff), zero clipping</td><td>Default 360 PPI; optical/target metrology; 24-patch ColorChecker verification; automated quadrant uniformity &amp; glare QA</td></tr>
+          <tr><td><b>Metamorfoze</b></td><td>Tonal target continuity, lossless-to-object crops, low skew (&le; 1–2&deg;), complete provenance</td><td>Permanent <code>raw/</code> master retention + 1:1 crop (0% downsampling); Color Card at start &amp; close; SHA-256 digests; audit log</td></tr>
+          <tr><td><b>Internet Archive / Repub</b></td><td><code>0000.jp2</code> unrotated in <code>_preimage.zip</code>, <code>scandata.json</code>, Dublin Core <code>_meta.xml</code>, <code>hOCR</code> / <code>djvu.txt</code></td><td>8-bit sRGB JP2 (30:1), Left=Color Card / Right=Cover opening rule, bibliographic book dimensions, optional station PDF &amp; OCR</td></tr>
+        </tbody>
+      </table>
+      <h3>2.2 OpenScribe Automated QA Metrics</h3>
+      <table>
+        <thead><tr><th>Pillar</th><th>Metric &amp; Enforcement in Code</th></tr></thead>
+        <tbody>
+          <tr><td><b>Spatial Resolution</b></td><td><code>book_defaults.ppi = 360</code>; <code>crop_image()</code> slices NumPy arrays strictly <b>1:1 (0% DPI loss)</b>.</td></tr>
+          <tr><td><b>Color Target Rule</b></td><td>Opening Left = <code>Color Card</code>, Right = <code>Cover</code>. HSV check requires saturated chromatic patches (<code>sat &ge; 75</code>, <code>&ge; 4</code> hue bins).</td></tr>
+          <tr><td><b>Exposure &amp; Glare</b></td><td><code>underexposed</code> (&mu; &lt; 45), <code>overexposed</code> (&gt; 28% pixels &ge; 250), <code>blank_frame</code> (&sigma; &lt; 8), <code>uneven_lighting</code> (L/R &Delta; &ge; 34, T/B &Delta; &ge; 38), <code>glare_hotspot</code> (&ge; 12% quadrant &ge; 252), <code>lamp_imbalance</code> (&Delta; &ge; 40).</td></tr>
+          <tr><td><b>Sharpness &amp; Skew</b></td><td>Laplacian variance vs <code>blur_threshold</code> (default <code>60.0</code>); <code>skewed</code> flags <code>|angle| &gt; 2.0&deg;</code> with 1-click Auto-Deskew.</td></tr>
+          <tr><td><b>Fixity &amp; Output</b></td><td><code>_preimage.zip</code> + Dublin Core <code>_meta.xml</code> + MD5/SHA1/SHA256/CRC32 <code>_checksums.json</code> + optional <code>.pdf</code>, <code>_hocr.html.gz</code>, <code>_djvu.txt</code>.</td></tr>
         </tbody>
       </table>
       <div class="formula">FOV_long (mm) = Sensor_Width_mm * ((Working_Distance_mm - Focal_Length_mm) / Focal_Length_mm)<br>True_PPI      = (25.4 * Upright_Long_Edge_px) / FOV_long</div>
+      <figure class="shot">
+        <img src="/assets/handbook/06-output-package.png" alt="OpenScribe Output Deliverables Screen">
+        <figcaption><b>Figure 1:</b> Live Output Deliverables screen displaying <code>_preimage.zip</code>, Dublin Core <code>_meta.xml</code>, <code>scandata.json</code>, cryptographic digests, structural Title/Technical/Index mapping, and raw master counts.</figcaption>
+      </figure>
+      <h3>2.3 Best Practices Checklist for Scanning Centers</h3>
+      <ul>
+        <li><b>Fill 80–90% of Frame Before Shooting:</b> 1:1 cropping never lowers PPI, but small pages shot too wide waste sensor resolution on felt. Move cameras closer or mount a 50–85 mm prime lens.</li>
+        <li><b>Lock All Manual Exposure &amp; WB Controls:</b> Never leave White Balance or ISO on <code>Auto</code> across spreads.</li>
+        <li><b>Re-shoot Color Cards After Geometry Changes:</b> Color Card targets apply only under identical lamp distance, camera settings, and aperture.</li>
+        <li><b>Protect Tight Spines with Folio Mode:</b> Switch fragile pre-1850 spines to single-camera <b>Folio</b> mode rather than forcing flat onto glass.</li>
+      </ul>
     </section>
 
     <!-- CH 3 -->
     <section class="chapter" id="ch3">
-      <div class="part-tag">Part I · Foundations, Standards &amp; Architecture</div>
+      <div class="part-tag">Part I &middot; Foundations &amp; Standards</div>
       <h2>Chapter 3: Standards, Protocols &amp; Technology Stack</h2>
       <table>
-        <thead><tr><th>Layer</th><th>Standards &amp; Technologies</th><th>Role in OpenScribe</th></tr></thead>
+        <thead><tr><th>Layer</th><th>Standards &amp; Technologies</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td><b>Runtime &amp; API</b></td><td>Python 3.12+/3.14, FastAPI, Uvicorn, Pydantic, SQLite3</td><td>Thread-safe REST API, automatic schema migrations, local offline database.</td></tr>
-          <tr><td><b>Client &amp; PWA</b></td><td>HTML5, CSS3, ES2022, Service Worker (<code>sw.js</code>), Web Manifest, local <code>InterVariable.woff2</code></td><td>Zero-CDN workstation UI &amp; offline phone capture client.</td></tr>
-          <tr><td><b>Imaging &amp; Vision</b></td><td>Pillow (JPEG2000 Part 1 / JPEG), OpenCV (headless), NumPy, <code>page_dewarp</code></td><td>1:1 border slice, Laplacian blur, HSV card/laser detection, contour/affine deskew.</td></tr>
-          <tr><td><b>OCR &amp; PDF</b></td><td>Tesseract OCR CLI, PyMuPDF (<code>pymupdf</code>), hOCR 1.2 XHTML</td><td>Single-pass multi-page searchable PDF + IA <code>_hocr.html.gz</code> + <code>_djvu.txt</code>; Title/Technical OCR extraction.</td></tr>
-          <tr><td><b>Catalog &amp; Identifiers</b></td><td>ISBN-10 (Mod 11), ISBN-13 (Mod 10), ISSN, Dublin Core XML, Open Library Books API, Google Books API</td><td>Automated bibliographic lookup &amp; operator-confirmed metadata normalization.</td></tr>
-          <tr><td><b>Camera Buses</b></td><td><code>gphoto2</code> USB PTP, PTP/IP, V4L2 / AVFoundation UVC, HTTP JPEG, HTTPS WebRTC</td><td>Multi-vendor DSLR, mirrorless, webcam, HDMI capture &amp; smartphone pairing.</td></tr>
+          <tr><td><b>Web &amp; Storage</b></td><td>Python 3.12+/3.14, FastAPI, Uvicorn, Pydantic v2, SQLite3</td><td>REST API, automatic schema migrations, local offline database.</td></tr>
+          <tr><td><b>UI &amp; PWA</b></td><td>HTML5, CSS3, ES2022, Service Worker (<code>sw.js</code>), local <code>InterVariable.woff2</code></td><td>Zero-CDN workstation client &amp; mobile capture UI.</td></tr>
+          <tr><td><b>Vision &amp; Imaging</b></td><td>Pillow (JPEG2000 Part 1 / JPEG), OpenCV headless, NumPy, <code>page_dewarp</code></td><td>1:1 border slicing, blur score, HSV Color Card &amp; laser detection, deskew.</td></tr>
+          <tr><td><b>OCR &amp; Catalogs</b></td><td>Tesseract CLI, PyMuPDF, hOCR 1.2 XHTML, ISBN-10/13, Open Library &amp; Google Books APIs</td><td>Searchable PDF + IA OCR derivatives; Title/Technical extraction &amp; catalog lookup.</td></tr>
+          <tr><td><b>Hardware Buses</b></td><td><code>gphoto2</code> USB PTP, PTP/IP, V4L2/AVFoundation UVC, HTTP JPEG, HTTPS WebRTC</td><td>Multi-vendor DSLR, mirrorless, webcam, HDMI capture &amp; phone pairing.</td></tr>
         </tbody>
       </table>
     </section>
 
     <!-- CH 4 -->
     <section class="chapter" id="ch4">
-      <div class="part-tag">Part I · Foundations, Standards &amp; Architecture</div>
-      <h2>Chapter 4: System Architecture &amp; Disk Layout</h2>
+      <div class="part-tag">Part I &middot; Foundations &amp; Standards</div>
+      <h2>Chapter 4: Architecture &amp; System Guide</h2>
+      <p>High-bandwidth image I/O, computer vision QA, OCR, and storage stay local on the station cradle while central governance telemetry syncs incrementally over HTTPS every 30 seconds.</p>
       <div class="diagram">
-        <svg viewBox="0 0 980 320" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
+        <svg viewBox="0 0 980 310" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
           <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#444"/></marker></defs>
-          <rect x="12" y="14" width="215" height="292" rx="10" fill="#f7f7f4" stroke="#c9c8c0"/>
-          <text x="26" y="38" font-size="12" font-weight="700">CAPTURE HARDWARE</text>
-          <rect x="26" y="54" width="187" height="54" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="36" y="76" font-size="11.5" font-weight="600">Left &amp; Right Pair</text><text x="36" y="93" font-size="10.5" fill="#444">gphoto2 USB / PTP-IP / Mobile</text>
-          <rect x="26" y="122" width="187" height="54" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="36" y="144" font-size="11.5" font-weight="600">Insert / Folio Camera</text><text x="36" y="161" font-size="10.5" fill="#444">Foldouts, Maps, 1-Cam Folio</text>
-          <rect x="26" y="190" width="187" height="54" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="36" y="212" font-size="11.5" font-weight="600">Laser Beams &amp; Lights</text><text x="36" y="229" font-size="10.5" fill="#444">45 deg LEDs + Edge Hook</text>
+          <rect x="10" y="10" width="215" height="290" rx="10" fill="#f7f7f4" stroke="#c9c8c0"/>
+          <text x="24" y="34" font-size="12" font-weight="700">CAPTURE HARDWARE</text>
+          <rect x="24" y="48" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="70" font-size="11.5" font-weight="600">Left &amp; Right Pair</text><text x="34" y="87" font-size="10.5" fill="#444">gphoto2 USB / PTP-IP / Mobile</text>
+          <rect x="24" y="114" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="136" font-size="11.5" font-weight="600">Insert / Folio Camera</text><text x="34" y="153" font-size="10.5" fill="#444">Foldouts, Maps, 1-Cam Folio</text>
+          <rect x="24" y="180" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="202" font-size="11.5" font-weight="600">Laser Beams &amp; Lights</text><text x="34" y="219" font-size="10.5" fill="#444">45 deg LEDs + Edge Hook</text>
 
-          <rect x="255" y="14" width="465" height="292" rx="10" fill="#eef4f0" stroke="#a6c4b3"/>
-          <text x="272" y="38" font-size="12" font-weight="700" fill="#1b4d3e">OPENSCRIBE STATION (:8001 HTTP / :8443 HTTPS)</text>
-          <rect x="272" y="52" width="205" height="56" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="282" y="74" font-size="11.5" font-weight="600">Rig Calibration &amp; Optimize</text><text x="282" y="91" font-size="10.5" fill="#444">Book/Folio baselines, ISO/f/8/WB</text>
-          <rect x="495" y="52" width="208" height="56" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="505" y="74" font-size="11.5" font-weight="600">FastAPI + PWA + Undo</text><text x="505" y="91" font-size="10.5" fill="#444">Auth, Edge Alerts, 10-step .undo/</text>
-          <rect x="272" y="122" width="205" height="62" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="282" y="144" font-size="11.5" font-weight="600">1:1 Pipeline &amp; Self-QA</text><text x="282" y="160" font-size="10.5" fill="#444">Crop, Deskew, Blur, Lamp, Glare,</text><text x="282" y="175" font-size="10.5" fill="#444">Color Card HSV checker</text>
-          <rect x="495" y="122" width="208" height="62" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="505" y="144" font-size="11.5" font-weight="600">Workers &amp; Metadata</text><text x="505" y="160" font-size="10.5" fill="#444">JP2 + Tesseract PDF/OCR,</text><text x="505" y="175" font-size="10.5" fill="#444">Title/Tech/ISBN Confirmation</text>
-          <rect x="272" y="198" width="431" height="46" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="282" y="218" font-size="11.5" font-weight="600">Packaging &amp; Local Disk (station.db · raw/ · capture/ · scribe_books/)</text><text x="282" y="234" font-size="10.5" fill="#444">&lt;id&gt;_preimage.zip · scandata.json · _meta.xml · _checksums.json · PDF / hOCR / djvu.txt</text>
-          <rect x="272" y="256" width="205" height="38" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="282" y="279" font-size="11.5" font-weight="600">PortalLink (30s Sync)</text>
-          <rect x="495" y="256" width="208" height="38" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="505" y="279" font-size="11.5" font-weight="600">Repub / Outbox Client</text>
+          <rect x="252" y="10" width="468" height="290" rx="10" fill="#eef4f0" stroke="#a6c4b3"/>
+          <text x="268" y="34" font-size="12" font-weight="700" fill="#1b4d3e">OPENSCRIBE STATION (:8001 HTTP / :8443 HTTPS)</text>
+          <rect x="268" y="48" width="206" height="54" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="278" y="70" font-size="11.5" font-weight="600">Rig Calibration &amp; Optimize</text><text x="278" y="87" font-size="10.5" fill="#444">Book/Folio baselines, ISO/f/8/WB</text>
+          <rect x="492" y="48" width="212" height="54" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="502" y="70" font-size="11.5" font-weight="600">FastAPI + PWA + Undo</text><text x="502" y="87" font-size="10.5" fill="#444">Auth, Edge Alerts, 10-step .undo/</text>
+          <rect x="268" y="114" width="206" height="60" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="278" y="135" font-size="11.5" font-weight="600">1:1 Pipeline &amp; Self-QA</text><text x="278" y="151" font-size="10.5" fill="#444">Crop, Deskew, Blur, Lamp, Glare,</text><text x="278" y="165" font-size="10.5" fill="#444">Color Card HSV checker</text>
+          <rect x="492" y="114" width="212" height="60" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="502" y="135" font-size="11.5" font-weight="600">Workers &amp; Metadata</text><text x="502" y="151" font-size="10.5" fill="#444">JP2 + Tesseract PDF/OCR,</text><text x="502" y="165" font-size="10.5" fill="#444">Title/Tech/ISBN Confirmation</text>
+          <rect x="268" y="186" width="436" height="46" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="278" y="206" font-size="11.5" font-weight="600">Packaging &amp; Local Disk (station.db · raw/ · capture/ · scribe_books/)</text><text x="278" y="222" font-size="10.5" fill="#444">&lt;id&gt;_preimage.zip · scandata.json · _meta.xml · _checksums.json · PDF / hOCR / djvu.txt</text>
+          <rect x="268" y="244" width="206" height="38" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="278" y="267" font-size="11.5" font-weight="600">PortalLink (30s Sync)</text>
+          <rect x="492" y="244" width="212" height="38" rx="7" fill="#fff" stroke="#b9d0c3"/><text x="502" y="267" font-size="11.5" font-weight="600">Repub / Outbox Client</text>
 
-          <rect x="748" y="14" width="218" height="292" rx="10" fill="#eef2f8" stroke="#c0cde0"/>
-          <text x="762" y="38" font-size="12" font-weight="700" fill="#2b5b84">CENTRAL &amp; DOWNSTREAM</text>
-          <rect x="762" y="56" width="190" height="96" rx="7" fill="#fff" stroke="#c5d2e4"/><text x="774" y="80" font-size="12" font-weight="600">OpenScribe-Portal</text><text x="774" y="98" font-size="10.5" fill="#444">servantsofknowledge.in</text><text x="774" y="114" font-size="10.5" fill="#444">Centers, Agents, Parity Telemetry</text>
-          <rect x="762" y="176" width="190" height="106" rx="7" fill="#fff" stroke="#c5d2e4"/><text x="774" y="200" font-size="12" font-weight="600">Repub / Offline Archive</text><text x="774" y="218" font-size="10.5" fill="#444">Preimage ZIP Ingest</text><text x="774" y="234" font-size="10.5" fill="#444">Correction Round-Trips</text><text x="774" y="250" font-size="10.5" fill="#444">Falls back to scribe_books/</text>
+          <rect x="748" y="10" width="220" height="290" rx="10" fill="#eef2f8" stroke="#c0cde0"/>
+          <text x="762" y="34" font-size="12" font-weight="700" fill="#2b5b84">CENTRAL &amp; DOWNSTREAM</text>
+          <rect x="762" y="52" width="192" height="94" rx="7" fill="#fff" stroke="#c5d2e4"/><text x="774" y="76" font-size="12" font-weight="600">OpenScribe-Portal</text><text x="774" y="94" font-size="10.5" fill="#444">servantsofknowledge.in</text><text x="774" y="110" font-size="10.5" fill="#444">Centers, Agents, Parity Telemetry</text>
+          <rect x="762" y="170" width="192" height="106" rx="7" fill="#fff" stroke="#c5d2e4"/><text x="774" y="194" font-size="12" font-weight="600">Repub / Offline Archive</text><text x="774" y="212" font-size="10.5" fill="#444">Preimage ZIP Ingest</text><text x="774" y="228" font-size="10.5" fill="#444">Correction Round-Trips</text><text x="774" y="244" font-size="10.5" fill="#444">Falls back to scribe_books/</text>
 
-          <line x1="213" y1="80" x2="270" y2="80" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
-          <line x1="213" y1="149" x2="270" y2="149" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
-          <line x1="477" y1="275" x2="760" y2="104" stroke="#2b5b84" stroke-width="1.5" marker-end="url(#arr)"/>
-          <line x1="703" y1="275" x2="760" y2="230" stroke="#2b5b84" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="211" y1="74" x2="266" y2="74" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="211" y1="140" x2="266" y2="140" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="474" y1="263" x2="760" y2="100" stroke="#2b5b84" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="704" y1="263" x2="760" y2="225" stroke="#2b5b84" stroke-width="1.5" marker-end="url(#arr)"/>
         </svg>
       </div>
+      <h3>4.1 Core Repository Modules</h3>
+      <table>
+        <thead><tr><th>Component</th><th>Module</th><th>Responsibility</th></tr></thead>
+        <tbody>
+          <tr><td><b>CLI &amp; App</b></td><td><code>openscribe/__main__.py</code></td><td>HTTP/HTTPS server, Chromium/WebView <code>app</code> window, <code>install-desktop</code>, password/admin CLI recovery</td></tr>
+          <tr><td><b>Web &amp; API</b></td><td><code>openscribe/app.py</code></td><td>FastAPI routes, cookie auth, <code>X-OpenScribe: 1</code> CSRF check, mid-book insert/recapture, undo, <code>/guide</code>, <code>/handbook</code></td></tr>
+          <tr><td><b>Workflow Engine</b></td><td><code>openscribe/service.py</code></td><td>State machine, Book/Folio calibration, Color Card start checks, Self-QA, 10-step undo, JP2/OCR pools</td></tr>
+          <tr><td><b>Vision Pipeline</b></td><td><code>openscribe/processor.py</code></td><td>Lossless 1:1 <code>crop_image()</code>, border contour/dark-edge detection, <code>minAreaRect</code> skew, affine deskew, dewarp</td></tr>
+          <tr><td><b>Metadata &amp; ISBN</b></td><td><code>openscribe/metadata_extract.py</code></td><td>OCR on <code>Title</code>/<code>Technical</code> leaves, checksum ISBN parsing, Open Library &amp; Google Books fetch, staff confirm</td></tr>
+          <tr><td><b>Searchable PDF</b></td><td><code>openscribe/ocr_pdf.py</code></td><td>Single-pass Tesseract (<code>pdf</code>+<code>hocr</code>+<code>txt</code>) + PyMuPDF multi-page PDF, <code>_hocr.html.gz</code>, <code>_djvu.txt</code></td></tr>
+          <tr><td><b>Camera Drivers</b></td><td><code>openscribe/cameras/*</code></td><td>Unified <code>CameraRig</code> for <code>gphoto2</code> (with macOS PTP claim recovery), <code>ptp</code>, <code>v4l2</code>, <code>http</code>, HTTPS <code>mobile</code></td></tr>
+          <tr><td><b>Packager &amp; Fixity</b></td><td><code>openscribe/packager.py</code></td><td>Archival JP2, <code>scandata.json</code> + bibliographic book sizes, Dublin Core <code>_meta.xml</code>, <code>_checksums.json</code></td></tr>
+          <tr><td><b>Repub &amp; Outbox</b></td><td><code>openscribe/repub.py</code></td><td><code>RepubApiClient</code> ZIP ingest + <code>under_correction</code> round-trips; local <code>scribe_books/</code> offline fallback</td></tr>
+          <tr><td><b>Diagnostics</b></td><td><code>openscribe/diagnostics.py</code></td><td>Camera discovery, live widgets, archival auto-optimization (ISO/f/8/WB/JPEG), parity &amp; log buffer</td></tr>
+          <tr><td><b>Portal Sync</b></td><td><code>openscribe/portal_link.py</code></td><td>Enrollment + 30 s delta sync pushing hardware diagnostics &amp; books while pulling policies &amp; agents</td></tr>
+          <tr><td><b>Store &amp; Config</b></td><td><code>store.py</code>, <code>config.py</code></td><td>Serialized SQLite ledger (renumber, shift, snapshot restore) &amp; layered <code>station.json</code> settings</td></tr>
+          <tr><td><b>Portal Server</b></td><td><code>OpenScribe-Portal/portal/*</code></td><td>Fleet server (<code>servantsofknowledge.in</code>) for centers, enrollment codes, locks &amp; diagnostics</td></tr>
+        </tbody>
+      </table>
+      <h3>4.2 Book Lifecycle State Machine &amp; Folder Structure</h3>
+      <pre>identifier_assigned ─(shoot first)─&gt; scribing ─(finish + QC)─&gt; ready_for_packaging ─(package)─&gt; packaging_completed
+       ^                                  │  ^                                                        │
+       └───────(undo/del all)─────────────┘  └────────(reopen)────────────────────────────────────────┤
+                                                                                                      v
+                                                       under_correction &lt;─(Repub flag)─&gt; upload_queued</pre>
       <pre>data/
-├── station.json &amp; station.db          # Settings &amp; SQLite books/leaves/agents ledger
-├── scribe_books/&lt;identifier&gt;/         # Self-contained offline/local deliverables + raw/
+├── station.json &amp; station.db          # Station settings &amp; SQLite ledger
+├── scribe_books/&lt;identifier&gt;/         # Offline complete deliverables + raw/ master copy
 └── items/&lt;identifier&gt;/
-    ├── raw/       0000.jpg ...        # Untouched camera masters
-    ├── capture/   0000.jpg ...        # Active 1:1 cropped / deskewed pages
-    ├── .undo/     &lt;ts&gt;_&lt;seq&gt;/         # Last 10 hardlinked atomic snapshots
+    ├── raw/       0000.jpg ...        # Untouched camera masters (preserved permanently)
+    ├── originals/ 0000.jpg ...        # Pre-crop/deskew backup for Restore Raw
+    ├── capture/   0000.jpg ...        # Working 1:1 cropped / deskewed pages
+    ├── .undo/     &lt;ts&gt;_&lt;seq&gt;/         # Bounded last 10 hardlinked undo snapshots
     ├── jp2/       0000.jp2 ...        # Background-encoded JP2 cache
     ├── ocr/       0000.{pdf,hocr,txt} # Per-leaf Tesseract cache
     └── package/                       # *_preimage.zip, *_meta.xml, *_checksums.json, [opt] .pdf</pre>
-      <p><b>Security Model:</b> Salted PBKDF2-SHA256 passwords, <code>HttpOnly; SameSite=Strict</code> session cookies, mandatory <code>X-OpenScribe: 1</code> CSRF header on mutating routes, 5-attempt login rate lockout, and strict <code>agent</code> vs <code>admin</code> permission split.</p>
+      <p><b>Security Model:</b> Salted PBKDF2-SHA256 passwords, <code>HttpOnly; SameSite=Strict</code> session cookies, mandatory <code>X-OpenScribe: 1</code> CSRF header, 5-attempt login lockout, and strict <code>agent</code> vs <code>admin</code> permission boundaries.</p>
     </section>
 
     <!-- CH 5 -->
     <section class="chapter" id="ch5">
-      <div class="part-tag">Part II · Installation, Deployment &amp; Initial Setup</div>
+      <div class="part-tag">Part II &middot; Installation &amp; Deployment</div>
       <h2>Chapter 5: Station &amp; Portal Installation Guide</h2>
-      <h3>5.1 System Packages</h3>
+      <h3>5.1 System Packages &amp; Station Launch</h3>
       <pre># Ubuntu / Debian Linux
 sudo apt update &amp;&amp; sudo apt install -y python3 python3-venv gphoto2 libgphoto2-dev tesseract-ocr openssl
 
 # macOS (Homebrew)
-brew install python gphoto2 tesseract tesseract-lang openssl</pre>
-      <h3>5.2 Installing &amp; Running OpenScribe Station</h3>
-      <pre>git clone https://github.com/ServantsOfKnowledge/OpenScribe.git
-cd OpenScribe
+brew install python gphoto2 tesseract tesseract-lang openssl
+
+# Install &amp; start OpenScribe (HTTP + HTTPS for phones + Desktop App window):
+git clone https://github.com/ServantsOfKnowledge/OpenScribe.git &amp;&amp; cd OpenScribe
 python3 -m venv .venv &amp;&amp; source .venv/bin/activate
 pip install -r requirements.txt opencv-python-headless numpy pymupdf
-
-# Run HTTP + HTTPS (for mobile phone cameras) + standalone Desktop Window:
 OPENSCRIBE_HOST=0.0.0.0 OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443 python -m openscribe app
-
-# Install one-click OS application shortcut (macOS .app / Linux .desktop):
 python -m openscribe install-desktop</pre>
-      <h3>5.3 Containerized Deployment (Docker)</h3>
-      <p>Run <code>docker compose up --build -d</code> with <code>./data:/app/data</code> mapped persistently. On Linux stations with USB DSLRs, uncomment <code>devices: [/dev/bus/usb:/dev/bus/usb]</code> and <code>privileged: true</code> inside <code>docker-compose.yml</code>.</p>
-      <h3>5.4 Enrolling into OpenScribe-Portal</h3>
-      <p>Run <code>python -m portal</code> (:8100) from <code>OpenScribe-Portal</code>, create a Scanning Center + Station to generate an enrollment code, then connect from OpenScribe's first-run screen or <b>Station &rarr; Central portal</b>.</p>
+      <figure class="shot">
+        <img src="/assets/handbook/01-first-run-setup.png" alt="OpenScribe First Run Setup Screen">
+        <figcaption><b>Figure 2:</b> First-start setup screen for connecting to Central Portal (<code>portal.servantsofknowledge.in</code>) or creating a standalone local administrator.</figcaption>
+      </figure>
+      <h3>5.2 Docker &amp; OpenScribe-Portal Setup</h3>
+      <p>For Docker, run <code>docker compose up --build -d</code> with <code>./data:/app/data</code> persistent (uncomment <code>/dev/bus/usb</code> + <code>privileged: true</code> on Linux for USB DSLRs). For central fleet control, run <code>python -m portal</code> (:8100) from <code>OpenScribe-Portal</code>, create a Center + Station to generate an enrollment code, and paste it in Figure 2 or <b>Station &rarr; Central portal</b>.</p>
     </section>
 
     <!-- CH 6 -->
     <section class="chapter" id="ch6">
-      <div class="part-tag">Part III · Cameras, Optics, Light Sources &amp; Diagnostics</div>
+      <div class="part-tag">Part III &middot; Hardware &amp; Light</div>
       <h2>Chapter 6: Camera Recommendations, Backends &amp; Rig Modes</h2>
       <table>
-        <thead><tr><th>Tier</th><th>Recommended Hardware</th><th>Backend</th><th>Archival Guidance</th></tr></thead>
+        <thead><tr><th>Tier</th><th>Recommended Hardware</th><th>Backend</th><th>Guidance</th></tr></thead>
         <tbody>
-          <tr><td><b>Tier 1 · Production Archival</b></td><td>Paired mirrorless / DSLRs: Sony Alpha (A7R II–V, A6000–A6700), Canon EOS (M50 II, R10, 5D II+), Nikon Z/D series</td><td><code>gphoto2</code> USB or <code>ptp</code></td><td>Pair matching bodies &amp; 50–85 mm prime lenses for minimal distortion and 360–600 PPI density; always use AC dummy batteries.</td></tr>
-          <tr><td><b>Tier 2 · Folio / HDMI UVC</b></td><td>Overhead document cams or clean HDMI camera -&gt; USB UVC 4K capture dongle</td><td><code>v4l2</code> (<code>/dev/videoN</code> or <code>0</code> on Mac)</td><td>Excellent for large maps, newspapers, or tight spines in single-camera <code>folio</code> mode.</td></tr>
-          <tr><td><b>Tier 3 · Portable Phone</b></td><td>iOS Safari / Android Chrome or HTTP IP-cam app</td><td><code>mobile</code> (<code>/camera</code> HTTPS) or <code>http</code></td><td>Great for field stations. Keep phones on AC power and launch station with <code>OPENSCRIBE_HTTPS_PORT=8443</code>.</td></tr>
+          <tr><td><b>Tier 1 · Archival DSLRs</b></td><td>Paired Sony Alpha (A7R II–V, A6000–A6700), Canon EOS (M50 II, R10, 5D II+), Nikon Z/D</td><td><code>gphoto2</code> / <code>ptp</code></td><td>Pair matching bodies + 50–85 mm primes for 360–600 PPI; always use AC dummy batteries.</td></tr>
+          <tr><td><b>Tier 2 · Folio / HDMI UVC</b></td><td>Overhead doc cams or clean DSLR HDMI feed -&gt; USB UVC capture</td><td><code>v4l2</code> (<code>/dev/videoN</code> or <code>0</code> Mac)</td><td>Great for maps, loose sheets &amp; tight bindings in 1-camera <code>folio</code> mode.</td></tr>
+          <tr><td><b>Tier 3 · Portable Phone</b></td><td>iOS Safari / Android Chrome browsers or HTTP IP-cam app</td><td><code>mobile</code> (HTTPS) or <code>http</code></td><td>Note: iPhones cannot shoot via USB <code>gphoto2</code> (<code>Error -5</code>) — always use HTTPS <code>/camera</code>.</td></tr>
         </tbody>
       </table>
-      <p><b>Camera Parity Guard:</b> In 2-camera Book mode, mismatched backends or settings generate parity alerts. Use <b>Pull config &rarr; Check parity &rarr; Sync Left &rarr; Right</b> on <b>Station &rarr; Cameras</b> to clone ISO, aperture, shutter, white balance, and image quality across paired bodies.</p>
+      <figure class="shot">
+        <img src="/assets/handbook/07-station-cameras.png" alt="Station Settings and Camera Diagnostics">
+        <figcaption><b>Figure 3:</b> Station Cameras &amp; Scanning Type settings showing Book/Folio modes, 3-role bindings, optical scale inputs, parity check, and one-click archival optimization.</figcaption>
+      </figure>
     </section>
 
     <!-- CH 7 -->
     <section class="chapter" id="ch7">
-      <div class="part-tag">Part III · Cameras, Optics, Light Sources &amp; Diagnostics</div>
+      <div class="part-tag">Part III &middot; Hardware &amp; Light</div>
       <h2>Chapter 7: Camera Handling, Optimization &amp; Diagnostics</h2>
-      <h3>7.1 Automated Archival Preset (Optimize Cameras)</h3>
       <table>
-        <thead><tr><th>Control</th><th>OpenScribe Target</th><th>Reason</th></tr></thead>
+        <thead><tr><th>Control</th><th>OpenScribe Target</th><th>Benefit</th></tr></thead>
         <tbody>
-          <tr><td><code>imageformat</code></td><td>Highest-resolution Fine Large JPEG</td><td>Full sensor detail without RAW USB bandwidth stalls</td></tr>
-          <tr><td><code>iso</code></td><td>Lowest locked base ISO (<code>100–200</code>, never Auto)</td><td>Zero shadow grain and stable exposure across turns</td></tr>
-          <tr><td><code>aperture / f-number</code></td><td>Nearest to <code>f/8</code></td><td>Crisp corner-to-corner sharpness + depth of field into curved spine gutters</td></tr>
-          <tr><td><code>shutterspeed</code></td><td>Crisp ~<code>1/100 s</code> (<code>1/50–1/400 s</code>)</td><td>Eliminates copy-stand vibration blur</td></tr>
-          <tr><td><code>whitebalance</code> &amp; <code>focusmode</code></td><td>Locked <code>Daylight/Manual</code> WB + <code>AF-S/Manual</code></td><td>Prevents paper color shift and mid-book focus hunting onto fingers/glass</td></tr>
-          <tr><td><code>capturetarget</code> &amp; <code>drivemode</code></td><td><code>Internal RAM/SDRAM</code> + <code>Single</code></td><td>Direct USB transfer without filling SD cards</td></tr>
+          <tr><td><code>imageformat</code></td><td>Max resolution Fine / X.Fine JPEG</td><td>Full resolution for 1:1 crop &amp; fast USB/JP2 transfer</td></tr>
+          <tr><td><code>iso</code> &amp; <code>whitebalance</code></td><td>Locked <code>ISO 100–200</code> + <code>Daylight/Manual</code></td><td>No noise grain, flicker, or page tone shift</td></tr>
+          <tr><td><code>aperture</code> &amp; <code>shutterspeed</code></td><td>Nearest to <code>f/8</code> + ~<code>1/100 s</code></td><td>Deep gutter focus &amp; crisp freeze against tremor</td></tr>
+          <tr><td><code>focusmode</code> &amp; <code>capturetarget</code></td><td><code>AF-S/Manual</code> + <code>SDRAM</code> / <code>Single</code></td><td>Zero focus hunting onto platen glass or card fills</td></tr>
         </tbody>
       </table>
-      <h3>7.2 Camera Handling &amp; USB Fault Resolution</h3>
       <ul>
-        <li><b><code>Error (-53: 'Could not claim the USB device')</code>:</b> macOS <code>ptpcamerad</code> / <code>mscamerad-xpc</code> (Photos/Image Capture) or Linux GVFS grabbed the USB device. OpenScribe auto-releases macOS PTP before commands; also click <b>Release USB lock</b> in Diagnostics and close Photos/Image Capture.</li>
-        <li><b><code>Error (-5: 'Unknown port')</code> on iPhone/iPad:</b> iOS permits PTP import only, not shutter capture. Switch the phone to the <b>Mobile phone (browser)</b> backend over <code>/camera</code>.</li>
-        <li><b>Sony Alpha Checklist:</b> Set <code>USB Connection = PC Remote</code>, <code>USB LUN = Single</code>, disable Control w/ Smartphone, disable Auto Power Off.</li>
-        <li><b>Canon EOS Checklist:</b> Turn Wi-Fi/Bluetooth OFF, set Mode Dial to <code>M</code> (Manual), disable Auto Power Off, always use a <b>powered USB 3.0 hub</b>.</li>
+        <li><b>Sony Alpha:</b> USB Connection = <code>PC Remote</code>, USB LUN = <code>Single</code>, Smartphone Ctrl Off, Auto Power Off disabled.</li>
+        <li><b>Canon EOS:</b> Wi-Fi/Bluetooth Off, Mode Dial = <b><code>M</code></b>, Auto Power Off disabled, use powered USB 3 hub.</li>
+        <li><b>macOS <code>Error (-53: Could not claim USB)</code>:</b> Caused by <code>ptpcamerad</code>/<code>mscamerad-xpc</code>. Auto-released before shots; click <b>Release USB claim (Mac)</b> and close Photos/Image Capture if needed.</li>
       </ul>
     </section>
 
     <!-- CH 8 -->
     <section class="chapter" id="ch8">
-      <div class="part-tag">Part III · Cameras, Optics, Light Sources &amp; Diagnostics</div>
+      <div class="part-tag">Part III &middot; Hardware &amp; Light</div>
       <h2>Chapter 8: Expected Light Sources &amp; Illumination Engineering</h2>
       <div class="diagram">
         <svg viewBox="0 0 880 265" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
           <defs><marker id="ray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/></marker></defs>
-          <rect x="65" y="24" width="150" height="34" rx="6" fill="#fef3c7" stroke="#d97706"/>
-          <text x="80" y="45" font-size="11.5" font-weight="600" fill="#92400e">Left LED (5000K CRI95+)</text>
-          <rect x="665" y="24" width="150" height="34" rx="6" fill="#fef3c7" stroke="#d97706"/>
-          <text x="675" y="45" font-size="11.5" font-weight="600" fill="#92400e">Right LED (5000K CRI95+)</text>
-
+          <rect x="65" y="24" width="150" height="34" rx="6" fill="#fef3c7" stroke="#d97706"/><text x="80" y="45" font-size="11.5" font-weight="600" fill="#92400e">Left LED (5000K CRI95+)</text>
+          <rect x="665" y="24" width="150" height="34" rx="6" fill="#fef3c7" stroke="#d97706"/><text x="675" y="45" font-size="11.5" font-weight="600" fill="#92400e">Right LED (5000K CRI95+)</text>
           <rect x="250" y="34" width="100" height="32" rx="6" fill="#e5e7eb" stroke="#374151"/><text x="271" y="54" font-size="11" font-weight="600">Right Cam</text>
           <rect x="530" y="34" width="100" height="32" rx="6" fill="#e5e7eb" stroke="#374151"/><text x="554" y="54" font-size="11" font-weight="600">Left Cam</text>
-
-          <!-- Light rays at ~45 degrees -->
           <line x1="160" y1="58" x2="360" y2="180" stroke="#d97706" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#ray)"/>
           <line x1="720" y1="58" x2="520" y2="180" stroke="#d97706" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#ray)"/>
           <text x="150" y="128" font-size="10.5" fill="#92400e">45&deg; copy angle (zero platen glare)</text>
-
-          <!-- Optical paths -->
           <line x1="300" y1="66" x2="525" y2="182" stroke="#1b4d3e" stroke-width="1.5"/>
           <line x1="580" y1="66" x2="355" y2="182" stroke="#1b4d3e" stroke-width="1.5"/>
-
-          <!-- V-cradle & book -->
           <polyline points="280,150 440,220 600,150" fill="none" stroke="#171717" stroke-width="4" stroke-linecap="round"/>
           <line x1="305" y1="146" x2="440" y2="205" stroke="#2563eb" stroke-width="2"/>
           <line x1="440" y1="205" x2="575" y2="146" stroke="#2563eb" stroke-width="2"/>
@@ -326,87 +377,103 @@ python -m openscribe install-desktop</pre>
         </svg>
       </div>
       <ul>
-        <li><b>Recommended Light Sources:</b> Continuous <b>CRI &ge; 95 / TLCI &ge; 95 / R9 &ge; 80</b> daylight LED panels (<b>5000K–5600K</b>) driven by <b>constant-current flicker-free</b> power supplies and large diffusers/softboxes. For glossy plates or glass platens, add <b>cross-polarized</b> linear film on lamps + CPL on lenses. For pre-1850 manuscripts/palm leaves, use cold UV-free LEDs (&lt; 10 &mu;W/lm).</li>
-        <li><b>What to Avoid:</b> Cheap PWM-dimmed LED strips (produce dark horizontal flicker stripes at <code>1/100 s</code> shutters), overhead fluorescent office tubes, window daylight shifts, and on-camera flash.</li>
-        <li><b>Self-QA Lighting Calibration:</b> Check spread brightness until <code>mean_luma</code> sits around <code>140–185/255</code>, <code>lamp_imbalance</code> vanishes, and <code>glare_hotspot</code> / <code>uneven_lighting</code> warnings clear.</li>
+        <li><b>Recommended Light Sources:</b> Continuous <b>CRI &ge; 95 / TLCI &ge; 95 / R9 &ge; 80</b> daylight LEDs (<b>5000K–5600K</b>) on <b>constant-current flicker-free</b> drivers behind large diffusers. Use <b>cross-polarization</b> (polarizing film on LEDs + CPL on lenses at 90&deg;) for glossy plates; cold UV-free LEDs (&lt; 10 &mu;W/lm) for rare manuscripts/palm leaves.</li>
+        <li><b>Never Use:</b> PWM-dimmed shop LEDs (horizontal banding at 1/100 s shutters), overhead ceiling tubes, window sunlight, or on-camera flash.</li>
       </ul>
     </section>
 
     <!-- CH 9 -->
     <section class="chapter" id="ch9">
-      <div class="part-tag">Part IV · Role-Based Operations Manuals</div>
+      <div class="part-tag">Part IV &middot; Role Manuals</div>
       <h2>Chapter 9: Scribe Operator's Complete Field Guide</h2>
-      <ol>
-        <li><b>Startup &amp; One-Time Rig Calibration:</b> Sign in, confirm green camera/portal dots, click <b>Calibrate rig once</b> (Book vs Folio profile), verify rotations, run <b>Optimize cameras</b>, and calibrate physical scale (Book Size or Color Card 280 mm).</li>
-        <li><b>Start Book (<code>N</code>) &amp; Opening Color Card Rule:</b> Place physical <b>Color Card on Left</b> and <b>Cover on Right</b>, then press <code>Space</code>. Leaf 0 &amp; Leaf 1 auto-tag and HSV verification confirms the physical Color Card is present.</li>
-        <li><b>High-Speed Capture &amp; Key Page Tagging:</b> Shoot spreads with <code>Space</code>. Tag <b>Title (<code>3</code>)</b>, <b>Technical (<code>4</code>)</b>, and <b>Index (<code>5</code>)</b> via keys or quick pills — OpenScribe runs local OCR + Open Library/Google Books ISBN lookup and pops up <b>Review &amp; confirm</b> (<code>M</code>).</li>
-        <li><b>Mid-Book Recovery &amp; 10-Step Undo:</b> Pressing <code>Space</code> while viewing an earlier spread confirms <b>Recapture in place</b> vs <b>Insert after spread</b>. Press <code>I</code> for flexible inserts (Page / Spread / Color Card), <code>W</code>/<code>K</code>/<code>X</code> to straight/crop (<code>0%</code> DPI loss, <code>raw/</code> kept), <code>Del</code> for single/spread delete, and <code>Ctrl/⌘+Z</code> to undo up to 10 actions.</li>
-        <li><b>Finish &amp; Package (<code>⇧Enter</code>):</b> End with Cover + Color Card, finish capture, confirm any final Title/Technical/ISBN metadata prompt, verify <b>Output</b> deliverables (<code>scandata.json</code>, <code>_meta.xml</code>, checksums, optional PDF/OCR), and <b>Send to Repub</b> (or stage locally in <code>scribe_books/</code>).</li>
-      </ol>
+      <p><b>Startup:</b> Sign in, confirm green header dots, click <b>Calibrate rig once</b> (Book or Folio profile) to lock orientations and optical scale, then create a volume (<code>N</code>).</p>
+      <figure class="shot">
+        <img src="/assets/handbook/02-books-home.png" alt="OpenScribe Books Home">
+        <figcaption><b>Figure 4:</b> Books home screen showing the Startup Rig Calibration status bar, quick filter (<code>/</code>), New book shortcut (<code>N</code>), and book workflow badges.</figcaption>
+      </figure>
+      <p><b>Opening Spread &amp; Live Capture:</b> Place physical <b>Color Card on Left</b> and <b>Cover on Right</b> and press <code>Space</code>. Dual <code>cm/in</code> rulers, 24-patch reference bar, <code>0% DPI loss</code> crop stats, and floating lighting QA alerts appear live.</p>
+      <figure class="shot">
+        <img src="/assets/handbook/03-capture-view.png" alt="OpenScribe Live Capture Workspace">
+        <figcaption><b>Figure 5:</b> Capture view with Left Color Card + Right Cover, 1:1 crop telemetry strip, quick Title/Tech/Index tags, and bottom-right exposure balance alert.</figcaption>
+      </figure>
+      <p><b>Title (`3`), Technical (`4`) &amp; Index (`5`) Metadata Extraction:</b> Tagging Title or Technical pages triggers local Tesseract OCR and Open Library / Google Books ISBN lookup, opening <b>Confirm Extracted Book Metadata</b> (<code>M</code>).</p>
+      <figure class="shot">
+        <img src="/assets/handbook/04-metadata-confirm.png" alt="Confirm Extracted Book Metadata Dialog">
+        <figcaption><b>Figure 6:</b> Staff metadata confirmation modal comparing OCR extractions against Open Library &amp; Google Books catalog records before saving.</figcaption>
+      </figure>
+      <p><b>Review, Mid-Book Inserts &amp; 10-Step Undo:</b> Review pages with <code>10%–200%</code> zoom, Full View (<code>F</code>), Auto-Deskew (<code>W</code>), Auto-Crop (<code>K</code>), single/spread Delete (<code>Del</code>), and 10-step Undo (<code>Ctrl/⌘+Z</code>), then click <b>Finish &amp; Package (<code>⇧↵</code>)</b>.</p>
+      <figure class="shot">
+        <img src="/assets/handbook/05-pages-review.png" alt="Pages Review Workspace">
+        <figcaption><b>Figure 7:</b> Pages Review view displaying Color Card, Cover, Title, Technical, and Index classifications, archival metrology rulers, and non-destructive editing controls.</figcaption>
+      </figure>
       <table>
-        <thead><tr><th>Shortcut</th><th>Function</th><th>Shortcut</th><th>Function</th></tr></thead>
+        <thead><tr><th>Key</th><th>Action</th><th>Key</th><th>Action</th></tr></thead>
         <tbody>
-          <tr><td><code>Space</code></td><td>Shoot spread / folio (prompts if mid-book)</td><td><code>1</code>–<code>9</code></td><td>Set page type (<code>3</code> Title, <code>4</code> Technical, <code>5</code> Index, <code>6</code> Color Card)</td></tr>
-          <tr><td><code>I</code> / <code>R</code> / <code>V</code></td><td>Insert modal / Retake / Rotate +90&deg;</td><td><code>M</code></td><td>Extract &amp; confirm Title/Technical OCR + ISBN metadata</td></tr>
-          <tr><td><code>W</code> / <code>K</code> / <code>X</code></td><td>Auto-deskew / Auto-crop / Crop box</td><td><code>Ctrl/⌘+Z</code></td><td>Undo last capture, retake, insert, delete, crop, or edit</td></tr>
-          <tr><td><code>Z</code> / <code>F</code> / <code>L</code></td><td>Cycle zoom (10–200%) / Full View / Laser</td><td><code>⇧Enter</code> / <code>O</code></td><td>Finish, Package, Send to Repub / Reopen capture</td></tr>
+          <tr><td><code>Space</code> / <code>I</code></td><td>Shoot (mid-book confirm) / Insert modal</td><td><code>1</code>–<code>9</code></td><td>Set page type (<code>3</code> Title, <code>4</code> Tech, <code>5</code> Index, <code>6</code> Color Card)</td></tr>
+          <tr><td><code>W</code> / <code>K</code> / <code>X</code></td><td>Auto-deskew / Auto-crop / Crop box</td><td><code>M</code> / <code>⇧↵</code></td><td>Extract/confirm metadata / Finish, Package, Send</td></tr>
+          <tr><td><code>Z</code> / <code>F</code> / <code>R</code> / <code>V</code></td><td>Zoom / Full View / Retake / Rotate</td><td><code>Ctrl/⌘+Z</code> / <code>Del</code></td><td>10-step Undo / Delete single or spread</td></tr>
         </tbody>
       </table>
     </section>
 
     <!-- CH 10 -->
     <section class="chapter" id="ch10">
-      <div class="part-tag">Part IV · Role-Based Operations Manuals</div>
+      <div class="part-tag">Part IV &middot; Role Manuals</div>
       <h2>Chapter 10: Shift Manager &amp; Reading-Room Supervisor Playbook</h2>
       <ul>
-        <li><b>5-Minute Shift Check:</b> Verify Camera Parity is green (no <code>Auto WB</code>/<code>ISO</code>), glass platen is spotless, lighting Self-QA has zero hotspots/imbalance, and disk has <code>&gt; 2 GB</code> free per 100-page volume.</li>
-        <li><b>Offline Center Operations:</b> Leave <code>repub_url</code> blank or let Repub fallback write self-contained deliveries into <code>data/scribe_books/&lt;identifier&gt;/</code> (complete with <code>_preimage.zip</code>, <code>_meta.xml</code>, <code>_checksums.json</code>, optional PDF/OCR, and raw masters).</li>
-        <li><b>Fragile Spines &amp; Multi-Script OCR:</b> Switch tightly bound volumes to <b>Folio alone (1-camera)</b> mode in Details; set multi-script Tesseract codes (e.g., <code>eng+kan</code>) in <b>Station &rarr; Packaging</b>; inspect <b>Repub <code>under_correction</code></b> flags via <code>C</code> (<b>Pages &rarr; Flagged</b>).</li>
+        <li><b>Daily Shift Inspection:</b> Check Camera Parity green on Station &rarr; Cameras (no Auto ISO/WB), clean platen glass, verify lighting QA on 1 spread, and confirm &ge; 2 GB free disk per 100-page volume.</li>
+        <li><b>Offline Mode (`scribe_books/`):</b> When upstream Repub is unreachable or unconfigured, deliverables plus untouched <code>raw/</code> masters stage cleanly in <code>data/scribe_books/&lt;identifier&gt;/</code>.</li>
+        <li><b>Fragile Spines &amp; Multi-Script OCR:</b> Switch tight spines to <b>Folio alone (1-cam)</b> in Details; configure Tesseract scripts (e.g., <code>eng+kan</code>) in Station; review Repub corrections via <code>C</code> &rarr; <b>Pages &rarr; Flagged</b>.</li>
       </ul>
     </section>
 
     <!-- CH 11 -->
     <section class="chapter" id="ch11">
-      <div class="part-tag">Part IV · Role-Based Operations Manuals</div>
+      <div class="part-tag">Part IV &middot; Role Manuals</div>
       <h2>Chapter 11: System Administrator &amp; Maintenance Manual</h2>
-      <ul>
-        <li><b>Portal Governance:</b> Manage Centers, Enrollment Codes, Central Settings locks (<code>CENTRAL_KEYS</code>), Collection Sets (<code>printdisabled</code>, <code>noindex</code>), Operators, and live station telemetry via <code>OpenScribe-Portal</code>.</li>
-        <li><b>Backups &amp; Storage Lifecycle:</b> Back up <code>data/station.db</code>, <code>data/station.json</code>, and <code>data/collection_sets.json</code> daily. Only prune disposable caches (<code>.undo/</code>, <code>jp2/</code>, <code>retakes/</code>) after confirmed archive ingest; retain <code>raw/</code> masters and <code>_checksums.json</code> per policy.</li>
-        <li><b>CLI Recovery Commands:</b> Use <code>python -m openscribe add-admin USERNAME</code> and <code>python -m openscribe reset-password USERNAME</code> on the station host to recover locked accounts without resetting the database.</li>
-        <li><b>Network Security:</b> Put stations behind Nginx/Caddy TLS (or configure <code>OPENSCRIBE_SSL_CERT</code> / <code>KEY</code>) when operators connect from other LAN machines.</li>
-      </ul>
-    </section>
-
-    <!-- APPENDIX A -->
-    <section class="chapter" id="appa">
-      <div class="part-tag">Appendix A</div>
-      <h2>Station REST API Quick Reference</h2>
-      <p class="small">Authenticated routes require session cookie; mutating requests require header <code>X-OpenScribe: 1</code>.</p>
+      <p>Bind distributed stations into <b>OpenScribe-Portal</b> to centralize <code>CENTRAL_KEYS</code> policy locks, scanning centers, collection sets (<code>printdisabled</code> / <code>noindex</code>), operator credentials, and live parity/error logs.</p>
+      <figure class="shot">
+        <img src="/assets/handbook/08-portal-fleet.png" alt="OpenScribe Portal Fleet Overview">
+        <figcaption><b>Figure 8:</b> OpenScribe-Portal fleet overview monitoring connected centers, registered scanning stations, book progress, and packaged leaf throughput.</figcaption>
+      </figure>
       <table>
-        <thead><tr><th>Group</th><th>Routes</th></tr></thead>
+        <thead><tr><th>Task</th><th>Cadence</th><th>Exact Target / Command</th></tr></thead>
         <tbody>
-          <tr><td><b>Auth &amp; Portal</b></td><td><code>GET /api/auth/status</code>, <code>POST /api/auth/{setup,login,logout,password,enroll}</code>, <code>POST /api/portal/{enroll,sync,disconnect}</code></td></tr>
-          <tr><td><b>Station &amp; Diagnostics</b></td><td><code>GET /api/config</code>, <code>GET/PATCH /api/station</code>, <code>POST /api/station/{calibrate,laser,capture-pipeline,release-usb}</code>, <code>GET /api/station/cameras/detect</code>, <code>POST /api/station/cameras/{test,config,config/set,check-parity,sync-config,optimize}</code></td></tr>
-          <tr><td><b>Books, Shoot &amp; Undo</b></td><td><code>GET/POST /api/items</code>, <code>GET/PATCH /api/items/{id}</code>, <code>POST /api/items/{id}/{shoot,shoot-insert,insert,undo,finish,reopen}</code></td></tr>
-          <tr><td><b>Metadata &amp; OCR</b></td><td><code>POST /api/items/{id}/extract-metadata</code>, <code>POST /api/items/{id}/confirm-metadata</code>, <code>POST /api/items/{id}/ocr-pdf</code></td></tr>
-          <tr><td><b>Leaves &amp; QA</b></td><td><code>POST /api/items/{id}/leaves/{leaf}/{retake,retake-spread,process,qa-notes}</code>, <code>PATCH/DELETE /api/items/{id}/leaves/{leaf}</code>, <code>POST /api/items/{id}/leaves/delete</code></td></tr>
-          <tr><td><b>Package &amp; Output</b></td><td><code>POST /api/items/{id}/{package,push,retry-push,repub-status,submit-corrections}</code>, <code>GET /api/items/{id}/{output,history}</code>, <code>GET /api/items/{id}/output/download/{kind}</code></td></tr>
+          <tr><td><b>DB &amp; Config Backup</b></td><td>Daily / Shift End</td><td>Back up <code>data/station.db</code>, <code>data/station.json</code>, <code>data/collection_sets.json</code></td></tr>
+          <tr><td><b>Cache Pruning</b></td><td>Post-Ingest Only</td><td>Clean <code>.undo/</code>, <code>jp2/</code>, <code>retakes/</code> after verified Repub ingest; retain <code>raw/</code> &amp; <code>_checksums.json</code></td></tr>
+          <tr><td><b>CLI Account Recovery</b></td><td>Emergency</td><td><code>python -m openscribe add-admin USER</code> / <code>reset-password USER</code></td></tr>
         </tbody>
       </table>
     </section>
 
-    <!-- APPENDIX B -->
+    <!-- APPENDICES -->
+    <section class="chapter" id="appa">
+      <div class="part-tag">Appendix A</div>
+      <h2>Station REST API Quick Reference</h2>
+      <p>Authenticated endpoints require a session cookie; mutating calls require <code>X-OpenScribe: 1</code>.</p>
+      <table>
+        <thead><tr><th>Area</th><th>Endpoints</th></tr></thead>
+        <tbody>
+          <tr><td><b>Auth &amp; Portal</b></td><td><code>GET /api/auth/status</code>, <code>POST /api/auth/{setup,login,logout,password,enroll}</code>, <code>POST /api/portal/{enroll,sync,disconnect}</code></td></tr>
+          <tr><td><b>Station &amp; Cameras</b></td><td><code>GET /api/config</code>, <code>PATCH /api/station</code>, <code>GET /api/station/{diagnostics,cameras/detect}</code>, <code>POST /api/station/{calibrate,release-usb,cameras/{test,config,check-parity,sync-config,optimize}}</code></td></tr>
+          <tr><td><b>Books &amp; Metadata</b></td><td><code>GET/POST /api/items</code>, <code>POST /api/items/{id}/{shoot,shoot-insert,insert,undo,extract-metadata,confirm-metadata,ocr-pdf,finish,reopen,package,push}</code></td></tr>
+          <tr><td><b>Leaves &amp; Output</b></td><td><code>PATCH/DELETE /api/items/{id}/leaves/{leaf}</code>, <code>POST .../leaves/{leaf}/{retake,retake-spread,process,qa-notes}</code>, <code>GET /api/items/{id}/{output,history,output/download/{kind}}</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
     <section class="chapter" id="appb">
       <div class="part-tag">Appendix B</div>
       <h2>Quick-Reference Troubleshooting Matrix</h2>
       <table>
         <thead><tr><th>Symptom</th><th>Root Cause</th><th>Remedy</th></tr></thead>
         <tbody>
-          <tr><td><code>Error (-53: Could not claim USB device)</code></td><td>macOS <code>ptpcamerad</code> / Image Capture or GVFS holding camera</td><td>Click <b>Release USB lock</b>, quit Photos/Image Capture, retry <code>Test shot</code></td></tr>
-          <tr><td><code>No Color Card detected</code> on Leaf 0</td><td>Shot text/felt/blank frame on Left at start</td><td>Place physical ColorChecker on Left cradle side &amp; retake Leaf 0 (<code>R</code>)</td></tr>
-          <tr><td>Horizontal bands across page scans</td><td>PWM-flickering cheap LEDs vs fast shutter (<code>1/100 s+</code>)</td><td>Switch to flicker-free constant-current CRI 95+ LEDs or run dimmer at 100%</td></tr>
-          <tr><td>OCR missed ISBN or author</td><td>Skewed page, glare, or regional script</td><td>Run <b>Deskew (<code>W</code>)</b>, type/fix ISBN in <b>Review &amp; confirm</b> &rarr; <b>Pull Open Library &amp; Google Books</b></td></tr>
-          <tr><td>Header shows <code>Portal offline</code></td><td>Central Portal unreachable temporarily</td><td>Continue capturing normally; station caches logins and stages deliverables in <code>scribe_books/</code></td></tr>
+          <tr><td><code>Error (-53: Could not claim USB)</code></td><td>macOS <code>ptpcamerad</code> / Image Capture or GVFS holding camera</td><td>Click <b>Release USB claim (Mac)</b>, quit Photos/Image Capture, retry <code>Test shot</code></td></tr>
+          <tr><td><code>Error (-5: Unknown port)</code> on Phone</td><td>iPhone USB PTP allows import only</td><td>Use <b>Mobile phone (browser)</b> over HTTPS <code>/camera</code></td></tr>
+          <tr><td><code>No Color Card detected</code></td><td>Shot felt, cover, or page on Left at start</td><td>Place physical 24-patch ColorChecker on Left cradle &amp; retake Leaf 0 (<code>R</code>)</td></tr>
+          <tr><td>Horizontal flicker bands</td><td>PWM-dimmed cheap LEDs vs fast shutter</td><td>Use constant-current CRI 95+ LEDs or set dimmer 100%</td></tr>
+          <tr><td>OCR missed ISBN or author</td><td>Skewed page, glare, or regional script</td><td>Run <b>Deskew (<code>W</code>)</b> or enter ISBN in <b>Review &amp; confirm</b> &rarr; pull external catalog</td></tr>
+          <tr><td><code>Portal offline</code> indicator</td><td>Portal server temporarily unreachable</td><td>Keep capturing; cached logins work &amp; packages stage in <code>scribe_books/</code></td></tr>
         </tbody>
       </table>
     </section>
