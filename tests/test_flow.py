@@ -138,6 +138,7 @@ def test_thumbnail_and_config(client):
     assert "Title" in cfg["page_types"] and {c["role"] for c in cfg["cameras"]} == {"left", "right", "insert"}
     assert client.get("/").status_code == 200
     assert client.get("/guide").status_code == 200
+    assert client.get("/handbook").status_code == 200
     assert client.get("/assets/sok-logo.png").headers["content-type"] == "image/png"
     assert client.get("/assets/InterVariable.woff2").status_code == 200
 

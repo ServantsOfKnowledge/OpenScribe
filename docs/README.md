@@ -1,6 +1,6 @@
 # OpenScribe
 
-See also the full **[Product & System Architecture Guide](product_overview.md)** (live at `/guide#arch`) and **[Product Marketing Brochure](product_brochure.md)** (live at `/guide#brochure`).
+See also the full **[SOK OpenScribe Handbook (Complete Book)](openscribe_handbook.md)** (live at `/handbook`, printable PDF in `docs/SOK_OpenScribe_Handbook.pdf`), **[Product & System Architecture Guide](product_overview.md)** (`/guide#arch`), and **[Product Marketing Brochure](product_brochure.md)** (`/guide#brochure`).
 
 A capture station: describe a book, shoot left and right pages and inserts, review and retake,
 build the `<identifier>_preimage.zip` package (plus optional searchable PDF, `_hocr.html.gz`, and `_djvu.txt`),
