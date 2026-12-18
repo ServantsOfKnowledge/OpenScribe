@@ -1,10 +1,10 @@
-![Servants of Knowledge Logo](../openscribe/static/assets/sok-logo.png)
+![Servants of Knowledge](../openscribe/static/assets/sok-logo.png)
 
 # SOK OpenScribe
 ## Archival-Grade Book & Manuscript Digitization Without Hardware Lock-In
 
 **Turn standard cameras and V-cradles into a self-auditing, measurable, offline-resilient archival production studio.**  
-*Developed for Servants of Knowledge (SOK) · Built for Libraries, Archives, Museums, Monasteries & Digitization Centers*
+*Developed for [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) · Built for Libraries, Archives, Museums, Monasteries & Digitization Centers*
 
 ---
 
@@ -36,5 +36,5 @@
 ## Archival Standards & Fleet Governance
 
 - **FADGI / Metamorfoze / IA Alignment**: Spatial resolution $\ge 300\text{–}360\text{ PPI}$, dual `cm` + `in` metrology, 24-patch ColorChecker + tone wedge reference, bibliographic format metadata, and full cryptographic fixity digests.
-- **OpenScribe-Portal Integration**: One-code station enrollment pushes shared agents, collection policies, and central governance while syncing diagnostics and book ledgers over 30 s heartbeats.
+- **OpenScribe-Portal Integration ([servantsofknowledge.in](https://servantsofknowledge.in))**: One-code station enrollment pushes shared agents, collection policies, and central governance while syncing diagnostics and book ledgers over 30 s heartbeats.
 - **Automated Quality Gate**: **103 passing automated tests** across `OpenScribe` (**85**) and `OpenScribe-Portal` (**18**).

@@ -1,9 +1,9 @@
-![Servants of Knowledge Logo](../openscribe/static/assets/sok-logo.png)
+![Servants of Knowledge](../openscribe/static/assets/sok-logo.png)
 
 # SOK OpenScribe — Product & Architecture Document
 
 **Open-Source Archival Book Digitization Station & Central Fleet Operations Portal**  
-*Built for Servants of Knowledge (SOK)*
+*Built for [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in)*
 
 ---
 
@@ -12,7 +12,7 @@
 **SOK OpenScribe** is a two-service archival digitization platform designed for cultural heritage institutions, libraries, and scanning centers:
 
 - **OpenScribe Capture Station (`openscribe`)** — A local-first FastAPI + HTML5/PWA workstation that drives dual Book cradles, single-camera Folio rigs, or combined 2+1 Book+Folio setups. It performs startup & mode-specific calibration, camera hardware optimization & parity checks, non-destructive on-the-fly crop & deskew, automated visual Self-QA (blur, exposure, lamp balance, specular glare, visual Color Card verification), background JPEG 2000 encoding, optional on-station Searchable PDF + Internet Archive OCR generation (`tesseract` + `pymupdf`), multi-step Undo, and archival preimage packaging.
-- **OpenScribe Portal (`openscribe-portal`)** — A lightweight central fleet administration server for managing scanning centers, operators, collection sets, central policy locks, live camera diagnostics, and cross-station book tracking without moving heavy image files off the scanning station.
+- **OpenScribe Portal (`openscribe-portal` · [servantsofknowledge.in](https://servantsofknowledge.in))** — A lightweight central fleet administration server (`portal.servantsofknowledge.in`) for managing scanning centers, operators, collection sets, central policy locks, live camera diagnostics, and cross-station book tracking without moving heavy image files off the scanning station.
 
 > OpenScribe is built for **offline-resilient archival production**: stations keep capturing, authenticating cached operators, preserving untouched `raw/` camera masters alongside processed working copies, maintaining a bounded 10-step local `.undo/` recovery stack, and staging complete deliverable folders in `scribe_books/<identifier>/` even when the Central Portal or Repub server is unreachable.
 
@@ -78,7 +78,7 @@ flowchart LR
 | Diagnostics & Parity | `openscribe/diagnostics.py` | Camera discovery, live widget pull/set, automated archival camera optimization (ISO/f/8/WB/JPEG), cross-camera parity check & sync, ring logs |
 | Persistence & Config | `openscribe/store.py`, `openscribe/config.py` | Thread-safe SQLite store (contiguous renumber, mid-book shift, snapshot restore) and layered `station.json` config |
 | Station UI / PWA | `openscribe/static/index.html`, `camera.html`, `guide.html`, `sw.js` | Single-screen workstation + PWA, edge check popup stack, insert/recapture dialogs, undo (`Ctrl/⌘+Z`), dual cm/in canvas rulers, 10%–200% zoom lens, Output viewer |
-| Central Portal | `OpenScribe-Portal/portal/app.py` | Center/station/agent/collection governance, enrollment codes, remote hardware diagnostics, and central book tracking |
+| Central Portal | `OpenScribe-Portal/portal/app.py` | [servantsofknowledge.in](https://servantsofknowledge.in) central portal: center/station/agent/collection governance, enrollment codes, remote hardware diagnostics, and central book tracking |
 
 ---
 
