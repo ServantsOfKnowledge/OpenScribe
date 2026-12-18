@@ -23,6 +23,8 @@ from pathlib import Path
 
 from . import auth
 from .auth import AuthError
+from .cameras.gphoto2_driver import release_macos_ptp
+from .diagnostics import collect_diagnostics, detect_all_cameras, pull_all_camera_configs
 
 log = logging.getLogger("openscribe.portal")
 STATE_FILE = "portal.json"
@@ -135,7 +137,9 @@ class PortalLink:
         st, store = self.station, self.station.store
         books = [{"identifier": b["identifier"], "title": b["title"], "creator": b["creator"],
                   "collection_set": b["collection_set"], "operator": b["operator"], "state": b["state"],
-                  "leaf_count": b["leaf_count"], "created_at": b["created_at"], "updated_at": b["updated_at"]}
+                  "leaf_count": b["leaf_count"], "repub_job_id": b.get("repub_job_id", ""),
+                  "repub_state": b.get("repub_state", ""), "created_at": b["created_at"],
+                  "updated_at": b["updated_at"]}
                  for b in store.items_updated_since(self.state.get("books_through", 0))]
         events = store.events_since(self.state.get("events_through", 0))
         try:
@@ -144,13 +148,18 @@ class PortalLink:
             cameras = [{"role": "?", "ok": False, "detail": str(exc)}]
         with st._jobs_lock:
             queued = sum(1 for f in st._jobs.values() if not f.done())
+        try:
+            diagnostics = collect_diagnostics(st)
+        except Exception as exc:
+            diagnostics = {"error": str(exc)}
         return {"version": st.s.software, "station_time": time.time(), "cameras": cameras,
                 "queue": {"jp2_pending": queued}, "books": books, "events": events,
-                "books_through": self.state.get("books_through", 0)}
+                "books_through": self.state.get("books_through", 0), "diagnostics": diagnostics}
 
-    def sync_now(self) -> dict:
+    def sync_now(self, _run_commands: bool = True) -> dict:
         if not self.enrolled:
             raise PortalError("This station is not connected to a portal", 409)
+        commands = []
         with self._lock:
             payload = self._payload()
             try:
@@ -169,6 +178,29 @@ class PortalLink:
             self._write(CACHE_FILE, answer)
             self._apply(answer)
             self._save_state()
+            if _run_commands:
+                commands = list(answer.get("commands") or [])
+        if _run_commands:
+            ran = False
+            cameras_update = answer.get("cameras_update")
+            if isinstance(cameras_update, dict) and cameras_update:
+                try:
+                    self.station.update_station({"cameras": cameras_update})
+                    ran = True
+                except Exception as exc:
+                    log.warning("Could not apply portal camera update: %s", exc)
+            for cmd in commands:
+                if cmd == "release_usb":
+                    release_macos_ptp()
+                    ran = True
+                elif cmd == "detect_cameras":
+                    detect_all_cameras(self.station, release_ptp=True)
+                    ran = True
+                elif cmd == "pull_camera_config":
+                    pull_all_camera_configs(self.station)
+                    ran = True
+            if ran:
+                return self.sync_now(_run_commands=False)
         return self.status()
 
     def _apply(self, cfg: dict, startup: bool = False) -> None:
@@ -188,6 +220,7 @@ class PortalLink:
                 self.state["last_error"] = f"Portal settings rejected: {exc}"
         if s.worker_count() != old_workers:
             st.resize_pool()
+        st.refresh_repub_client()
         self._sync_agents(cfg.get("agents", []))
 
     def _sync_agents(self, agents: list[dict]) -> None:

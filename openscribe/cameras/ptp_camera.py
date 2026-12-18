@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import io
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Optional
 
 from .base import Camera, CameraError, Shot
+from .gphoto2_driver import release_macos_ptp
 
 
 class PtpCamera(Camera):
@@ -46,16 +48,22 @@ class PtpCamera(Camera):
             
             # Try different capture methods
             cmd = self._build_capture_cmd(target)
-            
-            try:
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-            except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-                raise CameraError(f"{self.role} camera: {exc}") from exc
-            
-            if result.returncode != 0 or not target.exists():
+
+            for attempt in range(2):
+                if not self.use_ptp_ip:
+                    release_macos_ptp()
+                try:
+                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+                    raise CameraError(f"{self.role} camera: {exc}") from exc
+                if result.returncode == 0 and target.exists():
+                    break
+                err_text = (result.stderr or result.stdout)
+                if attempt == 0 and not self.use_ptp_ip and sys.platform == "darwin" and "Could not claim the USB device" in err_text:
+                    continue
                 # No fallback: downloading files already on the card could save an old
                 # photo as this page. A failed capture is reported, and the operator shoots again.
-                detail = (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no output"]
+                detail = err_text.strip().splitlines()[-1:] or ["no output"]
                 raise CameraError(f"{self.role} camera on {self.port} failed: {detail[0]}")
 
             elapsed = time.perf_counter() - start
@@ -87,6 +95,7 @@ class PtpCamera(Camera):
             if self.use_ptp_ip:
                 cmd = ["gphoto2", "--port", f"ptpip:{self.port}", "--summary"]
             else:
+                release_macos_ptp()
                 cmd = ["gphoto2", "--port", self.port, "--summary"]
             
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
@@ -144,47 +153,95 @@ class HttpCamera(Camera):
 
 class UsbVideoCamera(Camera):
     """Linux v4l2 / macOS AVFoundation / Windows DirectShow camera."""
-    
+
     def __init__(self, role: str, device: str = "/dev/video0"):
         super().__init__(role)
-        self.device = device
+        self.device = str(device).strip()
+
+    def _source(self):
+        return int(self.device) if self.device.isdigit() else self.device
 
     def status(self) -> dict:
         import os
-        exists = os.path.exists(self.device)
+        src = self._source()
+        if isinstance(src, int):
+            try:
+                import cv2
+                cap = cv2.VideoCapture(src)
+                exists = cap.isOpened()
+                cap.release()
+            except Exception:
+                exists = False
+        else:
+            exists = os.path.exists(src)
         return {
             "role": self.role,
             "model": f"Video Device ({self.device})",
             "port": self.device,
             "ok": exists,
-            "detail": "V4L2/AVFoundation" if exists else "Device not found",
+            "detail": "Video device" if exists else "Device not found",
         }
 
     def capture(self, scene: str | None = None) -> Shot:
         import cv2
         start = time.perf_counter()
-        
-        cap = cv2.VideoCapture(self.device)
+
+        cap = cv2.VideoCapture(self._source())
         if not cap.isOpened():
             raise CameraError(f"Cannot open video device {self.device}")
-        
-        # Set resolution if possible
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 6000)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 4000)
-        
-        ret, frame = cap.read()
-        cap.release()
-        
-        if not ret or frame is None:
-            raise CameraError("Failed to capture frame")
-        
-        # Encode as JPEG
-        import numpy as np
-        _, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        img_data = buf.tobytes()
-        
+        try:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 6000)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 4000)
+            frame = None
+            for _ in range(3):
+                ret, candidate = cap.read()
+                if ret and candidate is not None:
+                    frame = candidate
+            if frame is None:
+                raise CameraError("Failed to capture frame")
+            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            if not ok:
+                raise CameraError("Failed to encode JPEG frame")
+            img_data = buf.tobytes()
+        finally:
+            cap.release()
+
         elapsed = time.perf_counter() - start
         return Shot(self.role, img_data, elapsed, f"{self.role}-{int(start)}.JPG")
+
+
+def detect_video_cameras() -> list[tuple[str, str]]:
+    """Detect local video devices (Linux /dev/video* or macOS Continuity/FaceTime/USB indices)."""
+    import glob
+    import json
+    import sys
+
+    found: list[tuple[str, str]] = []
+    for path in sorted(glob.glob("/dev/video*")):
+        found.append((f"Video device ({path})", path))
+    if sys.platform == "darwin":
+        names: list[str] = []
+        try:
+            out = subprocess.run(["system_profiler", "SPCameraDataType", "-json"],
+                                 capture_output=True, text=True, timeout=5)
+            if out.returncode == 0:
+                data = json.loads(out.stdout)
+                names = [c.get("_name", "Mac Camera") for c in data.get("SPCameraDataType", [])]
+        except Exception:
+            pass
+        try:
+            import cv2
+            for idx in range(max(4, len(names))):
+                cap = cv2.VideoCapture(idx)
+                try:
+                    if cap.isOpened():
+                        label = names[idx] if idx < len(names) else f"Camera {idx}"
+                        found.append((label, str(idx)))
+                finally:
+                    cap.release()
+        except Exception:
+            pass
+    return found
 
 
 def detect_ptp_cameras() -> list[tuple[str, str]]:

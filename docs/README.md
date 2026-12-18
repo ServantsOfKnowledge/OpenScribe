@@ -1,8 +1,8 @@
 # OpenScribe
 
 A capture station: describe a book, shoot left and right pages and inserts, review and retake,
-build the `<identifier>_preimage.zip` package and hand it to Repub. The Repub hand-off is a stub
-(it copies the package to an outbox folder) until the Repub client is connected.
+build the `<identifier>_preimage.zip` package and hand it to Repub. When no Repub server URL
+is configured, packages are copied to `<data>/outbox/<identifier>/`.
 
 ## Run it
 
@@ -17,6 +17,7 @@ python -m openscribe                       # http://127.0.0.1:8000
 | `OPENSCRIBE_DATA` | `./data` | Station database, `station.json` and every book's files |
 | `OPENSCRIBE_CONFIG` | `./openscribe.json` if present | Seed settings for a new station (see `openscribe.example.json`) |
 | `OPENSCRIBE_HOST` / `OPENSCRIBE_PORT` | `127.0.0.1` / `8000` | Where `python -m openscribe` listens |
+| `OPENSCRIBE_REPUB_URL` / `OPENSCRIBE_REPUB_TOKEN` | unset | Optional Repub server URL and DRF token override |
 
 Tests: `pip install -r requirements-dev.txt && pytest`. `tests/test_portal_link.py` runs the station against the
 real portal when the `openscribe-portal` repo is cloned next to this one (or `OPENSCRIBE_PORTAL_SRC` points at
@@ -100,7 +101,8 @@ answer), `collection_sets.json` (sets from the portal).
   (`OPENSCRIBE_CONFIG` or `./openscribe.json`), then `<data>/station.json`. The Station page writes
   only `station.json`. Older seed files with `camera_backend` + `camera_ports` and a top-level `ppi`
   still load.
-- Collection sets come from `openscribe/collection_sets.json` (edit it and restart).
+- Collection sets default to `openscribe/collection_sets.json` and can be added in the Station
+  UI (stored in `<data>/collection_sets.json` when standalone) or synced from OpenScribe Portal.
 
 ## Workflow
 
@@ -116,14 +118,18 @@ The step bar on each book shows where it is and offers the next action.
 3. **Package.** Converts to JP2, writes `scandata.json`, `_meta.xml` and checksums, and zips.
    With background conversion on, each leaf is already converted right after it was shot, so
    packaging mostly zips. **Reopen capture** returns the book to Capture and discards the package.
-4. **Send to Repub.** Copies the package to `<data>/outbox/<identifier>/` (stub).
+4. **Send to Repub.** Submits `<identifier>_preimage.zip` (with `identifier.txt` and `metadata.xml`
+   for Repub's `Scandir`) to Repub (`POST /submit/`) or copies it to `<data>/outbox/<identifier>/`
+   if `repub_url` is blank. **Check Repub** refreshes status and pulls `under_correction` leaf notes;
+   after retaking flagged leaves, **Submit corrections** uploads `<identifier>_corrections.zip`.
 
 QC blocks packaging when leaf 0 is not a Color Card, the last spread has no Color Card, leaf
 numbers have gaps, or there are fewer than two spreads. It warns when leaf 1 is not a Cover or a
 Color Card sits mid-book (the usual sign of a reopened book whose old last spread was not retyped).
 
 Book states use the scribe's event names:
-`identifier_assigned → scribing → ready_for_packaging → packaging → packaging_completed → upload_queued`.
+`identifier_assigned → scribing → ready_for_packaging → packaging → packaging_completed → upload_queued`
+(and `under_correction` when Repub requests leaf replacements).
 Reopen goes back to `scribing` from `ready_for_packaging` or `packaging_completed`. There is no
 free-form state change.
 
@@ -178,6 +184,8 @@ Every route below except `/api/auth/*` needs a signed-in agent; `/api/station*` 
 | `GET` / `PATCH /api/items/{id}` | One book with leaves, QC and JP2 progress / edit book details |
 | `POST /api/items/{id}/shoot`, `/shoot-insert` | Capture |
 | `POST /api/items/{id}/finish`, `/reopen`, `/package`, `/push` | Workflow actions |
+| `POST /api/items/{id}/repub-status`, `/submit-corrections` | Refresh Repub status / upload retaken leaves |
+| `POST /api/collection-sets`, `PATCH /api/collection-sets/{name}` | Standalone collection sets (admin) |
 | `GET /api/items/{id}/qc`, `/history` | Checks and status history |
 | `PATCH /api/items/{id}/leaves/{n}` | Page type or rotation |
 | `POST /api/items/{id}/leaves/{n}/retake` | Retake one leaf |
@@ -197,11 +205,13 @@ selected leaf. The logo and the Inter font ship in `openscribe/static/assets/` s
 - The page type list is provisional (Normal, Cover, Title, Index, Color Card, Foldout, Map, Insert).
 - `vijaya-evening-college` is missing from the collection sets: its collection string was not
   visible in the Scribe3 screenshot.
-- `_meta.xml` omits `rcs_key` and `repub_state`; the Repub client will decide what it needs.
+- `_meta.xml` omits `rcs_key` and `repub_state` (the station tracks `repub_job_id` and `repub_state`
+  in `station.db` and syncs them to the portal).
 - `openscribe/processor.py` (crop, deskew, dewarp vendored from Repub) is kept for upcoming station-side
   processing; nothing calls it yet. It needs `opencv-python-headless` (and `page-dewarp` for dewarping).
 
-## Next: Repub integration
+## Repub integration
 
-Replace `OutboxClient` in `openscribe/repub.py` with a client built on the Repub repository's
-client and API. It needs two methods, `submit(identifier, package_dir)` and `status(identifier)`.
+Configure `repub_url` and `repub_token` on **Station → Packaging** (or centrally in OpenScribe Portal,
+or via `OPENSCRIBE_REPUB_URL` / `OPENSCRIBE_REPUB_TOKEN`). `RepubApiClient` in `openscribe/repub.py`
+submits packages, checks job status, and runs the `under_correction` leaf-replacement round-trip.

@@ -1,19 +1,50 @@
-"""Start the station, or recover access to it.
+"""Start the station, launch standalone app mode, or recover access to it.
 
     python -m openscribe                          start on http://127.0.0.1:8000
+    python -m openscribe app                      start station + open standalone desktop window
+    python -m openscribe install-desktop [dir]    create SOK OpenScribe desktop launcher (.app/.desktop)
     python -m openscribe add-admin USERNAME       add an admin (asks for name and password)
     python -m openscribe reset-password USERNAME  set a new password and reactivate the agent
-
-The two recovery commands need shell access to the station, so a forgotten admin
-password never locks a station out. They use the same data folder as the app
-(OPENSCRIBE_DATA, default ./data). OPENSCRIBE_HOST and OPENSCRIBE_PORT change where the
-app listens (Docker sets the host to 0.0.0.0).
 """
 from __future__ import annotations
 
 import getpass
 import os
+import shlex
+import shutil
+import socket
+import stat
+import subprocess
 import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+
+def _lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def _ensure_self_signed_cert(ssl_dir: Path, lan_ip: str) -> tuple[str, str]:
+    ssl_dir.mkdir(parents=True, exist_ok=True)
+    cert, key = ssl_dir / "cert.pem", ssl_dir / "key.pem"
+    ip_file = ssl_dir / "ip.txt"
+    if cert.exists() and key.exists() and ip_file.exists() and ip_file.read_text().strip() == lan_ip:
+        return str(cert), str(key)
+    san = f"DNS:localhost,IP:127.0.0.1,IP:{lan_ip}" if lan_ip != "127.0.0.1" else "DNS:localhost,IP:127.0.0.1"
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-keyout", str(key), "-out", str(cert), "-days", "365",
+        "-subj", "/CN=openscribe.local", "-addext", f"subjectAltName={san}",
+    ], check=True, capture_output=True)
+    ip_file.write_text(lan_ip)
+    return str(cert), str(key)
 
 
 def _ask_password() -> str:
@@ -23,12 +54,156 @@ def _ask_password() -> str:
     return first
 
 
+def _wait_ready(host: str, port: int, timeout: float = 15.0) -> bool:
+    check_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((check_host, port), timeout=0.5):
+                return True
+        except OSError:
+            time.sleep(0.15)
+    return False
+
+
+def _find_chromium_app_browser() -> str | None:
+    candidates = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "google-chrome", "chromium", "chromium-browser", "microsoft-edge",
+    ]
+    for cand in candidates:
+        if os.path.sep in cand:
+            if os.path.exists(cand):
+                return cand
+        else:
+            hit = shutil.which(cand)
+            if hit:
+                return hit
+    return None
+
+
+def _run_server_and_config() -> tuple:
+    import uvicorn
+    from .app import create_app
+    app = create_app()
+    host = os.environ.get("OPENSCRIBE_HOST", "127.0.0.1")
+    port = int(os.environ.get("OPENSCRIBE_PORT", "8000"))
+    https_port = os.environ.get("OPENSCRIBE_HTTPS_PORT", "").strip()
+    kwargs = {}
+    cert, key = os.environ.get("OPENSCRIBE_SSL_CERT"), os.environ.get("OPENSCRIBE_SSL_KEY")
+    if cert and key:
+        kwargs.update(ssl_certfile=cert, ssl_keyfile=key)
+    elif https_port:
+        lan_ip = _lan_ip()
+        c_path, k_path = _ensure_self_signed_cert(app.state.station.root / "ssl", lan_ip)
+        app.state.mobile_base_url = f"https://{lan_ip}:{int(https_port)}"
+        cfg = uvicorn.Config(app, host="0.0.0.0", port=int(https_port),
+                             ssl_certfile=c_path, ssl_keyfile=k_path, lifespan="off")
+        threading.Thread(target=uvicorn.Server(cfg).run, name="openscribe-https", daemon=True).start()
+    return uvicorn, app, host, port, kwargs
+
+
+def launch_app_mode() -> None:
+    """Start the local OpenScribe station server and open a standalone client window."""
+    uvicorn, app, host, port, kwargs = _run_server_and_config()
+    url_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    url = f"http://{url_host}:{port}/"
+    try:
+        import webview  # optional native WebView window
+    except ImportError:
+        webview = None
+
+    if webview is not None:
+        cfg = uvicorn.Config(app, host=host, port=port, **kwargs)
+        srv = uvicorn.Server(cfg)
+        threading.Thread(target=srv.run, name="openscribe-http", daemon=True).start()
+        _wait_ready(url_host, port)
+        webview.create_window("SOK OpenScribe", url, width=1440, height=900)
+        webview.start()
+        srv.should_exit = True
+        return
+
+    def _open_window() -> None:
+        if not _wait_ready(url_host, port):
+            return
+        browser = _find_chromium_app_browser()
+        if browser:
+            subprocess.Popen([browser, f"--app={url}"], start_new_session=True)
+        else:
+            webbrowser.open(url)
+
+    threading.Thread(target=_open_window, name="openscribe-browser", daemon=True).start()
+    uvicorn.run(app, host=host, port=port, **kwargs)
+
+
+def create_desktop_shortcut(dest: str | Path | None = None, platform_name: str | None = None) -> Path:
+    """Create a one-click desktop launcher (.app on macOS or .desktop on Linux)."""
+    plat = platform_name or sys.platform
+    project_root = Path(__file__).resolve().parent.parent
+    icon_src = Path(__file__).resolve().parent / "static" / "assets" / "sok-logo-512.png"
+    py = shlex.quote(sys.executable)
+    wd = shlex.quote(str(project_root))
+
+    if plat == "darwin":
+        base_dir = Path(dest) if dest else (Path.home() / "Applications")
+        app_dir = base_dir / "SOK OpenScribe.app"
+        macos_dir = app_dir / "Contents" / "MacOS"
+        res_dir = app_dir / "Contents" / "Resources"
+        macos_dir.mkdir(parents=True, exist_ok=True)
+        res_dir.mkdir(parents=True, exist_ok=True)
+        if icon_src.exists():
+            shutil.copy2(icon_src, res_dir / "sok-logo.png")
+        plist = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0"><dict>\n'
+            '  <key>CFBundleName</key><string>SOK OpenScribe</string>\n'
+            '  <key>CFBundleDisplayName</key><string>SOK OpenScribe</string>\n'
+            '  <key>CFBundleIdentifier</key><string>org.servantsofknowledge.openscribe</string>\n'
+            '  <key>CFBundleVersion</key><string>0.2</string>\n'
+            '  <key>CFBundlePackageType</key><string>APPL</string>\n'
+            '  <key>CFBundleExecutable</key><string>OpenScribe</string>\n'
+            '  <key>CFBundleIconFile</key><string>sok-logo.png</string>\n'
+            '</dict></plist>\n'
+        )
+        (app_dir / "Contents" / "Info.plist").write_text(plist)
+        launcher = macos_dir / "OpenScribe"
+        launcher.write_text(f"#!/bin/zsh\ncd {wd}\nexec {py} -m openscribe app\n")
+        launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        return app_dir
+
+    base_dir = Path(dest) if dest else (Path.home() / ".local" / "share" / "applications")
+    base_dir.mkdir(parents=True, exist_ok=True)
+    desktop = base_dir / "sok-openscribe.desktop"
+    desktop.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=SOK OpenScribe\n"
+        "Comment=Book digitization capture station for Servants of Knowledge\n"
+        f"Path={project_root}\n"
+        f"Exec={py} -m openscribe app\n"
+        f"Icon={icon_src}\n"
+        "Terminal=false\n"
+        "Categories=Graphics;Utility;\n"
+    )
+    desktop.chmod(desktop.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return desktop
+
+
 def main(argv: list[str]) -> None:
     if not argv:
-        import uvicorn
-        from .app import create_app
-        uvicorn.run(create_app(), host=os.environ.get("OPENSCRIBE_HOST", "127.0.0.1"),
-                    port=int(os.environ.get("OPENSCRIBE_PORT", "8000")))
+        uvicorn, app, host, port, kwargs = _run_server_and_config()
+        uvicorn.run(app, host=host, port=port, **kwargs)
+        return
+    if argv[0] == "app" and len(argv) == 1:
+        launch_app_mode()
+        return
+    if argv[0] == "install-desktop" and len(argv) in (1, 2):
+        path = create_desktop_shortcut(argv[1] if len(argv) == 2 else None)
+        print(f"Created desktop launcher: {path}")
         return
 
     from . import auth

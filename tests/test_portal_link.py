@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-PORTAL_SRC = Path(os.environ.get("OPENSCRIBE_PORTAL_SRC", Path(__file__).resolve().parents[2] / "openscribe-portal"))
+ROOT = Path(__file__).resolve().parents[2]
+PORTAL_SRC = Path(os.environ["OPENSCRIBE_PORTAL_SRC"]) if os.environ.get("OPENSCRIBE_PORTAL_SRC") else next(
+    (p for p in (ROOT / "openscribe-portal", ROOT / "OpenScribe-Portal") if p.exists()),
+    ROOT / "openscribe-portal",
+)
 if PORTAL_SRC.exists():
     sys.path.insert(0, str(PORTAL_SRC))
 portal_app = pytest.importorskip("portal.app", reason="openscribe-portal not found next to this repo")
@@ -228,3 +232,56 @@ def test_disconnect_returns_to_standalone(portal, tmp_path):
     client.cookies.clear()
     assert sign_in(client, PORTAL_ADMIN["username"], PORTAL_ADMIN["password"]).status_code == 200  # now a local agent
     assert client.post("/api/agents", json={"username": "local", "name": "L", "password": "local-pass-1"}).status_code == 201
+
+
+def test_repub_settings_and_status_sync_with_portal(portal, tmp_path):
+    from test_repub import fake_repub_app
+    from openscribe.repub import RepubApiClient
+
+    client, st, ps = connect(portal, tmp_path)
+    assert client.post("/api/collection-sets", json={"name": "local-set", "collections": ["x"], "contributor": "SoK"}).status_code == 409
+
+    repub_app, repub_state = fake_repub_app("portal-repub-token")
+    portal.patch(f"/api/stations/{ps['id']}/settings", json={"repub_url": "http://repub.local", "repub_token": "portal-repub-token"})
+    client.post("/api/portal/sync")
+    assert st.s.repub_url == "http://repub.local" and st.s.repub_token == "portal-repub-token"
+    assert isinstance(st.repub, RepubApiClient)
+
+    st.repub = RepubApiClient("http://repub.local", "portal-repub-token", http=TestClient(repub_app))
+    st._custom_repub = True
+    base = "/api/items/sok.portalrepub.0001"
+    client.post("/api/items", json={"identifier": "sok.portalrepub.0001", "title": "Portal Repub"})
+    client.post(f"{base}/shoot"); client.post(f"{base}/shoot")
+    client.post(f"{base}/finish"); client.post(f"{base}/package"); client.post(f"{base}/push")
+    client.post("/api/portal/sync")
+    detail = portal.get(f"/api/stations/{ps['id']}/books/sok.portalrepub.0001").json()
+    assert detail["repub_job_id"] == "job-0001" and detail["repub_state"] == "pending"
+
+
+def test_diagnostics_and_remote_detect_reach_portal(portal, tmp_path):
+    client, st, ps = connect(portal, tmp_path)
+    local_diag = client.get("/api/station/diagnostics")
+    assert local_diag.status_code == 200 and "os" in local_diag.json()
+
+    queued = portal.post(f"/api/stations/{ps['id']}/diagnose", json={"command": "detect_cameras"})
+    assert queued.status_code == 200 and queued.json()["pending_commands"] == ["detect_cameras"]
+
+    client.post("/api/portal/sync")
+    station_info = portal.get(f"/api/stations/{ps['id']}").json()
+    assert station_info["pending_commands"] == []
+    diag = station_info["status"]["diagnostics"]
+    assert diag["os"] and diag["detected"] and isinstance(diag["detected"]["cameras"], list)
+
+    # Portal can also switch station cameras and pull camera configs remotely
+    pushed = portal.post(f"/api/stations/{ps['id']}/cameras", json={"cameras": {
+        "left": {"backend": "mobile", "port": "left", "rotation": -90},
+        "right": {"backend": "simulated", "rotation": 90},
+        "insert": {"backend": "simulated", "rotation": 90},
+    }})
+    assert pushed.status_code == 200 and pushed.json()["pending_cameras"]["left"]["backend"] == "mobile"
+    assert portal.post(f"/api/stations/{ps['id']}/diagnose", json={"command": "pull_camera_config"}).status_code == 200
+    client.post("/api/portal/sync")
+    assert st.s.camera("left").backend == "mobile"
+    after = portal.get(f"/api/stations/{ps['id']}").json()
+    assert after["pending_cameras"] is None
+    assert after["status"]["diagnostics"]["camera_configs"]["cameras"]["left"]["backend"] == "mobile"

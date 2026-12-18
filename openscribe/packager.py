@@ -33,8 +33,54 @@ def jp2_is_fresh(src: Path, jp2: Path) -> bool:
     return jp2.exists() and src.exists() and jp2.stat().st_mtime >= src.stat().st_mtime
 
 
-def build_scandata(leaves: list[dict], ppi: int, omit_first_name: bool) -> dict:
-    """Preimage scandata: bookData.ppi and one entry per leaf, keyed by leaf number."""
+STANDARD_BOOK_SIZES = (
+    ("A6", 105.0, 148.0),
+    ("Pocket Octavo", 111.0, 178.0),
+    ("B6", 125.0, 176.0),
+    ("Crown Octavo", 127.0, 190.5),
+    ("Half-Letter / Digest", 139.7, 215.9),
+    ("Demi Octavo", 140.0, 216.0),
+    ("A5", 148.0, 210.0),
+    ("6×9 Octavo", 152.4, 228.6),
+    ("Royal Octavo", 156.0, 234.0),
+    ("B5", 176.0, 250.0),
+    ("Crown Quarto", 189.0, 246.0),
+    ("A4", 210.0, 297.0),
+    ("US Letter", 215.9, 279.4),
+    ("Quarto", 240.0, 305.0),
+    ("B4", 250.0, 353.0),
+    ("A3", 297.0, 420.0),
+    ("Folio", 305.0, 480.0),
+)
+
+
+def classify_book_size(width_mm: float, height_mm: float, source: str = "") -> dict | None:
+    """Match dimensions to standard bibliographic/ISO book size and build structured size metadata."""
+    bw, bh = float(width_mm or 0), float(height_mm or 0)
+    if bw <= 0 or bh <= 0:
+        return None
+    short_s, long_s = min(bw, bh), max(bw, bh)
+    fmt = ""
+    best_err = 999.0
+    for name, sw, lh in STANDARD_BOOK_SIZES:
+        err = max(abs(short_s - sw), abs(long_s - lh))
+        if err <= 12.0 and err < best_err:
+            best_err = err
+            fmt = name
+    w_cm, h_cm = round(bw / 10.0, 1), round(bh / 10.0, 1)
+    w_in, h_in = round(bw / 25.4, 2), round(bh / 25.4, 2)
+    size_str = f"{w_cm:.1f} × {h_cm:.1f} cm ({w_in:.2f} × {h_in:.2f} in)"
+    label = f"{fmt} · {size_str}" if fmt else size_str
+    return {
+        "width_mm": round(bw, 1), "height_mm": round(bh, 1),
+        "width_cm": w_cm, "height_cm": h_cm,
+        "width_in": w_in, "height_in": h_in,
+        "format": fmt, "source": source or "detected", "label": label,
+    }
+
+
+def build_scandata(leaves: list[dict], ppi: int, omit_first_name: bool, *, item: dict | None = None) -> dict:
+    """Preimage scandata: bookData.ppi (plus calibrated physical book dimensions when known) and pageData."""
     page_data = {}
     for leaf in leaves:
         entry = {"pageType": leaf["page_type"], "ppi": ppi, "rotateDegree": leaf["rotate_degree"]}
@@ -42,7 +88,25 @@ def build_scandata(leaves: list[dict], ppi: int, omit_first_name: bool) -> dict:
             entry["origFileName"] = leaf["orig_file_name"]
         entry["cameraTime"] = leaf["camera_time"]
         page_data[str(leaf["leaf_number"])] = entry
-    return {"bookData": {"ppi": ppi}, "pageData": page_data}
+    book_data: dict = {"ppi": ppi}
+    if item:
+        bsize = classify_book_size(
+            float(item.get("book_width_mm") or 0),
+            float(item.get("book_height_mm") or 0),
+            str(item.get("book_size_source") or ""),
+        )
+        if bsize:
+            book_data["bookFormat"] = bsize["format"] or "Custom Size"
+            book_data["bookSize"] = bsize["label"]
+            book_data["bookWidthMm"] = bsize["width_mm"]
+            book_data["bookHeightMm"] = bsize["height_mm"]
+            book_data["bookWidthCm"] = bsize["width_cm"]
+            book_data["bookHeightCm"] = bsize["height_cm"]
+            book_data["bookWidthIn"] = bsize["width_in"]
+            book_data["bookHeightIn"] = bsize["height_in"]
+            if float(item.get("scale_ppi") or 0) > 0:
+                book_data["calibratedPpi"] = round(float(item["scale_ppi"]), 2)
+    return {"bookData": book_data, "pageData": page_data}
 
 
 def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: str) -> bytes:
@@ -78,6 +142,17 @@ def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: s
     if "printdisabled" in cset["collections"]:
         add("access-restricted-item", "true")
     add("ppi", str(item.get("ppi") or settings.ppi))
+    bsize = classify_book_size(
+        float(item.get("book_width_mm") or 0),
+        float(item.get("book_height_mm") or 0),
+        str(item.get("book_size_source") or ""),
+    )
+    if bsize:
+        add("book_format", bsize["format"] or "Custom Size")
+        add("book_size", bsize["label"])
+        add("dimensions", f"{bsize['width_cm']:.1f} x {bsize['height_cm']:.1f} cm")
+        add("dimensions_in", f"{bsize['width_in']:.2f} x {bsize['height_in']:.2f} in")
+        add("dimensions_mm", f"{bsize['width_mm']:.1f} x {bsize['height_mm']:.1f} mm")
     add("imagecount", str(image_count))
     add("scandate", time.strftime("%Y%m%d%H%M%S", time.gmtime()))
     ET.indent(root)
@@ -127,7 +202,7 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
 
     scandata_path = stack_dir / "scandata.json"
     scandata_path.write_text(json.dumps(
-        build_scandata(leaves, ppi, settings.omit_orig_name_on_first_leaf), indent=1))
+        build_scandata(leaves, ppi, settings.omit_orig_name_on_first_leaf, item=item), indent=1))
 
     log("create_preimage_zip")
     zip_path = pkg_dir / f"{identifier}_preimage.zip"

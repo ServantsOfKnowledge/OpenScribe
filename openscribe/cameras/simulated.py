@@ -60,13 +60,28 @@ class SimulatedCamera(Camera):
             d.point((x, y), fill=(90, 74, 80))
         font = ImageFont.load_default(size=max(14, min(w, h) // 22))
         if scene == "color_card":
-            cw, ch = int(w * 0.30), int(h * 0.30)
-            x0, y0 = (w - cw) // 2, (h - ch) // 2
-            d.rectangle((x0 - 8, y0 - 8, x0 + cw + 8, y0 + ch + 8), fill=(20, 20, 20))
+            cw, ch = int(w * 0.36), int(h * 0.34)
+            x0, y0 = (w - cw) // 2, int(h * 0.24)
+            d.rectangle((x0 - 10, y0 - 10, x0 + cw + 10, y0 + ch + 10), fill=(20, 20, 20))
             pw, ph = cw // 6, ch // 4
             for i, color in enumerate(_CARD):
                 r, c = divmod(i, 6)
                 d.rectangle((x0 + c * pw + 3, y0 + r * ph + 3, x0 + (c + 1) * pw - 3, y0 + (r + 1) * ph - 3), fill=color)
+            # Draw an archival metric scale bar (calibrated to ColorChecker 280 mm width) directly below the card
+            bar_y = y0 + ch + 22
+            bar_h = max(18, h // 32)
+            cm_total = 28
+            px_per_cm = cw / cm_total
+            d.rectangle((x0 - 10, bar_y - 6, x0 + cw + 10, bar_y + bar_h + 26), fill=(246, 246, 244))
+            sm_font = ImageFont.load_default(size=max(10, min(w, h) // 55))
+            for cm in range(cm_total + 1):
+                tx = int(round(x0 + cm * px_per_cm))
+                if cm < cm_total:
+                    nx = int(round(x0 + (cm + 1) * px_per_cm))
+                    d.rectangle((tx, bar_y, nx, bar_y + bar_h // 2), fill=(22, 22, 22) if cm % 2 == 0 else (246, 246, 244), outline=(22, 22, 22))
+                d.line((tx, bar_y, tx, bar_y + bar_h), fill=(22, 22, 22), width=2 if cm % 5 == 0 else 1)
+                if cm % 5 == 0 or cm == cm_total:
+                    d.text((tx + 2, bar_y + bar_h + 2), f"{cm}{' cm' if cm == cm_total else ''}", fill=(22, 22, 22), font=sm_font)
         else:
             margin = int(w * 0.10)
             tone = (233, 224, 196) if scene != "cover" else (200, 190, 160)

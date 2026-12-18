@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>OpenScribe Mobile Camera</title>
+<link rel="icon" type="image/png" href="/assets/sok-logo.png">
+<style>
+@font-face{font-family:InterVariable;font-style:normal;font-weight:100 900;font-display:swap;src:url(/assets/InterVariable.woff2) format("woff2")}
+:root{--ink:#171717;--text:#525252;--line:#ededed;--line2:#e2e2e2;--soft:#f3f3f3;--ok:#2f6f5e;--ok-soft:#e7f1ee;--bad:#c0392b;--bad-soft:#fbeceb;--warn-soft:#fff8d6;
+  --font:InterVariable,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--text);font:15px/1.5 var(--font)}
+header{height:49px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line2)}
+.brand{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink);text-decoration:none}
+.brand img{width:22px;height:22px;border-radius:50%}
+.pill{margin-left:auto;font-size:12.5px;padding:2px 9px;border-radius:99px;border:1px solid var(--line2);display:inline-flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--bad)}.dot.ok{background:var(--ok)}
+main{padding:16px;max-width:680px;margin:0 auto;display:grid;gap:14px}
+.panel{border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:12px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label.f{display:grid;gap:4px;font-size:13px}
+input,select,button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:#fff;color:var(--ink);min-width:0}
+button{cursor:pointer}
+button.primary{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:500}
+button:disabled{opacity:.5;cursor:default}
+.view{position:relative;background:#111;border-radius:8px;overflow:hidden;min-height:240px;display:grid;place-items:center}
+video{width:100%;max-height:56vh;object-fit:contain;display:block}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
+.flash.on{opacity:.75}
+.meta{font-size:13px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.notice{border-radius:8px;padding:10px 12px;font-size:13.5px;background:var(--warn-soft);color:#5c4a00}
+.notice.err{background:var(--bad-soft);color:#7d2219}
+[hidden]{display:none !important}
+@media (max-width:520px){.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><img src="/assets/sok-logo.png" alt="">OpenScribe Camera</a>
+  <span class="pill" id="pill"><i class="dot"></i><span id="stateText">Not connected</span></span>
+</header>
+<main>
+  <div class="panel">
+    <div class="row">
+      <label class="f">Camera slot / ID
+        <input id="channel" value="left" placeholder="left, right, insert">
+      </label>
+      <label class="f">Pairing token
+        <input id="token" type="password" placeholder="From Station → Cameras" autocomplete="off">
+      </label>
+    </div>
+    <div class="row">
+      <label class="f">Lens
+        <select id="deviceSel"><option value="environment">Rear camera (default)</option><option value="user">Front camera</option></select>
+      </label>
+      <div style="display:flex;align-items:flex-end;gap:8px">
+        <button class="primary" id="startBtn" style="flex:1">Start camera</button>
+        <button id="stopBtn" disabled>Stop</button>
+      </div>
+    </div>
+    <div id="warn" class="notice" hidden></div>
+    <div id="manualBox" hidden>
+      <label class="primary" style="display:inline-block;padding:9px 14px;border-radius:8px;cursor:pointer;background:var(--ink);color:#fff">
+        Take photo manually <input id="filePick" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+    </div>
+  </div>
+
+  <div class="view">
+    <video id="video" playsinline autoplay muted></video>
+    <div class="flash" id="flash"></div>
+  </div>
+  <div class="meta">
+    <span id="resInfo">Resolution: —</span>
+    <span id="shotInfo">Shots sent: 0</span>
+  </div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+if (params.get('id')) $('#channel').value = params.get('id');
+else if (localStorage.osCamId) $('#channel').value = localStorage.osCamId;
+if (params.get('token')) $('#token').value = params.get('token');
+else if (localStorage.osCamToken) $('#token').value = localStorage.osCamToken;
+
+let stream = null, imageCapture = null, running = false, abortWait = null, pendingCaptureId = null, shots = 0, wakeLock = null;
+const setStatus = (ok, text) => { $('#pill .dot').className = 'dot' + (ok ? ' ok' : ''); $('#stateText').textContent = text; };
+const showWarn = (msg, err = false) => { const w = $('#warn'); w.hidden = !msg; w.textContent = msg || ''; w.className = 'notice' + (err ? ' err' : ''); };
+
+async function populateDevices() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    if (devs.some(d => d.label)) {
+      const sel = $('#deviceSel'), prev = sel.value;
+      sel.innerHTML = '<option value="environment">Rear camera (default)</option><option value="user">Front camera</option>'
+        + devs.map((d, i) => `<option value="id:${d.deviceId}">${d.label || 'Camera ' + (i + 1)}</option>`).join('');
+      if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    }
+  } catch (e) {}
+}
+
+async function startCamera() {
+  const ch = $('#channel').value.trim(), tok = $('#token').value.trim();
+  if (!ch) return showWarn('Enter a camera slot ID (for example left, right, or insert).', true);
+  localStorage.osCamId = ch;
+  if (tok) localStorage.osCamToken = tok;
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showWarn('Live browser camera requires HTTPS (or localhost). You can still stay connected below and use "Take photo manually" when triggered.', false);
+    $('#manualBox').hidden = false;
+  } else {
+    showWarn('');
+    const pick = $('#deviceSel').value;
+    const videoCfg = pick.startsWith('id:')
+      ? {deviceId: {exact: pick.slice(3)}, width: {ideal: 4096}, height: {ideal: 3072}}
+      : {facingMode: {ideal: pick}, width: {ideal: 4096}, height: {ideal: 3072}};
+    try {
+      stopStream();
+      stream = await navigator.mediaDevices.getUserMedia({video: videoCfg, audio: false});
+      $('#video').srcObject = stream;
+      await $('#video').play();
+      const track = stream.getVideoTracks()[0];
+      imageCapture = window.ImageCapture ? new ImageCapture(track) : null;
+      const s = track.getSettings ? track.getSettings() : {};
+      $('#resInfo').textContent = `Resolution: ${s.width || $('#video').videoWidth} × ${s.height || $('#video').videoHeight}`;
+      await populateDevices();
+      if (navigator.wakeLock?.request) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+    } catch (err) {
+      return showWarn('Could not open camera: ' + err.message, true);
+    }
+  }
+
+  running = true;
+  $('#startBtn').disabled = true;
+  $('#stopBtn').disabled = false;
+  pollLoop();
+}
+
+function stopStream() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  imageCapture = null;
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+
+function stopAll() {
+  running = false;
+  if (abortWait) abortWait.abort();
+  stopStream();
+  $('#startBtn').disabled = false;
+  $('#stopBtn').disabled = true;
+  setStatus(false, 'Stopped');
+}
+
+async function captureBlob() {
+  if (imageCapture && imageCapture.takePhoto) {
+    try { return await imageCapture.takePhoto(); } catch (e) {}
+  }
+  const v = $('#video');
+  if (!v.videoWidth) throw new Error('Video frame not ready');
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Encode failed')), 'image/jpeg', 0.95));
+}
+
+async function sendBlob(captureId, blob) {
+  const ch = encodeURIComponent($('#channel').value.trim()), tok = encodeURIComponent($('#token').value.trim());
+  const flash = $('#flash'); flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 140);
+  const res = await fetch(`/api/mobile-camera/${ch}/shot/${encodeURIComponent(captureId)}?token=${tok}`, {
+    method: 'POST', headers: {'X-OpenScribe': '1', 'Content-Type': 'image/jpeg'}, body: blob, credentials: 'same-origin'
+  });
+  if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || 'Upload failed'); }
+  shots += 1;
+  $('#shotInfo').textContent = `Shots sent: ${shots} (${Math.round(blob.size / 1024)} KB)`;
+}
+
+async function pollLoop() {
+  const ch = encodeURIComponent($('#channel').value.trim()), tok = encodeURIComponent($('#token').value.trim());
+  const label = encodeURIComponent('Phone (' + ($('#channel').value.trim()) + ')');
+  while (running) {
+    setStatus(true, `Ready (${$('#channel').value.trim()})`);
+    abortWait = new AbortController();
+    try {
+      const r = await fetch(`/api/mobile-camera/${ch}/wait?token=${tok}&label=${label}&timeout=20`, {
+        signal: abortWait.signal, credentials: 'same-origin'
+      });
+      if (r.status === 401) { showWarn('Invalid pairing token. Copy the link from Station → Cameras.', true); stopAll(); return; }
+      if (!r.ok) { setStatus(false, 'Error ' + r.status); await new Promise(x => setTimeout(x, 2000)); continue; }
+      const data = await r.json();
+      if (data.capture_id) {
+        if (stream) {
+          setStatus(true, 'Capturing…');
+          const blob = await captureBlob();
+          await sendBlob(data.capture_id, blob);
+        } else {
+          pendingCaptureId = data.capture_id;
+          showWarn('Station requested a shot! Tap "Take photo manually" above.', false);
+        }
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      setStatus(false, 'Reconnecting…');
+      await new Promise(x => setTimeout(x, 1500));
+    }
+  }
+}
+
+$('#filePick').onchange = async e => {
+  const file = e.target.files?.[0];
+  if (!file || !pendingCaptureId) return;
+  try { await sendBlob(pendingCaptureId, file); pendingCaptureId = null; showWarn(''); }
+  catch (err) { showWarn(err.message, true); }
+  e.target.value = '';
+};
+$('#deviceSel').onchange = () => { if (running && stream) startCamera(); };
+$('#startBtn').onclick = startCamera;
+$('#stopBtn').onclick = stopAll;
+</script>
+</body>
+</html>

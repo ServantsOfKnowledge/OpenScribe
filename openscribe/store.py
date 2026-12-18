@@ -19,11 +19,25 @@ CREATE TABLE IF NOT EXISTS items (
     page_progression TEXT NOT NULL DEFAULT 'lr',
     operator TEXT NOT NULL DEFAULT '',
     ppi INTEGER NOT NULL DEFAULT 360,
+    scan_mode TEXT NOT NULL DEFAULT '',
     publisher TEXT NOT NULL DEFAULT '',
     date TEXT NOT NULL DEFAULT '',
     volume TEXT NOT NULL DEFAULT '',
     isbn TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
+    repub_job_id TEXT NOT NULL DEFAULT '',
+    repub_state TEXT NOT NULL DEFAULT '',
+    correction_notes TEXT NOT NULL DEFAULT '{}',
+    corrected_leaves TEXT NOT NULL DEFAULT '[]',
+    scale_ppi REAL NOT NULL DEFAULT 0,
+    scale_unit TEXT NOT NULL DEFAULT 'cm',
+    scale_source TEXT NOT NULL DEFAULT 'ppi',
+    book_width_mm REAL NOT NULL DEFAULT 0,
+    book_height_mm REAL NOT NULL DEFAULT 0,
+    book_size_source TEXT NOT NULL DEFAULT '',
+    rot_left INTEGER,
+    rot_right INTEGER,
+    rot_insert INTEGER,
     state TEXT NOT NULL,
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
@@ -40,6 +54,11 @@ CREATE TABLE IF NOT EXISTS leaves (
     camera_file TEXT NOT NULL DEFAULT '',
     retakes INTEGER NOT NULL DEFAULT 0,
     captured_at REAL NOT NULL,
+    blur_score REAL NOT NULL DEFAULT -1,
+    mean_luma REAL NOT NULL DEFAULT -1,
+    qa_notes TEXT NOT NULL DEFAULT '[]',
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
     UNIQUE (item_id, leaf_number)
 );
 CREATE TABLE IF NOT EXISTS operators (
@@ -69,17 +88,38 @@ CREATE TABLE IF NOT EXISTS status_history (
 # Columns added after the first release; existing station databases get them on start-up.
 ITEM_MIGRATIONS = {
     "ppi": "INTEGER NOT NULL DEFAULT 360",
+    "scan_mode": "TEXT NOT NULL DEFAULT ''",
     "publisher": "TEXT NOT NULL DEFAULT ''",
     "date": "TEXT NOT NULL DEFAULT ''",
     "volume": "TEXT NOT NULL DEFAULT ''",
     "isbn": "TEXT NOT NULL DEFAULT ''",
     "notes": "TEXT NOT NULL DEFAULT ''",
+    "repub_job_id": "TEXT NOT NULL DEFAULT ''",
+    "repub_state": "TEXT NOT NULL DEFAULT ''",
+    "correction_notes": "TEXT NOT NULL DEFAULT '{}'",
+    "corrected_leaves": "TEXT NOT NULL DEFAULT '[]'",
+    "scale_ppi": "REAL NOT NULL DEFAULT 0",
+    "scale_unit": "TEXT NOT NULL DEFAULT 'cm'",
+    "scale_source": "TEXT NOT NULL DEFAULT 'ppi'",
+    "book_width_mm": "REAL NOT NULL DEFAULT 0",
+    "book_height_mm": "REAL NOT NULL DEFAULT 0",
+    "book_size_source": "TEXT NOT NULL DEFAULT ''",
+    "rot_left": "INTEGER",
+    "rot_right": "INTEGER",
+    "rot_insert": "INTEGER",
 }
-LEAF_MIGRATIONS = {"captured_by": "TEXT NOT NULL DEFAULT ''"}
+LEAF_MIGRATIONS = {
+    "captured_by": "TEXT NOT NULL DEFAULT ''",
+    "blur_score": "REAL NOT NULL DEFAULT -1",
+    "mean_luma": "REAL NOT NULL DEFAULT -1",
+    "qa_notes": "TEXT NOT NULL DEFAULT '[]'",
+    "width": "INTEGER NOT NULL DEFAULT 0",
+    "height": "INTEGER NOT NULL DEFAULT 0",
+}
 OPERATOR_MIGRATIONS = {"source": "TEXT NOT NULL DEFAULT 'local'"}  # local, or portal (synced)
 EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
 BOOK_FIELDS = ("title", "creator", "language", "collection_set", "page_progression", "operator",
-               "ppi", "publisher", "date", "volume", "isbn", "notes")
+               "ppi", "scan_mode", "publisher", "date", "volume", "isbn", "notes")
 
 
 class Store:
@@ -146,6 +186,53 @@ class Store:
         with self.conn() as c:
             c.execute("UPDATE items SET state = ?, updated_at = ? WHERE id = ?", (state, time.time(), item_id))
 
+    def set_repub_status(self, item_id: str, *, repub_job_id: str | None = None, repub_state: str | None = None,
+                         correction_notes: str | None = None, corrected_leaves: str | None = None) -> None:
+        fields = {}
+        if repub_job_id is not None:
+            fields["repub_job_id"] = repub_job_id
+        if repub_state is not None:
+            fields["repub_state"] = repub_state
+        if correction_notes is not None:
+            fields["correction_notes"] = correction_notes
+        if corrected_leaves is not None:
+            fields["corrected_leaves"] = corrected_leaves
+        if not fields:
+            return
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self.conn() as c:
+            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
+
+    def set_scale(self, item_id: str, *, scale_ppi: float | None = None, scale_unit: str | None = None,
+                  scale_source: str | None = None) -> None:
+        fields = {}
+        if scale_ppi is not None:
+            fields["scale_ppi"] = float(scale_ppi)
+        if scale_unit is not None:
+            fields["scale_unit"] = scale_unit
+        if scale_source is not None:
+            fields["scale_source"] = scale_source
+        if not fields:
+            return
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self.conn() as c:
+            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
+
+    def set_book_size(self, item_id: str, width_mm: float, height_mm: float, source: str = "detected") -> None:
+        with self.conn() as c:
+            c.execute(
+                "UPDATE items SET book_width_mm = ?, book_height_mm = ?, book_size_source = ?, updated_at = ? WHERE id = ?",
+                (float(width_mm), float(height_mm), source, time.time(), item_id),
+            )
+
+    def set_book_rotations(self, item_id: str, **rots: int | None) -> None:
+        fields = {k: v for k, v in rots.items() if k in ("rot_left", "rot_right", "rot_insert")}
+        if not fields:
+            return
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self.conn() as c:
+            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
+
     # leaves
     def next_leaf_number(self, item_id: str) -> int:
         with self.conn() as c:
@@ -177,6 +264,67 @@ class Store:
             c.execute(f"UPDATE leaves SET {sets} WHERE item_id = ? AND leaf_number = ?",
                       [*fields.values(), item_id, leaf_number])
         return self.get_leaf(item_id, leaf_number)
+
+    def delete_leaves_and_renumber(self, item_id: str, remove_numbers: list[int]) -> list[tuple[int, int]]:
+        """Delete the specified leaves and renumber remaining leaves contiguously 0..N-1.
+        Returns a list of (old_leaf_number, new_leaf_number) pairs for the surviving leaves."""
+        if not remove_numbers:
+            return []
+        marks = ", ".join("?" for _ in remove_numbers)
+        with self.conn() as c:
+            c.execute(f"DELETE FROM leaves WHERE item_id = ? AND leaf_number IN ({marks})",
+                      [item_id, *remove_numbers])
+            rows = c.execute("SELECT id, leaf_number FROM leaves WHERE item_id = ? ORDER BY leaf_number",
+                             (item_id,)).fetchall()
+            mapping = [(row["leaf_number"], idx, row["id"]) for idx, row in enumerate(rows)]
+            for _, idx, row_id in mapping:
+                c.execute("UPDATE leaves SET leaf_number = ? WHERE id = ?", (-1 - idx, row_id))
+            for _, idx, row_id in mapping:
+                c.execute("UPDATE leaves SET leaf_number = ?, orig_file_name = ? WHERE id = ?",
+                          (idx, f"{idx:04d}.jpg", row_id))
+            c.execute("UPDATE items SET updated_at = ? WHERE id = ?", (time.time(), item_id))
+        return [(old, new) for old, new, _ in mapping]
+
+    def shift_leaves_from(self, item_id: str, start_number: int, delta: int) -> list[tuple[int, int]]:
+        """Shift leaf_number >= start_number upward by `delta` cleanly; returns (old, new) sorted descending."""
+        if delta <= 0:
+            return []
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT id, leaf_number FROM leaves WHERE item_id = ? AND leaf_number >= ? ORDER BY leaf_number DESC",
+                (item_id, start_number),
+            ).fetchall()
+            if not rows:
+                return []
+            mapping = [(row["leaf_number"], row["leaf_number"] + delta, row["id"]) for row in rows]
+            for _, new_n, row_id in mapping:
+                c.execute("UPDATE leaves SET leaf_number = ? WHERE id = ?", (-1 - new_n, row_id))
+            for _, new_n, row_id in mapping:
+                c.execute("UPDATE leaves SET leaf_number = ?, orig_file_name = ? WHERE id = ?",
+                          (new_n, f"{new_n:04d}.jpg", row_id))
+            c.execute("UPDATE items SET updated_at = ? WHERE id = ?", (time.time(), item_id))
+        return [(old, new) for old, new, _ in mapping]
+
+    def restore_book_snapshot(self, item_id: str, item_fields: dict, leaves_rows: list[dict]) -> None:
+        """Atomically restore item metadata/state and exact leaves table rows from an undo snapshot."""
+        allowed_item_cols = {
+            "state", "title", "creator", "language", "collection_set", "page_progression",
+            "publisher", "date", "volume", "isbn", "operator", "ppi", "notes", "scan_mode",
+            "rot_left", "rot_right", "rot_insert", "scale_ppi", "scale_unit", "scale_source",
+            "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves",
+        }
+        clean_item = {k: v for k, v in item_fields.items() if k in allowed_item_cols}
+        clean_item["updated_at"] = time.time()
+        sets = ", ".join(f"{k} = ?" for k in clean_item)
+        with self.conn() as c:
+            c.execute(f"UPDATE items SET {sets} WHERE id = ?", [*clean_item.values(), item_id])
+            c.execute("DELETE FROM leaves WHERE item_id = ?", (item_id,))
+            for r in leaves_rows:
+                row = {k: v for k, v in r.items() if k != "id"}
+                row["item_id"] = item_id
+                cols = ", ".join(row)
+                marks = ", ".join("?" for _ in row)
+                c.execute(f"INSERT INTO leaves ({cols}) VALUES ({marks})", list(row.values()))
 
     # status history
     def add_event(self, item_id: str, event: str, ts: float | None = None, operator: str = "") -> float:

@@ -15,19 +15,21 @@ Routes follow the settings scopes:
 from __future__ import annotations
 
 import base64
+import logging
+import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Body, Depends, FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pathlib import Path
 
-from . import auth
+from . import auth, processor
 from .auth import AuthError
 from .cameras import CameraError
-from .config import (CAMERA_BACKENDS, CENTRAL_KEYS, PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, CameraConfig,
-                     Settings, load_settings)
+from .config import (CAMERA_BACKENDS, CENTRAL_KEYS, PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, SCAN_MODES,
+                     CameraConfig, Settings, load_settings)
 from .portal_link import PortalError
 from .service import Station, WorkflowError
 
@@ -41,6 +43,7 @@ class NewItem(BaseModel):
     language: str = ""
     collection_set: str = ""
     page_progression: str = ""
+    scan_mode: str = ""
     operator: str = ""
     ppi: int | None = None
     publisher: str = ""
@@ -53,6 +56,13 @@ class NewItem(BaseModel):
 class LeafEdit(BaseModel):
     page_type: str | None = None
     rotate_degree: int | None = None
+
+
+class LeafProcess(BaseModel):
+    action: str
+    angle: float | None = None
+    crop_box: list[float] | None = None
+    rotate_type: str = "vertical"
 
 
 class Credentials(BaseModel):
@@ -81,6 +91,38 @@ class Enrollment(BaseModel):
 class CameraTest(BaseModel):
     role: str = "test"
     config: dict
+
+
+class CameraConfigSet(CameraTest):
+    path: str
+    value: str
+
+
+class SyncCameraConfig(BaseModel):
+    source_role: str = "left"
+    target_roles: list[str] | None = None
+
+
+class DeleteLeavesIn(BaseModel):
+    leaves: list[int]
+
+
+class OptimizeCamerasIn(BaseModel):
+    apply: bool = False
+    roles: list[str] | None = None
+    overrides: dict[str, dict[str, str]] | None = None
+    sync_to_left: bool = False
+
+
+class LaserUpdate(BaseModel):
+    enabled: bool | None = None
+    color: str | None = None
+    left_x: float | None = None
+    right_x: float | None = None
+    top_y: float | None = None
+    bottom_y: float | None = None
+    auto_crop: bool | None = None
+    hardware_cmd: str | None = None
 
 
 def create_app(settings: Settings | None = None, station: Station | None = None) -> FastAPI:
@@ -201,15 +243,31 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.exception_handler(WorkflowError)
     async def workflow_error(_: Request, exc: WorkflowError):
+        if exc.status >= 500:
+            logging.getLogger("openscribe.app").warning("Workflow error (%s): %s", exc.status, exc)
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
     @app.exception_handler(CameraError)
     async def camera_error(_: Request, exc: CameraError):
+        logging.getLogger("openscribe.app").warning("Camera problem: %s", exc)
         return JSONResponse({"detail": f"Camera problem: {exc}"}, status_code=502)
 
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/sw.js")
+    def service_worker():
+        return FileResponse(STATIC / "sw.js", media_type="application/javascript",
+                            headers={"Service-Worker-Allowed": "/"})
+
+    @app.get("/camera")
+    def camera_page():
+        return FileResponse(STATIC / "camera.html")
 
     # ---- reference data for the UI -------------------------------------------
     @app.get("/api/config")
@@ -219,10 +277,35 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "page_types": PAGE_TYPES,
             "rotations": ROTATIONS,
             "roles": ROLES,
+            "scan_mode": s.scan_mode,
+            "scan_modes": SCAN_MODES,
+            "active_roles": list(s.active_roles()),
             "camera_backends": CAMERA_BACKENDS,
             "page_progressions": PAGE_PROGRESSIONS,
             "collection_sets": list(station.collection_sets.values()),
-            "station": {"scanner": s.scanner, "scanning_center": s.scanning_center, "software": s.software},
+            "dewarp_available": processor.PAGE_DEWARP_AVAILABLE,
+            "jp2_ratio": s.jp2_ratio,
+            "blur_threshold": s.blur_threshold,
+            "auto_crop_on_capture": s.auto_crop_on_capture,
+            "auto_deskew_on_capture": s.auto_deskew_on_capture,
+            "auto_qa": s.auto_qa,
+            "require_same_camera_config": s.require_same_camera_config,
+            "laser_guide": s.laser_guide,
+            "calibration": s.calibration,
+            "generate_pdf_ocr": s.generate_pdf_ocr,
+            "background_ocr": s.background_ocr,
+            "ocr_language": s.ocr_language,
+            "ocr": __import__("openscribe.ocr_pdf", fromlist=["ocr_capabilities"]).ocr_capabilities(),
+            "camera_optics": {
+                r: {
+                    "sensor_width_mm": c.sensor_width_mm,
+                    "focal_length_mm": c.focal_length_mm,
+                    "working_distance_mm": c.working_distance_mm,
+                }
+                for r, c in s.cameras.items()
+            },
+            "camera_parity": __import__("openscribe.diagnostics", fromlist=["check_camera_parity"]).check_camera_parity(station),
+            "station": {"scanner": s.scanner, "scanning_center": s.scanning_center, "software": s.software, "local_books_dir": s.local_books_dir},
             "book_defaults": s.book_defaults,
             "cameras": station.rig.status(),
             "portal": station.portal.status(),
@@ -231,9 +314,13 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     # ---- station settings ---------------------------------------------------
     @app.get("/api/station")
     def get_station(op: dict = Depends(admin)):
+        from .diagnostics import check_camera_parity
         return {"settings": station.station_settings(), "cameras": station.rig.status(),
+                "camera_parity": check_camera_parity(station),
                 "saved_to": str(station.s.station_file), "managed": station.s.managed,
-                "central_keys": list(CENTRAL_KEYS), "portal": station.portal.status()}
+                "central_keys": list(CENTRAL_KEYS), "portal": station.portal.status(),
+                "camera_token": station.camera_token,
+                "mobile_base_url": getattr(app.state, "mobile_base_url", "")}
 
     @app.put("/api/station")
     def put_station(body: dict, op: dict = Depends(admin)):
@@ -241,7 +328,17 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             body = {k: v for k, v in body.items() if k not in CENTRAL_KEYS}
         saved = station.update_station(body)
         return {"settings": saved, "cameras": station.rig.status(), "saved_to": str(station.s.station_file),
-                "managed": station.s.managed, "central_keys": list(CENTRAL_KEYS), "portal": station.portal.status()}
+                "managed": station.s.managed, "central_keys": list(CENTRAL_KEYS), "portal": station.portal.status(),
+                "camera_token": station.camera_token,
+                "mobile_base_url": getattr(app.state, "mobile_base_url", "")}
+
+    @app.post("/api/collection-sets", status_code=201)
+    def add_collection_set(body: dict, op: dict = Depends(admin)):
+        return station.save_collection_set(body)
+
+    @app.patch("/api/collection-sets/{name}")
+    def edit_collection_set(name: str, body: dict, op: dict = Depends(admin)):
+        return station.save_collection_set(body, existing_name=name)
 
     @app.get("/api/cameras")
     def cameras(op: dict = Depends(current_agent)):
@@ -249,16 +346,20 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.get("/api/station/cameras/detect")
     def detect_cameras(op: dict = Depends(admin)):
-        from .cameras.gphoto2_driver import detect_cameras as detect_usb
-        from .cameras.ptp_camera import detect_ptp_cameras
-        found, problems = [], []
-        try:
-            found += [{"model": m, "port": p, "backend": "gphoto2"} for m, p in detect_usb(fresh=True)]
-        except CameraError as exc:
-            problems.append(str(exc))
-        found += [{"model": m, "port": p, "backend": "ptp", "ptp_ip": True}
-                  for m, p in detect_ptp_cameras() if not p.startswith("usb:")]
-        return {"cameras": found, "problems": problems}
+        from .diagnostics import detect_all_cameras
+        snap = detect_all_cameras(station, release_ptp=True)
+        return {"cameras": snap["cameras"], "problems": snap["problems"]}
+
+    @app.get("/api/station/diagnostics")
+    def station_diagnostics(op: dict = Depends(admin)):
+        from .diagnostics import collect_diagnostics
+        return collect_diagnostics(station)
+
+    @app.post("/api/station/release-usb")
+    def release_usb(op: dict = Depends(admin)):
+        from .cameras.gphoto2_driver import release_macos_ptp
+        release_macos_ptp()
+        return {"ok": True, "cameras": station.rig.status()}
 
     @app.post("/api/station/cameras/test")
     def test_camera(body: CameraTest, op: dict = Depends(admin)):
@@ -270,8 +371,121 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             cfg.validate(role)
         except ValueError as exc:
             raise WorkflowError(str(exc), 422) from exc
-        shot = camera_for(role, cfg, station.s.sim_size).capture()
-        return {"ok": True, "jpeg_base64": base64.b64encode(shot.jpeg).decode(), "time": round(shot.camera_time, 2)}
+        shot = camera_for(role, cfg, station.s.sim_size, mobile_hub=station.mobile_hub).capture()
+        import numpy as np
+        arr = processor.cv2.imdecode(np.frombuffer(shot.jpeg, np.uint8), processor.cv2.IMREAD_COLOR)
+        blur_score = station.compute_blur_score(arr)
+        return {"ok": True, "jpeg_base64": base64.b64encode(shot.jpeg).decode(),
+                "time": round(shot.camera_time, 2), "blur_score": blur_score}
+
+    @app.post("/api/station/cameras/config")
+    def pull_camera_config(body: CameraTest, op: dict = Depends(admin)):
+        from .diagnostics import read_config_for
+        role = body.role if body.role in ROLES else "left"
+        cfg = CameraConfig.from_dict(body.config, role)
+        try:
+            cfg.validate(role)
+        except ValueError as exc:
+            raise WorkflowError(str(exc), 422) from exc
+        try:
+            data = read_config_for(role, cfg, station)
+            station.last_camera_configs = station.last_camera_configs or {"cameras": {}, "checked_at": 0}
+            station.last_camera_configs["cameras"][role] = data
+            return data
+        except CameraError as exc:
+            raise WorkflowError(str(exc), 502) from exc
+
+    @app.post("/api/station/cameras/config/set")
+    def set_camera_config(body: CameraConfigSet, op: dict = Depends(admin)):
+        from .cameras.gphoto2_driver import write_camera_config
+        from .diagnostics import read_config_for
+        role = body.role if body.role in ROLES else "left"
+        cfg = CameraConfig.from_dict(body.config, role)
+        try:
+            cfg.validate(role)
+        except ValueError as exc:
+            raise WorkflowError(str(exc), 422) from exc
+        if cfg.backend not in ("gphoto2", "ptp") or not cfg.port:
+            raise WorkflowError("Writing camera settings requires a gphoto2 or PTP camera", 422)
+        try:
+            write_camera_config(cfg.port, body.path, body.value, ptp_ip=bool(cfg.ptp_ip and cfg.backend == "ptp"))
+            data = read_config_for(role, cfg, station)
+            station.last_camera_configs = station.last_camera_configs or {"cameras": {}, "checked_at": 0}
+            station.last_camera_configs["cameras"][role] = data
+            return data
+        except CameraError as exc:
+            raise WorkflowError(str(exc), 502) from exc
+
+    @app.post("/api/station/cameras/check-parity")
+    def check_parity(op: dict = Depends(admin)):
+        from .diagnostics import check_camera_parity, pull_all_camera_configs
+        try:
+            snap = pull_all_camera_configs(station)
+            parity = check_camera_parity(station, snap, force=True)
+            return {**parity, "cameras": snap["cameras"]}
+        except CameraError as exc:
+            raise WorkflowError(str(exc), 502) from exc
+
+    @app.post("/api/station/cameras/sync-config")
+    def sync_cameras(body: SyncCameraConfig, op: dict = Depends(admin)):
+        from .diagnostics import sync_camera_configs
+        try:
+            return sync_camera_configs(station, body.source_role, body.target_roles)
+        except ValueError as exc:
+            raise WorkflowError(str(exc), 422) from exc
+        except (CameraError, RuntimeError) as exc:
+            raise WorkflowError(str(exc), 502) from exc
+
+    @app.post("/api/station/cameras/optimize")
+    def optimize_station_cameras(body: OptimizeCamerasIn, op: dict = Depends(current_agent)):
+        from .diagnostics import optimize_camera_settings
+        try:
+            return optimize_camera_settings(
+                station, roles=body.roles, overrides=body.overrides,
+                apply=body.apply, sync_to_left=body.sync_to_left,
+            )
+        except CameraError as exc:
+            raise WorkflowError(str(exc), 502) from exc
+
+    @app.post("/api/station/laser")
+    def set_laser(body: LaserUpdate, op: dict = Depends(current_agent)):
+        try:
+            return {"laser_guide": station.update_laser_guide(body.model_dump(), actor=op)}
+        except ValueError as exc:
+            raise WorkflowError(str(exc), 422) from exc
+
+    @app.post("/api/station/capture-pipeline")
+    def set_capture_pipeline(body: dict, op: dict = Depends(current_agent)):
+        return station.update_capture_pipeline(body)
+
+    @app.post("/api/station/calibrate")
+    def calibrate_station(body: dict, op: dict = Depends(current_agent)):
+        return station.calibrate_station(body, actor=op)
+
+    # ---- mobile browser camera pairing ----------------------------------------
+    def camera_auth(request: Request, token: str = "") -> None:
+        supplied = token or request.headers.get("x-camera-token", "")
+        if supplied and secrets.compare_digest(supplied, station.camera_token):
+            return
+        if station.session_agent(request.cookies.get(auth.COOKIE)):
+            return
+        raise AuthError("Invalid or missing camera token")
+
+    @app.get("/api/mobile-camera/{channel}/wait")
+    def mobile_wait(channel: str, request: Request, token: str = "", label: str = "", timeout: float = 25.0):
+        camera_auth(request, token)
+        capture_id = station.mobile_hub.register_poll(channel, label=label, timeout=max(1.0, min(timeout, 25.0)))
+        return {"capture_id": capture_id}
+
+    @app.post("/api/mobile-camera/{channel}/shot/{capture_id}")
+    async def mobile_shot(channel: str, capture_id: str, request: Request, token: str = ""):
+        camera_auth(request, token)
+        raw = await request.body()
+        try:
+            station.mobile_hub.submit_shot(channel, capture_id, raw)
+        except CameraError as exc:
+            raise WorkflowError(str(exc), 409) from exc
+        return {"ok": True}
 
     # ---- books ----------------------------------------------------------------
     @app.get("/api/items")
@@ -293,16 +507,35 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return station.update_book(identifier, body, op)
 
     @app.post("/api/items/{identifier}/shoot")
-    def shoot(identifier: str, op: dict = Depends(current_agent)):
-        return station.shoot_spread(identifier, op)
+    def shoot(identifier: str, after_leaf: int | None = None, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        target = after_leaf if after_leaf is not None else ((body or {}).get("after_leaf") if isinstance(body, dict) else None)
+        return station.shoot_spread(identifier, op, after_leaf=int(target) if target is not None else None)
 
     @app.post("/api/items/{identifier}/shoot-insert")
-    def shoot_insert(identifier: str, op: dict = Depends(current_agent)):
-        return station.shoot_insert(identifier, op)
+    def shoot_insert(identifier: str, after_leaf: int | None = None, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        target = after_leaf if after_leaf is not None else ((body or {}).get("after_leaf") if isinstance(body, dict) else None)
+        return station.shoot_insert(identifier, op, after_leaf=int(target) if target is not None else None)
+
+    @app.post("/api/items/{identifier}/insert")
+    def insert_capture(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body or {}
+        after = b.get("after_leaf")
+        return station.insert_capture(
+            identifier,
+            kind=str(b.get("kind") or "page"),
+            side=b.get("side"),
+            page_type=b.get("page_type"),
+            after_leaf=int(after) if after is not None else None,
+            actor=op,
+        )
 
     @app.get("/api/items/{identifier}/qc")
     def qc(identifier: str, op: dict = Depends(current_agent)):
         return station.qc(identifier)
+
+    @app.post("/api/items/{identifier}/undo")
+    def undo(identifier: str, op: dict = Depends(current_agent)):
+        return station.undo(identifier, op)
 
     @app.post("/api/items/{identifier}/finish")
     def finish(identifier: str, op: dict = Depends(current_agent)):
@@ -316,22 +549,102 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def package(identifier: str, op: dict = Depends(current_agent)):
         return station.package(identifier, op)
 
+    @app.get("/api/items/{identifier}/output")
+    def inspect_output(identifier: str, op: dict = Depends(current_agent)):
+        return station.inspect_output(identifier)
+
+    @app.post("/api/items/{identifier}/ocr-pdf")
+    def generate_ocr_pdf(identifier: str, body: dict | None = None, op: dict = Depends(current_agent)):
+        lang = (body or {}).get("language") if isinstance(body, dict) else None
+        return station.generate_book_ocr_pdf(identifier, lang=lang, actor=op)
+
+    @app.get("/api/items/{identifier}/output/download/{kind}")
+    def download_output(identifier: str, kind: str, op: dict = Depends(current_agent)):
+        raw_bytes, path, filename, media = station.output_download(identifier, kind)
+        headers = {"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-cache"}
+        if path is not None:
+            return FileResponse(path, media_type=media, filename=filename, headers=headers)
+        return Response(content=raw_bytes or b"", media_type=media, headers=headers)
+
     @app.post("/api/items/{identifier}/push")
     def push(identifier: str, op: dict = Depends(current_agent)):
         return station.queue_upload(identifier, op)
 
+    @app.post("/api/items/{identifier}/retry-push")
+    def retry_push(identifier: str, op: dict = Depends(current_agent)):
+        return station.retry_upload(identifier, op)
+
+    @app.post("/api/items/{identifier}/repub-status")
+    def repub_status(identifier: str, op: dict = Depends(current_agent)):
+        return station.sync_repub_status(identifier, op)
+
+    @app.post("/api/items/{identifier}/submit-corrections")
+    def submit_corrections(identifier: str, op: dict = Depends(current_agent)):
+        return station.submit_corrections(identifier, op)
+
     @app.get("/api/items/{identifier}/history")
     def history(identifier: str, op: dict = Depends(current_agent)):
         return station.history(identifier)
+
+    @app.post("/api/items/{identifier}/calibrate-scale")
+    def calibrate_scale(identifier: str, body: dict, op: dict = Depends(current_agent)):
+        return station.calibrate_scale(identifier, body, actor=op)
+
+    @app.post("/api/items/{identifier}/optimize-cameras")
+    def optimize_item_cameras(identifier: str, body: OptimizeCamerasIn, op: dict = Depends(current_agent)):
+        try:
+            return station.optimize_book_cameras(
+                identifier, apply=body.apply, roles=body.roles,
+                overrides=body.overrides, sync_to_left=body.sync_to_left, actor=op,
+            )
+        except CameraError as exc:
+            raise WorkflowError(str(exc), 502) from exc
+
+    @app.post("/api/items/{identifier}/detect-size")
+    def detect_size(identifier: str, body: dict | None = None, op: dict = Depends(current_agent)):
+        data = body or {}
+        return station.detect_book_size(
+            identifier,
+            width_mm=data.get("width_mm"),
+            height_mm=data.get("height_mm"),
+            actor=op,
+        )
+
+    @app.get("/api/items/{identifier}/leaves/{leaf}/optics")
+    def leaf_optics(identifier: str, leaf: int, op: dict = Depends(current_agent)):
+        return station.read_leaf_optics(identifier, leaf)
+
+    @app.get("/api/items/{identifier}/leaves/{leaf}/suggest-crop")
+    def suggest_crop(identifier: str, leaf: int, op: dict = Depends(current_agent)):
+        return station.suggest_crop(identifier, leaf)
 
     # ---- leaves ---------------------------------------------------------------
     @app.post("/api/items/{identifier}/leaves/{leaf}/retake")
     def retake(identifier: str, leaf: int, op: dict = Depends(current_agent)):
         return station.retake(identifier, leaf, op)
 
+    @app.post("/api/items/{identifier}/leaves/{leaf}/retake-spread")
+    def retake_spread(identifier: str, leaf: int, op: dict = Depends(current_agent)):
+        return station.retake_spread(identifier, leaf, op)
+
     @app.patch("/api/items/{identifier}/leaves/{leaf}")
     def edit_leaf(identifier: str, leaf: int, body: LeafEdit, op: dict = Depends(current_agent)):
         return station.update_leaf(identifier, leaf, body.page_type, body.rotate_degree)
+
+    @app.delete("/api/items/{identifier}/leaves/{leaf}")
+    def delete_leaf(identifier: str, leaf: int, spread: bool = True, op: dict = Depends(current_agent)):
+        return station.delete_leaves(identifier, leaf, spread=spread, actor=op)
+
+    @app.post("/api/items/{identifier}/leaves/delete")
+    def delete_leaf_batch(identifier: str, body: DeleteLeavesIn, op: dict = Depends(current_agent)):
+        return station.delete_leaf_batch(identifier, body.leaves, actor=op)
+
+    @app.post("/api/items/{identifier}/leaves/{leaf}/process")
+    def process_leaf(identifier: str, leaf: int, body: LeafProcess, op: dict = Depends(current_agent)):
+        return station.process_leaf(
+            identifier, leaf, body.action,
+            angle=body.angle, crop_box=body.crop_box, rotate_type=body.rotate_type, actor=op,
+        )
 
     @app.get("/api/items/{identifier}/leaves/{leaf}/thumb")
     def thumb(identifier: str, leaf: int, size: str = "preview", op: dict = Depends(current_agent)):
@@ -346,5 +659,19 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         """Full-resolution image turned upright by the leaf's rotation, for the magnifier."""
         return FileResponse(station.upright_image(identifier, leaf), media_type="image/jpeg",
                             headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/items/{identifier}/leaves/{leaf}/raw")
+    def raw_image(identifier: str, leaf: int, op: dict = Depends(current_agent)):
+        """Untouched raw camera image turned upright, for comparing raw vs cropped/processed."""
+        return FileResponse(station.raw_image(identifier, leaf), media_type="image/jpeg",
+                            headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/items/{identifier}/leaves/{leaf}/qa-notes")
+    def add_qa_note(identifier: str, leaf: int, body: dict, op: dict = Depends(current_agent)):
+        return station.add_qa_note(identifier, leaf, body.get("note", ""), body.get("severity", "warn"), actor=op)
+
+    @app.delete("/api/items/{identifier}/leaves/{leaf}/qa-notes")
+    def clear_qa_notes(identifier: str, leaf: int, code: str | None = None, op: dict = Depends(current_agent)):
+        return station.clear_qa_notes(identifier, leaf, code=code)
 
     return app

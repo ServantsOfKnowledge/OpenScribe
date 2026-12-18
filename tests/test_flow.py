@@ -89,7 +89,7 @@ def test_full_flow_builds_preimage_package(client, tmp_path):
 
     pushed = client.post(f"{base}/push").json()
     assert pushed["submitted"] is False  # Repub client is not connected yet
-    assert (tmp_path / "outbox" / ITEM["identifier"] / f"{ITEM['identifier']}_preimage.zip").exists()
+    assert (tmp_path / "scribe_books" / ITEM["identifier"] / f"{ITEM['identifier']}_preimage.zip").exists()
     assert client.get(base).json()["state"] == "upload_queued"
     log = (tmp_path / "items" / ITEM["identifier"] / "status_history.log").read_text().splitlines()
     assert log[-1].endswith(",upload_queued")
@@ -139,3 +139,971 @@ def test_thumbnail_and_config(client):
     assert client.get("/").status_code == 200
     assert client.get("/assets/sok-logo.png").headers["content-type"] == "image/png"
     assert client.get("/assets/InterVariable.woff2").status_code == 200
+
+
+def test_delete_spread_and_insert_renumbers_and_packages(tmp_path):
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=3)  # leaves 0,1 | 2,3 | 4,5
+    ins = client.post(f"{base}/shoot-insert").json()
+    assert ins["leaf_number"] == 6
+
+    # Delete middle spread by targeting right leaf (3 -> removes 2 and 3)
+    res = client.delete(f"{base}/leaves/3?spread=true")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["deleted"] == [2, 3]
+    leaves = body["item"]["leaves"]
+    assert [l["leaf_number"] for l in leaves] == [0, 1, 2, 3, 4]
+    assert [l["side"] for l in leaves] == ["left", "right", "left", "right", "insert"]
+    assert [l["orig_file_name"] for l in leaves] == ["0000.jpg", "0001.jpg", "0002.jpg", "0003.jpg", "0004.jpg"]
+
+    # Delete standalone insert leaf 4
+    res2 = client.delete(f"{base}/leaves/4?spread=false")
+    assert res2.status_code == 200
+    assert res2.json()["deleted"] == [4]
+    assert [l["leaf_number"] for l in res2.json()["item"]["leaves"]] == [0, 1, 2, 3]
+
+    # Finish + package succeeds cleanly after deleting spreads/inserts
+    assert client.post(f"{base}/finish").status_code == 200
+    pkg = client.post(f"{base}/package")
+    assert pkg.status_code == 200
+    assert pkg.json()["zip_files"] == 5  # 4 jp2 + scandata.json
+
+    # Reopen, delete spread in ready_for_packaging -> state drops below 4 leaves -> identifier_assigned
+    assert client.post(f"{base}/reopen").status_code == 200
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.get(base).json()["state"] == "ready_for_packaging"
+    res3 = client.delete(f"{base}/leaves/2?spread=true")
+    assert res3.status_code == 200
+    assert res3.json()["item"]["state"] == "scribing"
+    res4 = client.delete(f"{base}/leaves/0?spread=true")
+    assert res4.status_code == 200
+    assert res4.json()["item"]["state"] == "identifier_assigned"
+    assert res4.json()["item"]["leaves"] == []
+
+
+def test_delete_single_side_insert_and_batch_leaves(tmp_path):
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=3)  # 0(L), 1(R) | 2(L), 3(R) | 4(L), 5(R)
+    ins = client.post(f"{base}/shoot-insert").json()  # 6(I)
+    assert ins["leaf_number"] == 6
+
+    # Delete ONLY the left page (leaf 2) of middle spread -> right page (3) becomes leaf 2
+    r_left = client.delete(f"{base}/leaves/2?spread=false")
+    assert r_left.status_code == 200
+    assert r_left.json()["deleted"] == [2]
+    assert [l["side"] for l in r_left.json()["item"]["leaves"]] == [
+        "left", "right", "right", "left", "right", "insert",
+    ]
+
+    # Delete ONLY the right page (now leaf 4) of the final spread -> leaves left leaf 3 intact
+    r_right = client.delete(f"{base}/leaves/4?spread=false")
+    assert r_right.status_code == 200
+    assert r_right.json()["deleted"] == [4]
+    assert [l["side"] for l in r_right.json()["item"]["leaves"]] == [
+        "left", "right", "right", "left", "insert",
+    ]
+
+    # Validation errors on batch delete
+    assert client.post(f"{base}/leaves/delete", json={"leaves": []}).status_code == 422
+    assert client.post(f"{base}/leaves/delete", json={"leaves": [99]}).status_code == 404
+
+    # Add another spread (leaves 5,6) and delete a mix of single right + insert in one batch
+    assert client.post(f"{base}/shoot").status_code == 200  # 5(L), 6(R)
+    r_batch = client.post(f"{base}/leaves/delete", json={"leaves": [2, 4]})
+    assert r_batch.status_code == 200
+    assert r_batch.json()["deleted"] == [2, 4]
+    rem = r_batch.json()["item"]["leaves"]
+    assert [l["leaf_number"] for l in rem] == [0, 1, 2, 3, 4]
+    assert [l["side"] for l in rem] == ["left", "right", "left", "left", "right"]
+
+    # Finish & package succeed cleanly after single-side and batch deletions
+    assert client.post(f"{base}/finish").status_code == 200
+    pkg = client.post(f"{base}/package")
+    assert pkg.status_code == 200
+    assert pkg.json()["zip_files"] == 6  # 5 jp2 + scandata.json
+
+
+def test_process_leaf_skew_crop_straighten_and_reset(tmp_path):
+    import io
+    from PIL import Image, ImageDraw
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=2)
+
+    # Plant a clearly skewed bright rectangle on dark background into leaf 2 (rotated 90 in storage)
+    raw_path = client.app.state.station.item_dir(ITEM["identifier"]) / "capture" / "0002.jpg"
+    im = Image.new("RGB", (600, 900), (10, 10, 10))
+    d = ImageDraw.Draw(im)
+    d.rectangle([100, 120, 500, 780], fill=(240, 240, 240))
+    tilted = im.rotate(3.5, fillcolor=(10, 10, 10)).rotate(90, expand=True)  # inverse of rotate_degree=90 -> upright after rotate_degree=90
+    buf = io.BytesIO()
+    tilted.save(buf, "JPEG", quality=95)
+    raw_path.write_bytes(buf.getvalue())
+
+    # 1. Auto straighten (deskew) detects and corrects skew & saves original backup
+    res_skew = client.post(f"{base}/leaves/2/process", json={"action": "auto_deskew"})
+    assert res_skew.status_code == 200
+    body = res_skew.json()
+    assert body["changed"] is True
+    assert abs(body["angle_applied"]) > 0.5
+    assert body["item"]["leaves"][2]["has_original"] is True
+
+    # 2. Manual crop box [0.1, 0.1, 0.9, 0.9] trims upright 600x900 to ~480x720
+    orig_upright = Image.open(io.BytesIO(client.get(f"{base}/leaves/2/image").content)).size
+    res_crop = client.post(f"{base}/leaves/2/process", json={"action": "crop", "crop_box": [0.1, 0.1, 0.9, 0.9]})
+    assert res_crop.status_code == 200 and res_crop.json()["changed"] is True
+    new_upright = Image.open(io.BytesIO(client.get(f"{base}/leaves/2/image").content)).size
+    assert new_upright[0] < orig_upright[0] and new_upright[1] < orig_upright[1]
+
+    # 3. Manual skew +2.0 deg
+    res_man = client.post(f"{base}/leaves/2/process", json={"action": "skew", "angle": 2.0})
+    assert res_man.status_code == 200 and res_man.json()["angle_applied"] == 2.0
+
+    # 4. Reset restores exact original dimensions and clears has_original
+    res_rst = client.post(f"{base}/leaves/2/process", json={"action": "reset"})
+    assert res_rst.status_code == 200 and res_rst.json()["item"]["leaves"][2]["has_original"] is False
+    restored_upright = Image.open(io.BytesIO(client.get(f"{base}/leaves/2/image").content)).size
+    assert restored_upright == orig_upright
+
+
+def test_blur_detection_and_laser_crop(tmp_path):
+    import io
+    from PIL import Image, ImageDraw, ImageFilter
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=2)
+
+    # Crisp simulated leaves have high sharpness score and are not blurry
+    item_data = client.get(base).json()
+    assert all(l["blur_score"] > 60 and not l["blurry"] for l in item_data["leaves"])
+
+    # Replace leaf 2 with a blurry image -> blurry=True + QC warning
+    cap_path = client.app.state.station.item_dir(ITEM["identifier"]) / "capture" / "0002.jpg"
+    im = Image.new("RGB", (600, 900), (200, 200, 200))
+    ImageDraw.Draw(im).rectangle([120, 140, 480, 760], fill=(20, 20, 20))
+    im = im.filter(ImageFilter.GaussianBlur(radius=14))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95)
+    cap_path.write_bytes(buf.getvalue())
+    # Force recompute via skew=0.1 -> actually skew=0.2 changes pixels and updates blur_score
+    client.post(f"{base}/leaves/2/process", json={"action": "skew", "angle": 0.2})
+    after = client.get(base).json()
+    assert after["leaves"][2]["blurry"] is True
+    assert any("Blurry image on leaf 2" in w for w in after["qc"]["warnings"])
+
+    # Laser guide API toggle & coordinates
+    las = client.post("/api/station/laser", json={"enabled": True, "color": "red", "left_x": 0.12, "right_x": 0.88})
+    assert las.status_code == 200
+    lg = las.json()["laser_guide"]
+    assert lg["enabled"] is True and lg["left_x"] == 0.12 and lg["right_x"] == 0.88
+
+    # Projected red laser lines on upright leaf 3 -> auto_crop_laser detects and trims outside margins
+    cap3 = client.app.state.station.item_dir(ITEM["identifier"]) / "capture" / "0003.jpg"
+    laser_im = Image.new("RGB", (600, 900), (245, 245, 240))
+    d3 = ImageDraw.Draw(laser_im)
+    d3.line([(70, 0), (70, 899)], fill=(255, 0, 0), width=5)
+    d3.line([(530, 0), (530, 899)], fill=(255, 0, 0), width=5)
+    d3.line([(0, 60), (599, 60)], fill=(255, 0, 0), width=5)
+    d3.line([(0, 840), (599, 840)], fill=(255, 0, 0), width=5)
+    raw3 = laser_im.rotate(90, expand=True)  # rotate_degree=90 -> upright is 600x900
+    b3 = io.BytesIO()
+    raw3.save(b3, "JPEG", quality=98)
+    cap3.write_bytes(b3.getvalue())
+
+    crop_res = client.post(f"{base}/leaves/3/process", json={"action": "auto_crop_laser"})
+    assert crop_res.status_code == 200, crop_res.text
+    assert crop_res.json()["changed"] is True
+    cropped_sz = Image.open(io.BytesIO(client.get(f"{base}/leaves/3/image").content)).size
+    assert 420 <= cropped_sz[0] <= 470 and 740 <= cropped_sz[1] <= 790
+
+
+def test_archival_scale_optics_exif_and_color_card_calibration(tmp_path):
+    import io
+    from PIL import Image
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=1)
+
+    # Every leaf includes upright pixel dimensions and book defaults to cm scale unit
+    item = client.get(base).json()
+    assert item["scale_unit"] == "cm"
+    assert item["scale_ppi"] == 0
+    assert item["leaves"][0]["width"] > 0 and item["leaves"][0]["height"] > 0
+
+    # Write a JPEG with Canon M50m2 + 50mm focal length EXIF tags into leaf 0
+    cap0 = client.app.state.station.item_dir(ITEM["identifier"]) / "capture" / "0000.jpg"
+    im = Image.new("RGB", (6000, 4000), (240, 240, 235))
+    exif = Image.Exif()
+    exif[272] = "Canon EOS M50m2"
+    exif[37386] = (50, 1)
+    exif[41989] = 80
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=90, exif=exif)
+    cap0.write_bytes(buf.getvalue())
+
+    opt_res = client.get(f"{base}/leaves/0/optics")
+    assert opt_res.status_code == 200, opt_res.text
+    opt = opt_res.json()
+    assert opt["exif_model"] == "Canon EOS M50m2"
+    assert opt["exif_focal_length_mm"] == 50.0
+    assert opt["exif_sensor_width_mm"] == 22.3 or abs(opt["exif_sensor_width_mm"] - 22.5) <= 0.3
+    assert opt["estimated"]["ppi"] > 400  # 6000px across ~290mm FOV at 700mm distance
+
+    # Measure & calibrate from camera optics, saving optics to left camera & updating book PPI
+    cam_cal = client.post(f"{base}/calibrate-scale", json={
+        "mode": "camera",
+        "role": "left",
+        "leaf_number": 0,
+        "sensor_width_mm": 22.3,
+        "focal_length_mm": 50.0,
+        "working_distance_mm": 800.0,
+        "save_to_camera": True,
+        "apply_to_book_ppi": True,
+    })
+    assert cam_cal.status_code == 200, cam_cal.text
+    cbody = cam_cal.json()
+    assert cbody["item"]["scale_source"] == "camera"
+    expected_fov = 22.3 * ((800.0 - 50.0) / 50.0)  # 334.5 mm
+    expected_ppi = round((6000 / expected_fov) * 25.4, 2)
+    assert abs(cbody["item"]["scale_ppi"] - expected_ppi) < 0.2
+    assert cbody["item"]["ppi"] == round(expected_ppi)
+    assert client.get("/api/station").json()["settings"]["cameras"]["left"]["working_distance_mm"] == 800.0
+
+    # Calibrate from 2-point Color Card reference (e.g. 279.4 mm card spanning 2200 px)
+    ref_cal = client.post(f"{base}/calibrate-scale", json={
+        "mode": "reference",
+        "pixel_distance": 2200,
+        "real_mm": 279.4,
+    })
+    assert ref_cal.status_code == 200
+    assert ref_cal.json()["item"]["scale_source"] == "card"
+    assert abs(ref_cal.json()["item"]["scale_ppi"] - 200.0) < 0.1
+
+    # Switch unit to inches, manual adjust, then reset
+    u_res = client.post(f"{base}/calibrate-scale", json={"mode": "unit", "scale_unit": "in"})
+    assert u_res.status_code == 200 and u_res.json()["item"]["scale_unit"] == "in"
+    m_res = client.post(f"{base}/calibrate-scale", json={"mode": "manual", "scale_ppi": 355.5})
+    assert m_res.status_code == 200 and m_res.json()["item"]["scale_ppi"] == 355.5
+    r_res = client.post(f"{base}/calibrate-scale", json={"mode": "reset"})
+    assert r_res.status_code == 200 and r_res.json()["item"]["scale_ppi"] == 0.0
+
+
+def test_auto_crop_trims_unwanted_dark_edges_and_suggest_crop(tmp_path):
+    import io
+    from PIL import Image, ImageDraw
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=2)
+
+    # Plant an asymmetric cream page inside a dark felt cradle border + stray bright speck on border
+    cap2 = client.app.state.station.item_dir(ITEM["identifier"]) / "capture" / "0002.jpg"
+    im = Image.new("RGB", (600, 900), (35, 28, 30))
+    d = ImageDraw.Draw(im)
+    d.rectangle([75, 45, 560, 865], fill=(242, 236, 220))  # asymmetric margins: 75 left, 40 right, 45 top, 35 bottom
+    d.rectangle([8, 8, 13, 13], fill=(250, 250, 250))  # stray glare speck on dark border
+    raw = im.rotate(-90, expand=True)  # rotate_degree=-90 -> upright is 600x900
+    buf = io.BytesIO()
+    raw.save(buf, "JPEG", quality=95)
+    cap2.write_bytes(buf.getvalue())
+
+    sug = client.get(f"{base}/leaves/2/suggest-crop")
+    assert sug.status_code == 200
+    sbody = sug.json()
+    assert sbody["detected"] is True
+    x0, y0, x1, y1 = sbody["crop_box"]
+    assert 0.11 <= x0 <= 0.15 and 0.04 <= y0 <= 0.08
+    assert 0.90 <= x1 <= 0.95 and 0.94 <= y1 <= 0.98
+
+    res = client.post(f"{base}/leaves/2/process", json={"action": "auto_crop"})
+    assert res.status_code == 200
+    assert res.json()["changed"] is True
+    cropped = Image.open(io.BytesIO(client.get(f"{base}/leaves/2/image").content))
+    cw, ch = cropped.size
+    assert 470 <= cw <= 495 and 800 <= ch <= 830
+    # Verify outer edges of cropped page are paper (bright), not dark border felt
+    assert cropped.getpixel((5, ch // 2))[0] > 180
+    assert cropped.getpixel((cw - 6, ch // 2))[0] > 180
+
+
+def test_on_the_fly_crop_preserves_raw_and_automated_qa_notes(tmp_path):
+    import io
+    from PIL import Image
+    client = signed_in_client(tmp_path)
+
+    # Enable on-the-fly crop & deskew via operator pipeline toggle
+    tog = client.post("/api/station/capture-pipeline", json={
+        "auto_crop_on_capture": True,
+        "auto_deskew_on_capture": True,
+        "auto_qa": True,
+    })
+    assert tog.status_code == 200
+    assert tog.json()["auto_crop_on_capture"] is True
+
+    base = capture_book(client, spreads=2)
+    item = client.get(base).json()
+
+    # Leaf 0 (Color Card) is kept uncropped; leaves 1..3 are auto-cropped on the fly while raw/ stays full size
+    leaf0, leaf2 = item["leaves"][0], item["leaves"][2]
+    assert leaf0["has_raw"] is True
+    assert leaf2["has_raw"] is True and leaf2["has_original"] is True
+    assert leaf2["raw_width"] > leaf2["width"] and leaf2["raw_height"] > leaf2["height"]
+    assert leaf2["raw_bytes"] > 0 and leaf2["cap_bytes"] > 0
+    assert client.get("/api/config").json()["jp2_ratio"] > 0
+    raw2 = Image.open(io.BytesIO(client.get(f"{base}/leaves/2/raw").content))
+    proc2 = Image.open(io.BytesIO(client.get(f"{base}/leaves/2/image").content))
+    assert raw2.size[0] > proc2.size[0] and raw2.size[1] > proc2.size[1]
+    assert any(n["code"] == "auto_processed" and n["source"] == "system" and "cropped" in n["note"]
+               for n in leaf2["qa_notes"])
+    # Cropped spread must NOT trigger camera resolution mismatch warnings
+    assert not any("camera image sizes differ" in w for w in item["qc"]["warnings"])
+
+    # Add & dismiss operator QA note on leaf 2
+    added = client.post(f"{base}/leaves/2/qa-notes", json={"note": "Crease in bottom margin", "severity": "warn"})
+    assert added.status_code == 200
+    assert any(n["note"] == "Crease in bottom margin" and n["source"] == "operator"
+               for n in added.json()["leaves"][2]["qa_notes"])
+    assert any("Crease in bottom margin" in w for w in added.json()["qc"]["warnings"])
+
+    cleared = client.delete(f"{base}/leaves/2/qa-notes?code=manual")
+    assert cleared.status_code == 200
+    assert not any(n["code"] == "manual" for n in cleared.json()["leaves"][2]["qa_notes"])
+
+    # Package + local push preserves BOTH processed preimage.zip AND raw/ folder under scribe_books
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+    pushed = client.post(f"{base}/push")
+    assert pushed.status_code == 200
+    staged_dir = tmp_path / "scribe_books" / ITEM["identifier"]
+    assert (staged_dir / f"{ITEM['identifier']}_preimage.zip").exists()
+    assert (staged_dir / "raw" / "0002.jpg").exists()
+
+
+def test_pwa_manifest_service_worker_and_desktop_launcher(tmp_path):
+    from openscribe.__main__ import create_desktop_shortcut
+    client = signed_in_client(tmp_path)
+
+    man = client.get("/manifest.webmanifest")
+    assert man.status_code == 200
+    assert man.json()["display"] == "standalone"
+    assert any(ic["sizes"] == "512x512" for ic in man.json()["icons"])
+
+    sw = client.get("/sw.js")
+    assert sw.status_code == 200 and sw.headers.get("service-worker-allowed") == "/"
+    assert client.get("/assets/sok-logo-192.png").status_code == 200
+    assert client.get("/assets/sok-logo-512.png").status_code == 200
+
+    html = client.get("/").text
+    assert 'rel="manifest"' in html and "thumbUrl" not in html
+
+    mac_app = create_desktop_shortcut(tmp_path / "mac", platform_name="darwin")
+    assert (mac_app / "Contents" / "Info.plist").exists()
+    assert (mac_app / "Contents" / "MacOS" / "OpenScribe").exists()
+    linux_desktop = create_desktop_shortcut(tmp_path / "linux", platform_name="linux")
+    assert linux_desktop.exists() and "openscribe app" in linux_desktop.read_text()
+
+
+def test_scanning_modes_book_folio_and_combined(tmp_path):
+    client = signed_in_client(tmp_path)
+
+    # 1. Book only (2 cameras): shoot spread works, insert is blocked
+    assert client.put("/api/station", json={"scan_mode": "book"}).status_code == 200
+    assert client.get("/api/config").json()["active_roles"] == ["left", "right"]
+    assert client.post("/api/items", json={"identifier": "sok.mode.book", "title": "Book Only"}).status_code == 201
+    assert client.post("/api/items/sok.mode.book/shoot").status_code == 200
+    assert client.post("/api/items/sok.mode.book/shoot-insert").status_code == 409
+
+    # 2. Folio alone (1 camera): shoot spread is blocked, single-camera folio shots work from leaf 0 + finish/package
+    assert client.post("/api/items", json={"identifier": "sok.mode.folio", "title": "Folio Only", "scan_mode": "folio"}).status_code == 201
+    fbase = "/api/items/sok.mode.folio"
+    assert client.post(f"{fbase}/shoot").status_code == 409
+    r0 = client.post(f"{fbase}/shoot-insert")
+    assert r0.status_code == 200 and r0.json()["page_type"] == "Color Card" and r0.json()["side"] == "insert"
+    r1 = client.post(f"{fbase}/shoot-insert")
+    assert r1.status_code == 200 and r1.json()["page_type"] == "Normal"
+    r2 = client.post(f"{fbase}/shoot-insert")
+    assert r2.status_code == 200
+    assert client.post(f"{fbase}/finish").status_code == 200
+    assert client.post(f"{fbase}/package").status_code == 200
+    assert client.get(fbase).json()["leaves"][-1]["page_type"] == "Color Card"
+
+    # 3. Book + Folio (2 + 1 cameras)
+    assert client.post("/api/station/capture-pipeline", json={"scan_mode": "book_folio"}).status_code == 200
+    assert client.post("/api/items", json={"identifier": "sok.mode.both", "title": "Both"}).status_code == 201
+    assert client.post("/api/items/sok.mode.both/shoot").status_code == 200
+    assert client.post("/api/items/sok.mode.both/shoot-insert").status_code == 200
+
+    # Folio mode on station ignores Left vs Right backend difference
+    st = client.get("/api/station").json()["settings"]
+    st["scan_mode"] = "folio"
+    st["cameras"]["right"] = {"backend": "v4l2", "port": "0", "rotation": 90, "ptp_ip": False, "http_auth": None}
+    assert client.put("/api/station", json=st).status_code == 200
+    assert client.get("/api/config").json()["camera_parity"]["ok"] is True
+
+
+def test_detect_and_document_book_physical_size(tmp_path):
+    import io, json, zipfile
+    from xml.etree import ElementTree as ET
+    from PIL import Image, ImageDraw
+
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=2)
+
+    # Plant an upright A5-proportioned page (1480 x 2100 px) inside a dark felt cradle on leaves 2 and 3
+    # At 254 PPI (10 px/mm), 1480 x 2100 px == exact 148.0 x 210.0 mm (14.8 x 21.0 cm, A5)
+    for ln in (2, 3):
+        cap = client.app.state.station.item_dir(ITEM["identifier"]) / "capture" / f"{ln:04d}.jpg"
+        im = Image.new("RGB", (1800, 2400), (32, 28, 30))
+        ImageDraw.Draw(im).rectangle([160, 150, 1640, 2250], fill=(242, 236, 222))
+        rot_back = 90 if ln == 2 else -90  # invert -90 / +90 camera orientation -> upright 1800x2400
+        raw = im.rotate(rot_back, expand=True)
+        buf = io.BytesIO()
+        raw.save(buf, "JPEG", quality=92)
+        cap.write_bytes(buf.getvalue())
+
+    # Calibrate scale to 254 PPI (10.0 px/mm) -> auto-detects book physical dimensions
+    cal = client.post(f"{base}/calibrate-scale", json={"mode": "manual", "scale_ppi": 254.0})
+    assert cal.status_code == 200, cal.text
+    bsize = cal.json()["item"]["book_size"]
+    assert bsize is not None
+    assert 144.0 <= bsize["width_mm"] <= 152.0 and 206.0 <= bsize["height_mm"] <= 214.0
+    assert bsize["format"] == "A5"
+
+    # Explicit /detect-size also works and manual override persists
+    assert client.post(f"{base}/detect-size", json={}).status_code == 200
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+
+    pkg = client.app.state.station.item_dir(ITEM["identifier"]) / "package"
+    with zipfile.ZipFile(pkg / f"{ITEM['identifier']}_preimage.zip") as zf:
+        sc = json.loads(zf.read("scandata.json"))
+    assert sc["bookData"]["calibratedPpi"] == 254.0
+    assert sc["bookData"]["bookFormat"] == "A5"
+    assert "A5" in sc["bookData"]["bookSize"]
+    assert 144.0 <= sc["bookData"]["bookWidthMm"] <= 152.0
+    assert 206.0 <= sc["bookData"]["bookHeightMm"] <= 214.0
+
+    meta = ET.parse(pkg / f"{ITEM['identifier']}_meta.xml").getroot()
+    assert meta.findtext("book_format") == "A5"
+    assert "A5" in (meta.findtext("book_size") or "")
+    assert meta.findtext("dimensions") is not None and "cm" in meta.findtext("dimensions")
+    assert meta.findtext("dimensions_in") is not None and "in" in meta.findtext("dimensions_in")
+    assert meta.findtext("dimensions_mm") is not None and "mm" in meta.findtext("dimensions_mm")
+
+
+def test_calibrate_scale_from_known_inch_book_size(tmp_path):
+    client = signed_in_client(tmp_path)
+    assert client.post("/api/station/capture-pipeline", json={"auto_crop_on_capture": True}).status_code == 200
+    base = capture_book(client, spreads=2)
+
+    # Known 5.5 x 8.5 inch book size calibrates scale PPI & saves exact inches/cm/mm dimensions
+    res = client.post(f"{base}/calibrate-scale", json={
+        "mode": "book_size",
+        "width": 5.5,
+        "height": 8.5,
+        "size_unit": "in",
+        "leaf_number": 2,
+    })
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["measurement"]["ppi"] > 0
+    bsize = body["item"]["book_size"]
+    assert bsize["width_in"] == 5.5 and bsize["height_in"] == 8.5
+    assert 139.0 <= bsize["width_mm"] <= 140.0 and 215.0 <= bsize["height_mm"] <= 216.5
+    assert "Half-Letter" in bsize["format"]
+
+    # Also test reference calibration in inches
+    ref_in = client.post(f"{base}/calibrate-scale", json={
+        "mode": "reference",
+        "pixel_distance": 1650,
+        "real_length": 5.5,
+        "length_unit": "in",
+    })
+    assert ref_in.status_code == 200
+    assert ref_in.json()["measurement"]["ppi"] == 300.0
+
+
+def test_book_camera_and_insert_orientation_calibration(tmp_path):
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=1)  # shoots leaf 0 (left) and leaf 1 (right)
+    ins0 = client.post(f"{base}/shoot-insert")
+    assert ins0.status_code == 200 and ins0.json()["rotate_degree"] == 90
+
+    # Calibrate book camera orientations (including separate insert orientation) & apply to existing leaves
+    cal = client.post(f"{base}/calibrate-scale", json={
+        "mode": "orientation",
+        "rot_left": 180,
+        "rot_right": 0,
+        "rot_insert": -90,
+        "apply_to_existing": True,
+    })
+    assert cal.status_code == 200, cal.text
+    b = cal.json()["item"]
+    assert b["effective_rotations"] == {"left": 180, "right": 0, "insert": -90}
+    assert [l["rotate_degree"] for l in b["leaves"]] == [180, 0, -90]
+
+    # Newly shot spreads & inserts automatically stick to this book's calibrated orientations
+    spread2 = client.post(f"{base}/shoot")
+    assert spread2.status_code == 200
+    assert [l["rotate_degree"] for l in spread2.json()] == [180, 0]
+
+    ins1 = client.post(f"{base}/shoot-insert")
+    assert ins1.status_code == 200 and ins1.json()["rotate_degree"] == -90
+
+    # Station defaults remain untouched unless save_to_camera=True
+    st_cams = client.get("/api/station").json()["settings"]["cameras"]
+    assert st_cams["left"]["rotation"] == -90 and st_cams["right"]["rotation"] == 90 and st_cams["insert"]["rotation"] == 90
+
+
+def test_output_inspection_and_downloads(tmp_path):
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=2)
+
+    # Before packaging: live preview works for meta.xml and scandata.json
+    pre = client.get(f"{base}/output")
+    assert pre.status_code == 200
+    pb = pre.json()
+    assert pb["packaged"] is False and pb["meta_is_preview"] is True and pb["scandata_is_preview"] is True
+    assert "<identifier>" in pb["meta_xml"]
+    assert len(pb["scandata"]["pageData"]) == 4
+    assert client.get(f"{base}/output/download/zip").status_code == 404
+    assert client.get(f"{base}/output/download/meta").status_code == 200
+
+    # After packaging: real preimage.zip, meta.xml, scandata.json, and checksums.json are downloadable & inspected
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+    post = client.get(f"{base}/output").json()
+    assert post["packaged"] is True and post["meta_is_preview"] is False and post["scandata_is_preview"] is False
+    assert {f["kind"] for f in post["files"]} == {"zip", "meta", "checksums"}
+    assert len(post["zip_members"]) == 5  # 4 jp2 + scandata.json
+    assert client.get(f"{base}/output/download/zip").status_code == 200
+    assert client.get(f"{base}/output/download/checksums").status_code == 200
+    assert client.get(f"{base}/output/download/scandata").status_code == 200
+
+
+def test_station_calibration_startup_and_mode_switch(tmp_path):
+    client = signed_in_client(tmp_path)
+
+    # 1. Calibrate Book rig once at startup (before opening any book)
+    r_book = client.post("/api/station/calibrate", json={
+        "scan_mode": "book",
+        "mode": "manual",
+        "rot_left": 180,
+        "rot_right": 0,
+        "rot_insert": -90,
+        "scale_ppi": 410,
+        "scale_unit": "in",
+    })
+    assert r_book.status_code == 200, r_book.text
+    cal = r_book.json()["calibration"]
+    assert cal["book"]["rot_left"] == 180 and cal["book"]["rot_right"] == 0 and cal["book"]["scale_ppi"] == 410
+
+    cfg = client.get("/api/config").json()
+    assert cfg["calibration"]["book"]["scale_unit"] == "in"
+
+    # 2. New Book created in book_folio mode inherits the calibrated Book baseline
+    b1 = client.post("/api/items", json={
+        "identifier": "startup-cal-book",
+        "title": "Startup Calibrated Book",
+        "scan_mode": "book_folio",
+    })
+    assert b1.status_code == 201, b1.text
+    item1 = b1.json()
+    assert item1["rot_left"] == 180 and item1["rot_right"] == 0 and item1["rot_insert"] == -90
+    assert client.get("/api/items/startup-cal-book").json()["effective_rotations"] == {"left": 180, "right": 0, "insert": -90}
+    assert item1["scale_ppi"] == 410 and item1["scale_unit"] == "in"
+
+    # 3. Switch / calibrate Folio rig independently without disturbing Book calibration
+    r_folio = client.post("/api/station/calibrate", json={
+        "scan_mode": "folio",
+        "mode": "manual",
+        "rot_insert": 180,
+        "scale_ppi": 300,
+        "scale_unit": "cm",
+    })
+    assert r_folio.status_code == 200, r_folio.text
+    cal2 = r_folio.json()["calibration"]
+    assert cal2["folio"]["rot_insert"] == 180 and cal2["folio"]["scale_ppi"] == 300
+    assert cal2["book"]["rot_left"] == 180 and cal2["book"]["scale_ppi"] == 410
+
+    b2 = client.post("/api/items", json={
+        "identifier": "startup-cal-folio",
+        "title": "Startup Calibrated Folio",
+        "scan_mode": "folio",
+    })
+    assert b2.status_code == 201, b2.text
+    item2 = b2.json()
+    assert client.get("/api/items/startup-cal-folio").json()["effective_rotations"]["insert"] == 180
+    assert item2["scale_ppi"] == 300 and item2["scale_unit"] == "cm"
+
+    # 4. Book calibration with save_to_station=True persists back into station profile
+    r_save = client.post("/api/items/startup-cal-book/calibrate-scale", json={
+        "mode": "manual",
+        "scale_ppi": 425,
+        "scale_unit": "cm",
+        "rot_left": 90,
+        "rot_right": -90,
+        "rot_insert": 0,
+        "save_to_station": True,
+    })
+    assert r_save.status_code == 200, r_save.text
+    assert r_save.json()["calibration"]["book"]["scale_ppi"] == 425
+    assert r_save.json()["calibration"]["book"]["rot_left"] == 90
+
+    # 5. Resetting Folio calibration removes only folio profile
+    r_rst = client.post("/api/station/calibrate", json={"scan_mode": "folio", "mode": "reset"})
+    assert r_rst.status_code == 200
+    assert "folio" not in r_rst.json()["calibration"]
+    assert "book" in r_rst.json()["calibration"]
+
+
+def test_color_card_left_start_cover_right_and_image_verification(tmp_path):
+    import io
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Camera, Shot
+    from openscribe.cameras.simulated import SimulatedCamera
+
+    # 1. Book start always puts Color Card on Left and Cover on Right, even if auto_assert_first=False
+    client = signed_in_client(tmp_path, auto_assert_first=False)
+    assert client.post("/api/items", json={"identifier": "cc-order-book", "title": "Order Test"}).status_code == 201
+    base = "/api/items/cc-order-book"
+    sp0 = client.post(f"{base}/shoot").json()
+    assert [(l["leaf_number"], l["side"], l["page_type"]) for l in sp0] == [
+        (0, "left", "Color Card"),
+        (1, "right", "Cover"),
+    ]
+    assert not any(n.get("code") == "missing_color_card" for n in sp0[0]["qa_notes"])
+
+    # 2. Switching Cover (right leaf 1) to Color Card is flagged as missing_color_card & blocks finish
+    patched = client.patch(f"{base}/leaves/1", json={"page_type": "Color Card"}).json()
+    assert any(n.get("code") == "missing_color_card" for n in patched["qa_notes"])
+    assert client.post(f"{base}/shoot").status_code == 200  # second spread
+    bad_finish = client.post(f"{base}/finish")
+    assert bad_finish.status_code == 409 and "Cover" in bad_finish.json()["detail"]
+
+    # Restore Leaf 1 back to Cover -> missing_color_card clears and finish passes
+    restored = client.patch(f"{base}/leaves/1", json={"page_type": "Cover"}).json()
+    assert not any(n.get("code") == "missing_color_card" for n in restored["qa_notes"])
+    assert client.post(f"{base}/finish").status_code == 200
+
+    # 3. Single-side deletion of Left Leaf 0 makes Leaf 0 a Right-side leaf -> qc blocks finish
+    assert client.post(f"{base}/reopen").status_code == 200
+    assert client.delete(f"{base}/leaves/0?spread=false").status_code == 200
+    err_side = client.post(f"{base}/finish")
+    assert err_side.status_code == 409 and "left side" in err_side.json()["detail"].lower()
+
+    # 4. Real-camera Color Card shot without actual multi-patch Color Card blocks finish until fixed
+    class FakeRealCam(Camera):
+        def __init__(self, role: str, send_card: bool = False):
+            super().__init__(role)
+            self.send_card = send_card
+
+        def status(self):
+            return {"role": self.role, "model": "Canon EOS", "port": "usb:001", "ok": True, "detail": ""}
+
+        def capture(self, scene=None):
+            if self.send_card:
+                return SimulatedCamera(self.role).capture("color_card")
+            im = Image.new("RGB", (900, 600), (235, 228, 208))
+            d = ImageDraw.Draw(im)
+            d.rectangle((80, 60, 820, 540), outline=(40, 40, 40), width=4)
+            d.text((120, 120), "Printed cover page only", fill=(30, 30, 30))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=92)
+            return Shot(self.role, buf.getvalue(), 0.02, "IMG_0001.JPG")
+
+    svc = client.app.state.station
+    svc.rig.cameras["left"] = FakeRealCam("left", send_card=False)
+    svc.rig.cameras["right"] = SimulatedCamera("right")
+    assert client.post("/api/items", json={"identifier": "cc-real-book", "title": "Real Cam Test"}).status_code == 201
+    rbase = "/api/items/cc-real-book"
+    rsp0 = client.post(f"{rbase}/shoot").json()
+    assert any(n.get("code") == "missing_color_card" for n in rsp0[0]["qa_notes"])
+    assert client.post(f"{rbase}/shoot").status_code == 200
+    blocked = client.post(f"{rbase}/finish")
+    assert blocked.status_code == 409 and "Color Card" in blocked.json()["detail"]
+
+    # Place real Color Card and retake Leaf 0 -> clears error and finish succeeds
+    svc.rig.cameras["left"] = FakeRealCam("left", send_card=True)
+    ret = client.post(f"{rbase}/leaves/0/retake").json()
+    assert not any(n.get("code") == "missing_color_card" for n in ret["qa_notes"])
+    assert client.post(f"{rbase}/finish").status_code == 200
+
+
+def test_self_qa_lighting_overexposure_and_lamp_imbalance(tmp_path):
+    import io, numpy as np
+    from PIL import Image
+    from openscribe.cameras.base import Camera, Shot
+    from openscribe.cameras.simulated import SimulatedCamera
+
+    class StaticCam(Camera):
+        def __init__(self, role: str, img_bytes: bytes):
+            super().__init__(role)
+            self._bytes = img_bytes
+
+        def status(self):
+            return {"role": self.role, "model": "StaticCam", "port": self.role, "ok": True, "detail": ""}
+
+        def capture(self, scene=None):
+            return Shot(self.role, self._bytes, 0.01, f"{self.role.upper()}_01.JPG")
+
+    def encode_rgb(arr):
+        buf = io.BytesIO()
+        Image.fromarray(arr.astype(np.uint8), "RGB").save(buf, "JPEG", quality=92)
+        return buf.getvalue()
+
+    client = signed_in_client(tmp_path)
+    assert client.post("/api/items", json={"identifier": "lighting-qa-book", "title": "Lighting QA"}).status_code == 201
+    base = "/api/items/lighting-qa-book"
+    assert client.post(f"{base}/shoot").status_code == 200  # valid Color Card + Cover start
+
+    # Left: unevenly lit + dark blurry gradient (70 on left half, 200 on right half)
+    grad = np.full((600, 800, 3), 70, dtype=np.uint8)
+    grad[:, 400:, :] = 200
+    # Right: heavily overexposed highlights (>35% >= 250) + brighter than Left
+    bright = np.full((600, 800, 3), 255, dtype=np.uint8)
+    bright[100:400, 100:400, :] = 120
+
+    svc = client.app.state.station
+    svc.rig.cameras["left"] = StaticCam("left", encode_rgb(grad))
+    svc.rig.cameras["right"] = StaticCam("right", encode_rgb(bright))
+    sp1 = client.post(f"{base}/shoot").json()
+    l_codes = {n["code"] for n in sp1[0]["qa_notes"]}
+    r_codes = {n["code"] for n in sp1[1]["qa_notes"]}
+    all_codes = l_codes | r_codes
+    assert "blurry" in all_codes
+    assert "uneven_lighting" in all_codes
+    assert "overexposed" in r_codes
+    assert "lamp_imbalance" in all_codes
+
+    # Test specular glare hotspot on a medium-toned page (1 quadrant blown >=252)
+    glare = np.full((600, 800, 3), 130, dtype=np.uint8)
+    glare[60:280, 60:380, :] = 255
+    glare[400:500, 400:650, :] = 90
+    svc.rig.cameras["left"] = StaticCam("left", encode_rgb(glare))
+    svc.rig.cameras["right"] = SimulatedCamera("right")
+    sp2 = client.post(f"{base}/shoot").json()
+    assert any(n["code"] == "glare_hotspot" for n in sp2[0]["qa_notes"])
+
+
+def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
+    import io, shutil, gzip, pymupdf
+    from PIL import Image, ImageDraw, ImageFont
+    from openscribe.cameras.base import Camera, Shot
+    from openscribe.cameras.simulated import SimulatedCamera
+
+    if not shutil.which("tesseract"):
+        return
+
+    def text_page_jpeg(text: str) -> bytes:
+        im = Image.new("RGB", (1200, 1600), (245, 242, 232))
+        d = ImageDraw.Draw(im)
+        font = ImageFont.load_default(size=48)
+        d.text((120, 300), text, fill=(20, 20, 20), font=font)
+        # Rotate CCW so OpenScribe's default +90/-90 displays it upright
+        buf = io.BytesIO()
+        im.rotate(-90, expand=True).save(buf, "JPEG", quality=92)
+        return buf.getvalue()
+
+    class ReaderCam(Camera):
+        def __init__(self, role: str, txt: str):
+            super().__init__(role)
+            self.txt = txt
+
+        def status(self):
+            return {"role": self.role, "model": "ReaderCam", "port": self.role, "ok": True, "detail": ""}
+
+        def capture(self, scene=None):
+            if scene == "color_card":
+                return SimulatedCamera(self.role).capture("color_card")
+            return Shot(self.role, text_page_jpeg(self.txt), 0.01, "IMG_TXT.JPG")
+
+    client = signed_in_client(tmp_path, generate_pdf_ocr=True, background_ocr=False, ocr_language="eng")
+    assert client.post("/api/items", json={"identifier": "ocr-pdf-book", "title": "Searchable OCR Book"}).status_code == 201
+    base = "/api/items/ocr-pdf-book"
+    svc = client.app.state.station
+    svc.rig.cameras["left"] = ReaderCam("left", "OpenScribe Left")
+    svc.rig.cameras["right"] = ReaderCam("right", "Archival Heritage")
+    # Force 0 deg rotation so text_page_jpeg doesn't need inverse match; simpler: override rotation cleanly
+    assert client.post(f"{base}/shoot").status_code == 200
+    # Adjust page text shot with explicit 90 deg right upright rotation
+    svc.store.set_book_rotations(svc._item("ocr-pdf-book")["id"], rot_left=0, rot_right=0, rot_insert=0)
+    # Re-bake upright unrotated text pages
+    im_raw = Image.new("RGB", (1200, 1600), (245, 242, 232))
+    d = ImageDraw.Draw(im_raw)
+    d.text((120, 300), "ServantsOfKnowledge", fill=(20, 20, 20), font=ImageFont.load_default(size=48))
+    b = io.BytesIO()
+    im_raw.save(b, "JPEG", quality=92)
+    raw_bytes = b.getvalue()
+    svc.rig.cameras["left"] = type(svc.rig.cameras["left"])("left", "Servants")
+    svc.rig.cameras["left"].capture = lambda scene=None: (
+        SimulatedCamera("left").capture("color_card") if scene == "color_card"
+        else Shot("left", raw_bytes, 0.01, "IMG_OCR_L.JPG")
+    )
+    svc.rig.cameras["right"].capture = lambda scene=None: Shot("right", raw_bytes, 0.01, "IMG_OCR_R.JPG")
+    assert client.post(f"{base}/shoot").status_code == 200
+
+    assert client.post(f"{base}/finish").status_code == 200
+    pkg = client.post(f"{base}/package")
+    assert pkg.status_code == 200, pkg.text
+    assert pkg.json()["ocr_pdf"]["pages"] == 4
+
+    out = client.get(f"{base}/output").json()
+    kinds = {f["kind"] for f in out["files"]}
+    assert {"zip", "meta", "checksums", "pdf", "hocr", "hocr_gz", "txt"} <= kinds
+    assert "ServantsOfKnowledge" in out["djvu_txt_preview"]
+
+    pdf_res = client.get(f"{base}/output/download/pdf")
+    assert pdf_res.status_code == 200 and pdf_res.headers["content-type"] == "application/pdf"
+    doc = pymupdf.open(stream=pdf_res.content, filetype="pdf")
+    assert len(doc) == 4
+    extracted = "\n".join(pg.get_text() for pg in doc)
+    assert "ServantsOfKnowledge" in extracted
+
+    hocr_gz = client.get(f"{base}/output/download/hocr_gz")
+    assert hocr_gz.status_code == 200
+    assert b"ocr_page" in gzip.decompress(hocr_gz.content)
+
+
+def test_insert_after_spread_and_recapture_spread(tmp_path):
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=3)  # 0,1 | 2,3 | 4,5
+
+    before_4_file = client.get(f"{base}").json()["leaves"][4]["camera_file"]
+
+    # 1. Insert a new spread cleanly after Spread 1 (leaf 2/3) -> lands at 4,5 and shifts old 4,5 -> 6,7
+    ins_sp = client.post(f"{base}/shoot", json={"after_leaf": 2})
+    assert ins_sp.status_code == 200, ins_sp.text
+    inserted = ins_sp.json()
+    assert [l["leaf_number"] for l in inserted] == [4, 5]
+    leaves = client.get(base).json()["leaves"]
+    assert [l["leaf_number"] for l in leaves] == list(range(8))
+    assert [l["orig_file_name"] for l in leaves] == [f"{n:04d}.jpg" for n in range(8)]
+    assert [l["side"] for l in leaves] == ["left", "right"] * 4
+    assert leaves[6]["camera_file"] == before_4_file  # old leaf 4 moved cleanly to leaf 6
+
+    # 2. Recapture Spread 2 (leaves 2 & 3) in place without disturbing surrounding leaves
+    recap = client.post(f"{base}/leaves/2/retake-spread")
+    assert recap.status_code == 200, recap.text
+    rec_leaves = recap.json()
+    assert [l["leaf_number"] for l in rec_leaves] == [2, 3]
+    assert [l["retakes"] for l in rec_leaves] == [1, 1]
+
+    # 3. Insert an insert/folio leaf after Spread 2 (leaf 3) -> lands at 4, shifting old 4..7 -> 5..8
+    ins_one = client.post(f"{base}/shoot-insert", json={"after_leaf": 3})
+    assert ins_one.status_code == 200, ins_one.text
+    assert ins_one.json()["leaf_number"] == 4 and ins_one.json()["side"] == "insert"
+    after_ins = client.get(base).json()["leaves"]
+    assert [l["leaf_number"] for l in after_ins] == list(range(9))
+    assert after_ins[4]["side"] == "insert" and after_ins[5]["side"] == "left" and after_ins[8]["side"] == "right"
+
+    # 4. Finish & package cleanly after mid-book insertions and spread recapture
+    assert client.post(f"{base}/finish").status_code == 200
+    pkg = client.post(f"{base}/package")
+    assert pkg.status_code == 200
+    assert pkg.json()["zip_files"] == 10  # 9 jp2 + scandata.json
+
+
+def test_insert_page_spread_or_color_card(tmp_path):
+    client = signed_in_client(tmp_path, scan_mode="book")
+    base = capture_book(client, spreads=2)  # 0(L Card), 1(R Cover), 2(L), 3(R)
+
+    # 1. Insert a single Title page on right camera after Leaf 1 -> shifts old 2,3 -> 3,4
+    p_res = client.post(f"{base}/insert", json={"kind": "page", "side": "right", "page_type": "Title", "after_leaf": 1})
+    assert p_res.status_code == 200, p_res.text
+    p_added = p_res.json()
+    assert len(p_added) == 1 and p_added[0]["leaf_number"] == 2 and p_added[0]["side"] == "right" and p_added[0]["page_type"] == "Title"
+    assert len(client.get(base).json()["leaves"]) == 5
+
+    # 2. Insert a 2-page spread after Leaf 2 -> lands at 3,4 and shifts old 3,4 -> 5,6
+    s_res = client.post(f"{base}/insert", json={"kind": "spread", "after_leaf": 2})
+    assert s_res.status_code == 200, s_res.text
+    s_added = s_res.json()
+    assert [l["leaf_number"] for l in s_added] == [3, 4] and [l["side"] for l in s_added] == ["left", "right"]
+    assert len(client.get(base).json()["leaves"]) == 7
+
+    # 3. Delete opening Color Card (leaf 0), then insert Color Card back at book start (after_leaf=-1)
+    assert client.delete(f"{base}/leaves/0?spread=false").status_code == 200
+    c_res = client.post(f"{base}/insert", json={"kind": "color_card", "side": "left", "after_leaf": -1})
+    assert c_res.status_code == 200, c_res.text
+    c_leaf = c_res.json()[0]
+    assert c_leaf["leaf_number"] == 0 and c_leaf["side"] == "left" and c_leaf["page_type"] == "Color Card"
+    assert not any(n.get("code") == "missing_color_card" for n in c_leaf["qa_notes"])
+    assert client.post(f"{base}/finish").status_code == 200
+
+    # 4. Folio book blocks kind="spread" (409) and allows kind="page" & kind="color_card"
+    assert client.post("/api/items", json={"identifier": "ins-folio", "title": "Folio Insert", "scan_mode": "folio"}).status_code == 201
+    fbase = "/api/items/ins-folio"
+    assert client.post(f"{fbase}/insert", json={"kind": "color_card"}).status_code == 200
+    assert client.post(f"{fbase}/insert", json={"kind": "spread"}).status_code == 409
+    assert client.post(f"{fbase}/insert", json={"kind": "page", "page_type": "Normal"}).status_code == 200
+    assert client.post(f"{fbase}/insert", json={"kind": "color_card"}).status_code == 200
+    assert client.post(f"{fbase}/finish").status_code == 200
+
+
+def test_undo_across_capture_retake_process_delete_and_edit(tmp_path):
+    client = signed_in_client(tmp_path)
+    base = capture_book(client, spreads=2)  # 4 leaves: 0,1 | 2,3
+
+    assert client.get(base).json()["undo_label"] == "Shoot spread"
+
+    # 1. Edit leaf type -> undo restores previous page_type
+    assert client.patch(f"{base}/leaves/2", json={"page_type": "Title"}).status_code == 200
+    assert client.get(base).json()["undo_label"] == "Edit leaf 2"
+    u1 = client.post(f"{base}/undo")
+    assert u1.status_code == 200 and u1.json()["item"]["leaves"][2]["page_type"] == "Normal"
+
+    # 2. Delete spread 2 -> undo restores leaves 2 and 3 cleanly
+    orig_2_cam = client.get(base).json()["leaves"][2]["camera_file"]
+    assert client.delete(f"{base}/leaves/2?spread=true").status_code == 200
+    assert len(client.get(base).json()["leaves"]) == 2
+    u2 = client.post(f"{base}/undo")
+    assert u2.status_code == 200
+    restored = u2.json()["item"]["leaves"]
+    assert len(restored) == 4 and restored[2]["camera_file"] == orig_2_cam
+
+    # 3. Retake leaf 3 -> undo restores previous shot & retakes count
+    prev_3_cam = restored[3]["camera_file"]
+    assert client.post(f"{base}/leaves/3/retake").status_code == 200
+    assert client.get(base).json()["leaves"][3]["retakes"] == 1
+    u3 = client.post(f"{base}/undo")
+    assert u3.status_code == 200
+    assert u3.json()["item"]["leaves"][3]["retakes"] == 0 and u3.json()["item"]["leaves"][3]["camera_file"] == prev_3_cam
+
+    # 4. Crop leaf 2 -> undo restores original pixel dimensions & clears has_original
+    orig_w = u3.json()["item"]["leaves"][2]["width"]
+    assert client.post(f"{base}/leaves/2/process", json={"action": "crop", "crop_box": [0.1, 0.1, 0.9, 0.9]}).status_code == 200
+    assert client.get(base).json()["leaves"][2]["width"] < orig_w
+    u4 = client.post(f"{base}/undo")
+    assert u4.status_code == 200
+    assert u4.json()["item"]["leaves"][2]["width"] == orig_w and u4.json()["item"]["leaves"][2]["has_original"] is False
+
+    # 5. Mid-book insert -> undo shifts everything back cleanly
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "right", "after_leaf": 1}).status_code == 200
+    assert len(client.get(base).json()["leaves"]) == 5
+    u5 = client.post(f"{base}/undo")
+    assert u5.status_code == 200 and len(u5.json()["item"]["leaves"]) == 4
+
+    # 6. Book details edit -> undo restores title
+    assert client.patch(base, json={"title": "Renamed Title"}).status_code == 200
+    u6 = client.post(f"{base}/undo")
+    assert u6.status_code == 200 and u6.json()["item"]["title"] == ITEM["title"]
+
+    # 7. Undo the initial 2 shoots -> returns to 0 leaves & identifier_assigned, then undo fails 404
+    assert client.post(f"{base}/undo").status_code == 200
+    assert client.post(f"{base}/undo").status_code == 200
+    empty = client.get(base).json()
+    assert empty["leaves"] == [] and empty["state"] == "identifier_assigned" and empty["undo_label"] == ""
+    assert client.post(f"{base}/undo").status_code == 404
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

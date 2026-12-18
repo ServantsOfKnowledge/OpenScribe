@@ -25,14 +25,16 @@ from pathlib import Path
 PAGE_TYPES = ["Normal", "Cover", "Title", "Index", "Color Card", "Foldout", "Map", "Insert"]
 ROTATIONS = [-90, 0, 90, 180, 270]
 ROLES = ("left", "right", "insert")
-CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2")
+SCAN_MODES = ("book", "folio", "book_folio")
+CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
 DEFAULT_COLLECTION_SETS = Path(__file__).with_name("collection_sets.json")
 STATION_FILE = "station.json"
 # Set in the central portal when the station is connected to one; cameras stay local.
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
-                "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours")
+                "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours",
+                "repub_url", "repub_token")
 
 
 class SettingsError(ValueError):
@@ -47,11 +49,18 @@ class CameraConfig:
     rotation: int = 0                   # default rotation for leaves this camera shoots
     ptp_ip: bool = False                # PTP over the network instead of USB
     http_auth: list[str] | None = None  # [username, password] for http cameras
+    sensor_width_mm: float = 22.3       # physical sensor width in mm (used to measure artifact scale)
+    focal_length_mm: float = 50.0       # lens focal length in mm
+    working_distance_mm: float = 700.0  # lens-to-book-plane working distance in mm
 
     @classmethod
     def from_dict(cls, data: dict, role: str = "") -> "CameraConfig":
         known = {f.name for f in fields(cls)}
-        cfg = cls(**{k: v for k, v in data.items() if k in known})
+        raw = {k: v for k, v in data.items() if k in known}
+        for num in ("sensor_width_mm", "focal_length_mm", "working_distance_mm"):
+            if num in raw and raw[num] is not None:
+                raw[num] = float(raw[num])
+        cfg = cls(**raw)
         if "rotation" not in data and role:
             cfg.rotation = DEFAULT_ROTATION[role]
         return cfg
@@ -59,10 +68,16 @@ class CameraConfig:
     def validate(self, role: str) -> None:
         if self.backend not in CAMERA_BACKENDS:
             raise SettingsError(f"{role} camera: unknown backend {self.backend!r}")
-        if self.backend != "simulated" and not self.port:
+        if self.backend not in ("simulated", "mobile") and not self.port:
             raise SettingsError(f"{role} camera: {self.backend} needs a port")
         if self.rotation not in ROTATIONS:
             raise SettingsError(f"{role} camera: rotation must be one of {ROTATIONS}")
+        if not 1.0 <= float(self.sensor_width_mm) <= 100.0:
+            raise SettingsError(f"{role} camera: sensor width must be between 1 and 100 mm")
+        if not 1.0 <= float(self.focal_length_mm) <= 1000.0:
+            raise SettingsError(f"{role} camera: focal length must be between 1 and 1000 mm")
+        if not float(self.focal_length_mm) < float(self.working_distance_mm) <= 10000.0:
+            raise SettingsError(f"{role} camera: working distance must exceed focal length (up to 10000 mm)")
 
 
 def _default_cameras() -> dict[str, CameraConfig]:
@@ -73,6 +88,11 @@ def _default_book() -> dict:
     return {"language": "Eng", "collection_set": "ServantsOfKnowledge-Print", "page_progression": "lr", "ppi": 360}
 
 
+def _default_laser() -> dict:
+    return {"enabled": False, "color": "red", "left_x": 0.08, "right_x": 0.92,
+            "top_y": 0.06, "bottom_y": 0.94, "auto_crop": False, "hardware_cmd": ""}
+
+
 @dataclass
 class Settings:
     """Station settings. Everything here applies to every book shot on this station."""
@@ -80,29 +100,56 @@ class Settings:
     scanner: str = "openscribe-poc.sok.archive.org"
     scanning_center: str = "tt_sok"
     software: str = "openscribe-0.2"
-    # cameras by role
+    # cameras by role & scanning type
+    scan_mode: str = "book_folio"       # book (2 cam), folio (1 cam), or book_folio (2 + 1 cam)
     cameras: dict = field(default_factory=_default_cameras)
     sim_size: tuple = (1500, 1000)      # simulated shots (a real sensor is 6000 x 4000)
     # packaging
     jp2_ratio: float = 30.0             # JPEG 2000 compression ratio; 30 gives about 2.4 MB per 24 MP page
     jp2_workers: int = 0                # 0 = number of CPUs minus one
     background_jp2: bool = True         # convert each leaf to JP2 right after it is shot
+    generate_pdf_ocr: bool = False      # optionally generate searchable <id>.pdf, _hocr.html[.gz], and _djvu.txt
+    background_ocr: bool = False        # run per-leaf OCR on a background thread while capturing
+    ocr_language: str = "eng"           # tesseract language spec (e.g. 'eng' or 'eng+kan')
     omit_orig_name_on_first_leaf: bool = True  # leaf 0 has no origFileName in the sample
     # page-type rules
     auto_assert_first: bool = True      # first spread: Color Card (left), Cover (right)
     auto_assert_last: bool = True       # last spread: Cover (left), Color Card (right)
+    # quality, on-the-fly processing & rig alignment
+    blur_threshold: float = 60.0        # Laplacian variance floor (0 disables blur warnings)
+    auto_crop_on_capture: bool = False  # crop unwanted borders on the fly while preserving raw captures
+    auto_deskew_on_capture: bool = False # auto-straighten skewed pages on the fly
+    auto_qa: bool = True                # run automated QA checks on capture and record system notes
+    require_same_camera_config: bool = True
+    laser_guide: dict = field(default_factory=_default_laser)
+    calibration: dict = field(default_factory=dict)  # saved station baselines by profile ('book', 'folio')
     # what a new book starts from
     book_defaults: dict = field(default_factory=_default_book)
     # agent sign-in
     session_hours: int = 12             # a sign-in lasts one shift
+    # Repub server & offline local archive folder (blank repub_url or unreachable = local_books_dir/<identifier>/)
+    repub_url: str = ""
+    repub_token: str = ""
+    local_books_dir: str = "scribe_books"
     # not editable from the UI
     data_dir: Path = Path("data")
     collection_sets_file: Path = DEFAULT_COLLECTION_SETS
     managed: bool = False               # True while a central portal sets the CENTRAL_KEYS
     portal_sync_seconds: int = 30       # 0 turns the background sync off (tests)
 
-    EDITABLE = ("scanner", "scanning_center", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
-                "background_jp2", "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours")
+    EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
+                "background_jp2", "generate_pdf_ocr", "background_ocr", "ocr_language",
+                "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours",
+                "repub_url", "repub_token", "local_books_dir", "blur_threshold", "auto_crop_on_capture",
+                "auto_deskew_on_capture", "auto_qa", "require_same_camera_config", "laser_guide", "calibration")
+
+    def active_roles(self, mode: str | None = None) -> tuple[str, ...]:
+        m = mode or self.scan_mode
+        if m == "book":
+            return ("left", "right")
+        if m == "folio":
+            return ("insert",)
+        return ROLES
 
     # ---- derived values ------------------------------------------------
     def collection_sets(self) -> dict:
@@ -127,12 +174,18 @@ class Settings:
     def station_file(self) -> Path:
         return Path(self.data_dir) / STATION_FILE
 
+    def resolved_books_dir(self) -> Path:
+        p = Path(str(self.local_books_dir or "scribe_books").strip() or "scribe_books")
+        return p if p.is_absolute() else Path(self.data_dir) / p
+
     # ---- validation and (de)serialisation -------------------------------
     def validate(self) -> None:
         if not self.scanner.strip():
             raise SettingsError("Scanner name is required")
         if not self.scanning_center.strip():
             raise SettingsError("Scanning center is required")
+        if self.scan_mode not in SCAN_MODES:
+            raise SettingsError(f"scan_mode must be one of {SCAN_MODES}")
         for role in ROLES:
             if role not in self.cameras:
                 raise SettingsError(f"No camera configured for {role}")
@@ -143,6 +196,10 @@ class Settings:
             raise SettingsError("JP2 workers cannot be negative")
         if not 1 <= int(self.session_hours) <= 72:
             raise SettingsError("Sign-in length must be between 1 and 72 hours")
+        if self.repub_url and not self.repub_url.startswith(("http://", "https://")):
+            raise SettingsError("Repub URL must start with http:// or https://")
+        if not str(self.local_books_dir or "").strip():
+            raise SettingsError("Local books folder cannot be empty")
         b = self.book_defaults
         if b.get("page_progression") not in PAGE_PROGRESSIONS:
             raise SettingsError("Default page progression must be lr or rl")
@@ -150,6 +207,15 @@ class Settings:
             raise SettingsError("Default ppi must be between 72 and 1200")
         if b.get("collection_set") not in self.collection_sets():
             raise SettingsError(f"Unknown default collection set: {b.get('collection_set')}")
+        if not 0 <= float(self.blur_threshold) <= 10000:
+            raise SettingsError("Blur threshold must be between 0 and 10000")
+        lg = self.laser_guide or {}
+        if lg.get("color", "red") not in ("red", "green"):
+            raise SettingsError("Laser beam color must be red or green")
+        if not (0.0 <= float(lg.get("left_x", 0.08)) < float(lg.get("right_x", 0.92)) <= 1.0):
+            raise SettingsError("Laser horizontal edges must satisfy 0 <= left < right <= 1")
+        if not (0.0 <= float(lg.get("top_y", 0.06)) < float(lg.get("bottom_y", 0.94)) <= 1.0):
+            raise SettingsError("Laser vertical edges must satisfy 0 <= top < bottom <= 1")
 
     def to_dict(self) -> dict:
         out = {k: getattr(self, k) for k in self.EDITABLE}
@@ -180,16 +246,54 @@ class Settings:
                     value = merged
                 elif key == "book_defaults":
                     value = {**self.book_defaults, **value}
+                elif key == "laser_guide":
+                    lg = {**self.laser_guide, **value}
+                    for coord in ("left_x", "right_x", "top_y", "bottom_y"):
+                        lg[coord] = float(lg[coord])
+                    lg["enabled"] = bool(lg.get("enabled"))
+                    lg["auto_crop"] = bool(lg.get("auto_crop"))
+                    lg["color"] = str(lg.get("color") or "red").strip().lower()
+                    lg["hardware_cmd"] = str(lg.get("hardware_cmd") or "").strip()
+                    value = lg
+                elif key == "calibration":
+                    clean_cal: dict = {}
+                    for prof, entry in (value or {}).items():
+                        if prof not in ("book", "folio") or not isinstance(entry, dict):
+                            continue
+                        clean_entry: dict = {}
+                        for k in ("scale_ppi", "calibrated_at", "book_width_mm", "book_height_mm"):
+                            if entry.get(k) is not None:
+                                clean_entry[k] = float(entry[k])
+                        for k in ("rot_left", "rot_right", "rot_insert"):
+                            if entry.get(k) is not None:
+                                clean_entry[k] = int(entry[k])
+                        if entry.get("scale_unit") in ("cm", "in"):
+                            clean_entry["scale_unit"] = entry["scale_unit"]
+                        if entry.get("scale_source"):
+                            clean_entry["scale_source"] = str(entry["scale_source"])[:32]
+                        if clean_entry:
+                            clean_cal[prof] = clean_entry
+                    value = clean_cal
                 elif key == "sim_size":
                     value = tuple(int(v) for v in value)
-                elif key in ("jp2_ratio",):
+                elif key in ("jp2_ratio", "blur_threshold"):
                     value = float(value)
                 elif key in ("jp2_workers", "session_hours"):
                     value = int(value)
-                elif key in ("background_jp2", "auto_assert_first", "auto_assert_last"):
+                elif key in ("background_jp2", "generate_pdf_ocr", "background_ocr", "auto_assert_first",
+                             "auto_assert_last", "auto_crop_on_capture", "auto_deskew_on_capture",
+                             "auto_qa", "require_same_camera_config"):
                     value = bool(value)
-                elif key in ("scanner", "scanning_center"):
+                elif key == "ocr_language":
+                    value = str(value or "eng").strip() or "eng"
+                elif key in ("scanner", "scanning_center", "scan_mode"):
                     value = str(value).strip()
+                elif key == "repub_url":
+                    value = str(value or "").strip().rstrip("/")
+                elif key == "repub_token":
+                    value = str(value or "").strip()
+                elif key == "local_books_dir":
+                    value = str(value or "scribe_books").strip()
                 setattr(self, key, value)
             self.validate()
         except (SettingsError, TypeError, ValueError) as exc:
@@ -242,6 +346,8 @@ def _apply_file(s: Settings, raw: dict, source: str) -> None:
             raw["cameras"].setdefault(role, s.cameras[role])
     if "book_defaults" in raw:
         raw["book_defaults"] = {**s.book_defaults, **raw["book_defaults"]}
+    if "laser_guide" in raw:
+        raw["laser_guide"] = {**s.laser_guide, **raw["laser_guide"]}
     if "sim_size" in raw:
         raw["sim_size"] = tuple(raw["sim_size"])
     for key, value in raw.items():
@@ -262,7 +368,14 @@ def load_settings(path: str | None = None, data_dir: str | Path | None = None) -
         _apply_file(s, json.loads(Path(path).read_text()), path)
     if data_dir or os.environ.get("OPENSCRIBE_DATA"):
         s.data_dir = Path(data_dir or os.environ["OPENSCRIBE_DATA"])
+    local_sets = s.data_dir / "collection_sets.json"
+    if local_sets.exists():
+        s.collection_sets_file = local_sets
     if s.station_file.exists():
         _apply_file(s, json.loads(s.station_file.read_text()), str(s.station_file))
+    if os.environ.get("OPENSCRIBE_REPUB_URL"):
+        s.repub_url = os.environ["OPENSCRIBE_REPUB_URL"].strip().rstrip("/")
+    if os.environ.get("OPENSCRIBE_REPUB_TOKEN"):
+        s.repub_token = os.environ["OPENSCRIBE_REPUB_TOKEN"].strip()
     s.validate()
     return s
