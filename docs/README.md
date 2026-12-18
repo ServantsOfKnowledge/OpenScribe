@@ -113,9 +113,8 @@ The step bar on each book shows where it is and offers the next action.
 1. **Capture.** **Shoot spread** (Space) fires the left and right cameras together. The first spread
    is typed Color Card (left) and Cover (right). **Shoot insert** (I) fires only the insert camera;
    the insert takes the next leaf number and is an ordinary page.
-2. **Review.** Select a leaf to retype it (keys 1 to 8), rotate it, or retake it (R). Unselected
-   leaves stay Normal. The **Pages** tab lists every page with a preview. Hover any shot for the
-   magnifier: it loads the full-resolution image and shows it at 100% or 200% (Z switches).
+2. **Review.** Select a leaf to retype it (keys `1` to `9`, including **Title** `3`, **Technical** `4`, **Index** `5`), rotate it, or retake it (`R`). Marking **Title** or **Technical** pages automatically runs local OCR and optional **Open Library / Google Books** ISBN lookup so staff can confirm bibliographic metadata right away or before packaging (`M`). The **Pages** tab lists every page with a preview. Hover any shot for the
+   magnifier: it loads the full-resolution image and shows it at 10%–200% (`Z` switches).
    **Finish capture** types the last spread Cover (left) and Color Card (right) and runs QC.
 3. **Package.** Converts to JP2, writes `scandata.json`, `_meta.xml` and checksums, and zips.
    With background conversion on, each leaf is already converted right after it was shot, so

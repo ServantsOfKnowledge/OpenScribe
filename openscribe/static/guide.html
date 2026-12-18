@@ -64,7 +64,7 @@
     <div class="hero">
       <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
       <div>
-        <span class="pill">Live Documentation · Station v0.2 · 103 Automated Tests Verified</span>
+        <span class="pill">Live Documentation · Station v0.2 · 104 Automated Tests Verified</span>
         <h1>SOK OpenScribe — Product &amp; System Architecture</h1>
         <p>Open-source archival digitization station (<code>openscribe</code>) paired with central fleet governance (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener"><code>OpenScribe-Portal · servantsofknowledge.in</code></a>), engineered for offline resilience, zero-loss image pipelines, and automated Self-QA.</p>
       </div>
@@ -186,6 +186,10 @@
           <b>On-Station OCR &amp; Searchable PDF</b>
           <p><code>ocr_pdf.py</code> runs background single-pass Tesseract + PyMuPDF to output <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>.</p>
         </div>
+        <div class="card-mini">
+          <b>Title / Technical / Index Metadata &amp; ISBN Lookup</b>
+          <p><code>metadata_extract.py</code> OCRs <b>Title</b> &amp; <b>Technical</b> leaves (<code>3</code> / <code>4</code>, plus <b>Index</b> <code>5</code>), extracts Title, Author, Publisher, Date &amp; ISBN, pulls Open Library / Google Books records, and asks staff to confirm right after capture or before packaging.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -209,9 +213,9 @@
         <thead><tr><th>Stage</th><th>Automated Assistance</th><th>Operator Effort</th></tr></thead>
         <tbody>
           <tr><td><b>1. Rig Startup &amp; Calibration</b></td><td>Header pill tracks active <b>Book</b> / <b>Folio</b> baseline; <b>Optimize cameras</b> locks base ISO, f/8, WB, JPEG; dual <code>cm/mm</code> + <code>in</code> scales calibrate from <b>Book Size</b>, <b>Color Card</b>, or <b>EXIF</b>.</td><td>&lt; 15 s once at shift start</td></tr>
-          <tr><td><b>2. Guarded High-Speed Capture</b></td><td>Single-key shooting (<code>Space</code> spread/folio, <code>I</code> Insert Page/Spread/Color Card); mid-book confirmation prevents out-of-order errors; immediate Self-QA alerts warn before page turns.</td><td>No-scroll full-view screen</td></tr>
+          <tr><td><b>2. Guarded High-Speed Capture</b></td><td>Single-key shooting (<code>Space</code> spread/folio, <code>I</code> Insert Page/Spread/Color Card); quick tags for <b>Title</b> (<code>3</code>), <b>Technical</b> (<code>4</code>), and <b>Index</b> (<code>5</code>) trigger OCR + external ISBN metadata extraction with staff confirmation; immediate Self-QA alerts warn before page turns.</td><td>No-scroll full-view screen</td></tr>
           <tr><td><b>3. Precision Review &amp; Undo</b></td><td>Optical magnifier (10%–200%), full screen (<code>F</code>), instant <b>Raw vs Cropped</b> compare, spread/leaf <b>Attention</b> banners with 1-click Retake/Deskew, single/spread/batch delete, 10-step Undo (<code>Ctrl/⌘+Z</code>).</td><td>Zero-guesswork fixes</td></tr>
-          <tr><td><b>4. Preservation Handoff</b></td><td>Background JPEG 2000 conversion, <code>scandata.json</code> + bibliographic dimensions, Dublin Core <code>_meta.xml</code>, MD5/SHA1/SHA256/CRC32 digests, optional <b>Searchable PDF &amp; OCR</b>, Repub or <code>scribe_books/</code>.</td><td>Single keypress (<code>⇧↵</code>)</td></tr>
+          <tr><td><b>4. Preservation Handoff</b></td><td>Pre-package metadata confirmation prompt (if Title/Technical/ISBN updates wait), background JPEG 2000 conversion, <code>scandata.json</code> + bibliographic dimensions, Dublin Core <code>_meta.xml</code>, MD5/SHA1/SHA256/CRC32 digests, optional <b>Searchable PDF &amp; OCR</b>, Repub or <code>scribe_books/</code>.</td><td>Single keypress (<code>⇧↵</code>)</td></tr>
         </tbody>
       </table>
     </div>

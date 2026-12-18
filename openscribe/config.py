@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 # Provisional list: the full list still has to come from Scribe3's page type menu.
-PAGE_TYPES = ["Normal", "Cover", "Title", "Index", "Color Card", "Foldout", "Map", "Insert"]
+PAGE_TYPES = ["Normal", "Cover", "Title", "Technical", "Index", "Color Card", "Foldout", "Map", "Insert"]
 ROTATIONS = [-90, 0, 90, 180, 270]
 ROLES = ("left", "right", "insert")
 SCAN_MODES = ("book", "folio", "book_folio")

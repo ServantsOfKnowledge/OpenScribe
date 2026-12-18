@@ -1094,6 +1094,122 @@ def test_undo_across_capture_retake_process_delete_and_edit(tmp_path):
     assert client.post(f"{base}/undo").status_code == 404
 
 
+def test_title_technical_index_metadata_extract_and_confirm(tmp_path):
+    client = signed_in_client(tmp_path, sim_size=(900, 600))
+    cfg = client.get("/api/config").json()
+    assert {"Title", "Technical", "Index"}.issubset(set(cfg["page_types"]))
+
+    # Create book with minimal placeholder details (no author, publisher, date, or ISBN yet)
+    assert client.post("/api/items", json={"identifier": "meta-book-01", "title": "Placeholder Book"}).status_code == 201
+    base = "/api/items/meta-book-01"
+
+    # Extract before any Title/Technical pages or ISBN fails 422
+    assert client.post(f"{base}/extract-metadata", json={}).status_code == 422
+
+    # Shoot opening Color Card + Cover, then insert Title, Technical, Index, and closing spread
+    assert client.post(f"{base}/shoot").status_code == 200  # 0 (Color Card), 1 (Cover)
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "left", "page_type": "Title"}).status_code == 200      # 2 Title
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "right", "page_type": "Technical"}).status_code == 200 # 3 Technical
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "left", "page_type": "Index"}).status_code == 200      # 4 Index
+    assert client.post(f"{base}/shoot").status_code == 200  # 5, 6 (Normal book spread)
+
+    # Inject a test ISBN lookup fetcher (simulating Open Library + Google Books online)
+    station = client.app.state.station
+    def fake_isbn_fetch(url, timeout=5.0):
+        if "openlibrary.org" in url:
+            return {
+                "ISBN:9780140328721": {
+                    "title": "The Art of Archival Digital Preservation",
+                    "subtitle": "Standards Edition",
+                    "authors": [{"name": "R. K. Narayan"}],
+                    "publishers": [{"name": "Servants of Knowledge Press"}],
+                    "publish_date": "2021",
+                }
+            }
+        if "googleapis.com" in url:
+            return {
+                "items": [{
+                    "volumeInfo": {
+                        "title": "The Art of Archival Digital Preservation",
+                        "authors": ["R. K. Narayan", "SOK Editorial"],
+                        "publisher": "SOK Publications",
+                        "publishedDate": "2021-06-01",
+                        "language": "en",
+                    }
+                }]
+            }
+        return {}
+    station._isbn_fetcher = fake_isbn_fetch
+
+    # Run explicit OCR + external ISBN metadata extraction
+    ext_res = client.post(f"{base}/extract-metadata", json={"lookup_isbn": True})
+    assert ext_res.status_code == 200
+    body = ext_res.json()
+    sug = body["suggestion"]
+    item_mid = body["item"]
+
+    assert sug["chosen_isbn"] == "9780140328721"
+    assert sug["index_leaves"] == [4]
+    assert {x["page_type"] for x in sug["source_leaves"]} == {"Title", "Technical"}
+    assert sug["external_sources"]["openlibrary"]["status"] == "found"
+    assert sug["external_sources"]["google_books"]["status"] == "found"
+    assert sug["proposals"]["isbn"]["proposed"] == "9780140328721"
+    assert sug["proposals"]["date"]["proposed"] == "2021"
+    assert "R. K. Narayan" in sug["proposals"]["creator"]["proposed"]
+    assert "Servants of Knowledge Press" in sug["proposals"]["publisher"]["proposed"]
+    assert sug["status"] == "pending"
+
+    # Must NOT overwrite book metadata until staff explicitly confirms
+    assert item_mid["title"] == "Placeholder Book"
+    assert item_mid["isbn"] == ""
+    assert item_mid["creator"] == ""
+
+    # Confirm selected fields as staff
+    confirm_fields = {
+        "title": sug["proposals"]["title"]["proposed"],
+        "creator": sug["proposals"]["creator"]["proposed"],
+        "publisher": sug["proposals"]["publisher"]["proposed"],
+        "date": sug["proposals"]["date"]["proposed"],
+        "isbn": sug["proposals"]["isbn"]["proposed"],
+        "volume": sug["proposals"].get("volume", {}).get("proposed", "1"),
+    }
+    conf_res = client.post(f"{base}/confirm-metadata", json={"fields": confirm_fields})
+    assert conf_res.status_code == 200
+    confirmed = conf_res.json()
+    assert confirmed["creator"] == "R. K. Narayan"
+    assert confirmed["publisher"] == "Servants of Knowledge Press"
+    assert confirmed["date"] == "2021"
+    assert confirmed["isbn"] == "9780140328721"
+    assert confirmed["metadata_suggestion"]["status"] == "confirmed"
+    assert confirmed["metadata_needs_extract"] is False
+
+    # Finish + package includes Technical / Title / Index in scandata and confirmed fields in meta.xml
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+    out = client.get(f"{base}/output").json()
+    page_types = [p["pageType"] for p in out["scandata"]["pageData"].values()]
+    assert "Title" in page_types and "Technical" in page_types and "Index" in page_types
+    assert "<creator>R. K. Narayan</creator>" in out["meta_xml"]
+    assert "<isbn>9780140328721</isbn>" in out["meta_xml"]
+    assert "<publisher>Servants of Knowledge Press</publisher>" in out["meta_xml"]
+
+    # Also test dismiss flow & offline external source resilience on a second book
+    assert client.post("/api/items", json={"identifier": "meta-book-02", "title": "Offline Extract Book"}).status_code == 201
+    b2 = "/api/items/meta-book-02"
+    station._isbn_fetcher = lambda url, timeout=5.0: (_ for _ in ()).throw(OSError("offline"))
+    assert client.post(f"{b2}/shoot").status_code == 200
+    assert client.post(f"{b2}/insert", json={"kind": "page", "side": "right", "page_type": "Technical"}).status_code == 200
+    ext2 = client.post(f"{b2}/extract-metadata", json={"lookup_isbn": True})
+    assert ext2.status_code == 200
+    s2 = ext2.json()["suggestion"]
+    assert s2["chosen_isbn"] == "9780140328721"  # still extracted locally from OCR despite offline ISBN API
+    assert s2["external_sources"]["openlibrary"]["status"] == "error"
+    dis2 = client.post(f"{b2}/confirm-metadata", json={"dismiss": True})
+    assert dis2.status_code == 200 and dis2.json()["metadata_suggestion"]["status"] == "dismissed"
+    assert dis2.json()["isbn"] == ""
+
+
+
 
 
 

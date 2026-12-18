@@ -125,6 +125,18 @@ class LaserUpdate(BaseModel):
     hardware_cmd: str | None = None
 
 
+class ExtractMetadataIn(BaseModel):
+    lookup_isbn: bool = True
+    isbn: str = ""
+    language: str = ""
+    leaf_numbers: list[int] | None = None
+
+
+class ConfirmMetadataIn(BaseModel):
+    fields: dict | None = None
+    dismiss: bool = False
+
+
 def create_app(settings: Settings | None = None, station: Station | None = None) -> FastAPI:
     settings = settings or load_settings()
     station = station or Station(settings)
@@ -561,6 +573,29 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def generate_ocr_pdf(identifier: str, body: dict | None = None, op: dict = Depends(current_agent)):
         lang = (body or {}).get("language") if isinstance(body, dict) else None
         return station.generate_book_ocr_pdf(identifier, lang=lang, actor=op)
+
+    @app.post("/api/items/{identifier}/extract-metadata")
+    def extract_metadata(identifier: str, body: ExtractMetadataIn | None = None,
+                         op: dict = Depends(current_agent)):
+        b = body or ExtractMetadataIn()
+        return station.extract_metadata(
+            identifier,
+            lookup_isbn=b.lookup_isbn,
+            isbn_override=b.isbn,
+            lang=b.language or None,
+            leaf_numbers=b.leaf_numbers,
+            actor=op,
+        )
+
+    @app.post("/api/items/{identifier}/confirm-metadata")
+    def confirm_metadata(identifier: str, body: ConfirmMetadataIn,
+                         op: dict = Depends(current_agent)):
+        return station.confirm_metadata(
+            identifier,
+            fields=body.fields,
+            dismiss=body.dismiss,
+            actor=op,
+        )
 
     @app.get("/api/items/{identifier}/output/download/{kind}")
     def download_output(identifier: str, kind: str, op: dict = Depends(current_agent)):

@@ -27,9 +27,9 @@
 | Stage | What Happens Automatically | Operator Control |
 | :--- | :--- | :--- |
 | **1. Setup & Rig Calibration** | Startup calibration badge checks active **Book** or **Folio** rig profile; **Optimize cameras** locks exposure & WB; dual `cm/mm` + `in` rulers calibrate from **Book Size**, **Color Card**, or **Camera EXIF** | < 15 s once at shift start |
-| **2. Guarded Capture** | Keyboard-driven capture (`Space` spread/folio, `I` Insert Page / Spread / Color Card modal); mid-book view confirms **Recapture** vs **Insert after spread**; immediate edge QA popups catch lighting/blur defects | Full-screen, edge-popup UI |
+| **2. Guarded Capture** | Keyboard-driven capture (`Space` spread/folio, `I` Insert Page / Spread / Color Card modal); quick **Title / Technical / Index** tagging triggers OCR + external ISBN metadata extraction with staff confirmation; immediate edge QA popups catch lighting/blur defects | Full-screen, edge-popup UI |
 | **3. Non-Destructive Review** | Optical zoom lens (`10%–200%`), full view (`F`), **Raw vs. Cropped** compare, spread/leaf **Attention** banners with 1-click **Retake / Deskew**, single/spread/batch delete, and **10-step Undo (`Ctrl/⌘+Z`)** | Zero-fear error recovery |
-| **4. Archival Packaging** | Background JP2 conversion, `scandata.json`, `_meta.xml`, MD5/SHA1/SHA256/CRC32 digests, optional searchable **PDF + OCR**, pushed to Repub or staged in `scribe_books/` | One click / `Shift+Enter` |
+| **4. Archival Packaging** | Pre-package metadata confirmation prompt (if Title/Technical/ISBN updates are pending), background JP2 conversion, `scandata.json`, `_meta.xml`, MD5/SHA1/SHA256/CRC32 digests, optional searchable **PDF + OCR**, pushed to Repub or staged in `scribe_books/` | One click / `Shift+Enter` |
 
 ---
 
@@ -37,4 +37,4 @@
 
 - **FADGI / Metamorfoze / IA Alignment**: Spatial resolution $\ge 300\text{–}360\text{ PPI}$, dual `cm` + `in` metrology, 24-patch ColorChecker + tone wedge reference, bibliographic format metadata, and full cryptographic fixity digests.
 - **OpenScribe-Portal Integration ([servantsofknowledge.in](https://servantsofknowledge.in))**: One-code station enrollment pushes shared agents, collection policies, and central governance while syncing diagnostics and book ledgers over 30 s heartbeats.
-- **Automated Quality Gate**: **103 passing automated tests** across `OpenScribe` (**85**) and `OpenScribe-Portal` (**18**).
+- **Automated Quality Gate**: **104 passing automated tests** across `OpenScribe` (**86**) and `OpenScribe-Portal` (**18**).

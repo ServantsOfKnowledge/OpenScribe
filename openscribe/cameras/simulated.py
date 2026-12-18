@@ -86,9 +86,37 @@ class SimulatedCamera(Camera):
             margin = int(w * 0.10)
             tone = (233, 224, 196) if scene != "cover" else (200, 190, 160)
             d.rectangle((margin, int(h * 0.05), w - margin, h - int(h * 0.05)), fill=tone)
-            label = {"cover": "Simulated cover"}.get(scene, "Simulated page")
-            d.text((margin + 20, int(h * 0.09)), f"{label}, shot {number}", fill=(40, 35, 30), font=font)
-            for i in range(14):
-                y = int(h * 0.16) + i * int(h * 0.055)
-                d.line((margin + 20, y, w - margin - 20, y), fill=(120, 110, 95), width=2)
+            if scene == "title":
+                title_font = ImageFont.load_default(size=max(18, min(w, h) // 32))
+                sub_font = ImageFont.load_default(size=max(14, min(w, h) // 42))
+                d.text((margin + 36, int(h * 0.14)), "THE ART OF ARCHIVAL", fill=(20, 20, 20), font=title_font)
+                d.text((margin + 36, int(h * 0.21)), "DIGITAL PRESERVATION", fill=(20, 20, 20), font=title_font)
+                d.text((margin + 36, int(h * 0.34)), "by R. K. Narayan", fill=(25, 25, 25), font=sub_font)
+                d.text((margin + 36, int(h * 0.78)), "Servants of Knowledge Press", fill=(25, 25, 25), font=sub_font)
+                d.text((margin + 36, int(h * 0.84)), "Bengaluru 2021", fill=(40, 38, 35), font=sub_font)
+            elif scene == "technical":
+                body_font = ImageFont.load_default(size=max(14, min(w, h) // 44))
+                lines = [
+                    "First Published 2021",
+                    "Copyright (c) 2021 R. K. Narayan",
+                    "Published by Servants of Knowledge Press",
+                    "Language: English",
+                    "Volume 1",
+                    "ISBN 978-0-14-032872-1",
+                    "All rights reserved.",
+                ]
+                for idx, txt in enumerate(lines):
+                    d.text((margin + 32, int(h * 0.16) + idx * int(h * 0.08)), txt, fill=(20, 20, 20), font=body_font)
+            elif scene == "index":
+                title_font = ImageFont.load_default(size=max(18, min(w, h) // 32))
+                body_font = ImageFont.load_default(size=max(14, min(w, h) // 46))
+                d.text((margin + 36, int(h * 0.12)), "INDEX", fill=(20, 20, 20), font=title_font)
+                for idx, txt in enumerate(["Archival standards .......... 12", "Color checker ............. 28", "Copyright verso ........... 44", "Dublin Core XML ........... 61"]):
+                    d.text((margin + 36, int(h * 0.24) + idx * int(h * 0.07)), txt, fill=(25, 25, 25), font=body_font)
+            else:
+                label = {"cover": "Simulated cover"}.get(scene, "Simulated page")
+                d.text((margin + 20, int(h * 0.09)), f"{label}, shot {number}", fill=(40, 35, 30), font=font)
+                for i in range(14):
+                    y = int(h * 0.16) + i * int(h * 0.055)
+                    d.line((margin + 20, y, w - margin - 20, y), fill=(120, 110, 95), width=2)
         return img

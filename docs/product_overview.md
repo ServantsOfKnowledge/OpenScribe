@@ -72,6 +72,7 @@ flowchart LR
 | Workflow Engine | `openscribe/service.py` | Book lifecycle state machine, Book/Folio calibration profiles, Left=Color Card / Right=Cover start checks, Self-QA (blur/lighting/glare/Color Card), 10-step undo, background JP2/OCR queues |
 | Image Processing | `openscribe/processor.py` | 1:1 lossless pixel slicing (`crop_image`), rotation, grayscale thresholding, border contour detection, and optional `page_dewarp` |
 | On-Station OCR & PDF | `openscribe/ocr_pdf.py` | Single-pass Tesseract OCR per leaf (`pdf` + `hocr` + `txt`) with PyMuPDF multi-page searchable PDF, `<id>_hocr.html[.gz]`, and `<id>_djvu.txt` assembly |
+| Metadata & ISBN Extractor | `openscribe/metadata_extract.py` | Extracts Title, Creator, Publisher, Date, Volume, Language & ISBN from `Title` and `Technical` page OCR, pulls Open Library & Google Books metadata, and stages proposals for staff confirmation |
 | Camera Abstraction | `openscribe/cameras/__init__.py` | Unified `CameraRig` for `gphoto2` (with macOS `ptpcamerad` recovery), `ptp`, `http`, `v4l2`, LAN `mobile`, and `simulated` drivers |
 | Packaging & Checksums | `openscribe/packager.py` | Archival JP2 encoding, `scandata.json` (calibrated PPI & bibliographic dimensions), `*_meta.xml`, `*_preimage.zip`, MD5/SHA1/SHA256/CRC32 digests |
 | Repub Integration | `openscribe/repub.py` | `RepubApiClient` submission/polling, `under_correction` retake round-trips, and `OutboxClient` offline staging into `scribe_books/` |

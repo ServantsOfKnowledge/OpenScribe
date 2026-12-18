@@ -25,7 +25,7 @@
 :root{
   --ink:#171717; --text:#525252; --line:#ededed; --line2:#e2e2e2; --soft:#f3f3f3; --mark:#fff1a8;
   --ok:#2f6f5e; --ok-soft:#e7f1ee; --bad:#c0392b; --bad-soft:#fbeceb; --warn-soft:#fff8d6;
-  --t-normal:#9a9a98; --t-cover:#7a5646; --t-title:#627a9d; --t-index:#8580b1;
+  --t-normal:#9a9a98; --t-cover:#7a5646; --t-title:#627a9d; --t-technical:#0f766e; --t-index:#8580b1;
   --t-foldout:#d67e2c; --t-map:#6a8a4c; --t-insert:#2b97b0;
   --card:conic-gradient(#735244 0 25%,#627a9d 0 50%,#576c43 0 75%,#d67e2c 0);
   --font:InterVariable,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen,Ubuntu,Cantarell,"Fira Sans","Droid Sans","Helvetica Neue",sans-serif;
@@ -317,6 +317,14 @@ table.pages td select{padding:4px 7px;font-size:13px}
 .output-wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:stretch}
 .out-code{margin:0;padding:12px;background:#1b1d21;color:#edf0f5;border-radius:8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;flex:1;min-height:220px;white-space:pre}
 .out-viewer{border:1px solid var(--line);border-radius:8px;padding:14px;background:#fff;display:flex;flex-direction:column;gap:10px;min-height:0}
+.qtag{padding:2px 7px !important;font-size:11px !important;border-radius:99px !important;line-height:1.35}
+.qtag[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.meta-strip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:#eef5fb;border:1px solid #bfd7ea;border-radius:8px;font-size:12.5px;color:var(--ink)}
+.meta-tbl{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+.meta-tbl th,.meta-tbl td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.meta-tbl th{font-size:11.5px;text-transform:uppercase;letter-spacing:.03em;color:var(--text)}
+.meta-alt{display:inline-block;margin:3px 4px 0 0;padding:1px 6px;border:1px solid var(--line2);border-radius:4px;font-size:11px;background:var(--soft);cursor:pointer}
+.meta-alt:hover{border-color:var(--ink)}
 dl.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:10px 0 0;font-size:14px}
 dl.facts dt{color:var(--text)}
 dl.facts dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
@@ -409,7 +417,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const STATE = {identifier_assigned:'Ready to shoot', scribing:'Scribing', ready_for_packaging:'Ready to package',
   packaging:'Packaging', packaging_completed:'Packaged', upload_queued:'Queued for Repub',
   under_correction:'Under correction'};
-const PT_VAR = {Normal:'--t-normal', Cover:'--t-cover', Title:'--t-title', Index:'--t-index',
+const PT_VAR = {Normal:'--t-normal', Cover:'--t-cover', Title:'--t-title', Technical:'--t-technical', Index:'--t-index',
   Foldout:'--t-foldout', Map:'--t-map', Insert:'--t-insert'};
 const SIDE = {left:'Left', right:'Right', insert:'Insert'};
 const SCAN_MODE_LABEL = {book:'Book (2 cameras: Left + Right)', folio:'Folio alone (1 camera)', book_folio:'Book + Folio (2 + 1 cameras)'};
@@ -420,7 +428,7 @@ const BACKEND = {simulated:'Simulated (no hardware)', gphoto2:'gphoto2 over USB'
 const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:port for PTP/IP', http:'http://camera/snapshot.jpg', v4l2:'/dev/video0 or 0 on Mac', mobile:'left, right, or insert'};
 const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];
 let cfg = null, me = null, item = null, busy = false, message = {text:'', err:false};
-let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, skewDraft = 0, cropDraft = null;
+let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
 let selectedLeaves = new Set();
 let mag = localStorage.mag || '0.1';
 let showShots = localStorage.showShots !== '0';
@@ -585,7 +593,8 @@ function openShortcuts() {
       <dt><kbd>V</kbd></dt><dd>Rotate selected leaf +90°</dd>
       <dt><kbd>Del</kbd> / <kbd>Backspace</kbd></dt><dd>Delete selected page / insert (with spread options)</dd>
       <dt><kbd>Shift+Del</kbd></dt><dd>Delete entire spread (both sides)</dd>
-      <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Set page type of selected leaf</dd>
+      <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Set page type (3=Title, 4=Technical, 5=Index, 6=Color Card)</dd>
+      <dt><kbd>M</kbd></dt><dd>Extract &amp; confirm book metadata (OCR + ISBN)</dd>
       <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move selected leaf</dd>
       <dt><kbd>S</kbd></dt><dd>Show / hide latest capture preview</dd>
       <dt><kbd>Z</kbd></dt><dd>Cycle magnifier zoom (10%–200% / Off)</dd>
@@ -801,11 +810,48 @@ async function loadOutput() {
 }
 function watchJp2() {
   clearInterval(jp2Timer);
-  if (!item || !item.jp2.background || item.jp2.ready >= item.jp2.total || !canEditLeaves()) return;
-  jp2Timer = setInterval(async () => {
-    if (!item) return clearInterval(jp2Timer);
-    try { const fresh = await api('GET', base()); item.jp2 = fresh.jp2; const el = $('#jp2'); if (el) el.innerHTML = jp2Text(); if (item.jp2.ready >= item.jp2.total) clearInterval(jp2Timer); } catch (e) { clearInterval(jp2Timer); }
-  }, 2000);
+  if (item && item.jp2.background && item.jp2.ready < item.jp2.total && canEditLeaves()) {
+    jp2Timer = setInterval(async () => {
+      if (!item) return clearInterval(jp2Timer);
+      try { const fresh = await api('GET', base()); item.jp2 = fresh.jp2; const el = $('#jp2'); if (el) el.innerHTML = jp2Text(); if (item.jp2.ready >= item.jp2.total) clearInterval(jp2Timer); } catch (e) { clearInterval(jp2Timer); }
+    }, 2000);
+  }
+  watchMetaExtract();
+}
+function notifyPendingMetadata() {
+  const ms = item && item.metadata_suggestion;
+  if (!ms || ms.status !== 'pending' || !ms.signature || ms.signature === lastMetaNotifiedSig) return;
+  const changed = Object.values(ms.proposals || {}).filter(p => p.different).length;
+  if (!changed) return;
+  lastMetaNotifiedSig = ms.signature;
+  const isbnTxt = ms.chosen_isbn ? ` · ISBN ${ms.chosen_isbn}` : '';
+  say(`Book metadata extracted from Title/Technical pages (${changed} update${changed === 1 ? '' : 's'}${isbnTxt})`, false, {
+    label: 'Review & confirm',
+    onClick: () => openMetadataConfirmModal(),
+  });
+}
+function watchMetaExtract() {
+  clearInterval(metaTimer);
+  if (!item) return;
+  notifyPendingMetadata();
+  if (!item.metadata_extracting) return;
+  const curId = item.identifier;
+  metaTimer = setInterval(async () => {
+    if (!item || item.identifier !== curId) return clearInterval(metaTimer);
+    try {
+      const fresh = await api('GET', base());
+      if (!item || item.identifier !== curId) return clearInterval(metaTimer);
+      const wasExtracting = item.metadata_extracting;
+      item = fresh;
+      if (!fresh.metadata_extracting) {
+        clearInterval(metaTimer);
+        if (wasExtracting) {
+          render();
+          notifyPendingMetadata();
+        }
+      }
+    } catch (e) { clearInterval(metaTimer); }
+  }, 900);
 }
 const jp2Text = () => item.jp2.background
   ? (item.jp2.ready >= item.jp2.total ? `All ${item.jp2.total} leaves converted to JP2` : `Converting to JP2 in the background: <b class="num">${item.jp2.ready}</b> of <span class="num">${item.jp2.total}</span>`)
@@ -974,12 +1020,24 @@ function bookAttentionStrip() {
   if (!item || !item.leaves.length) return '';
   const smap = spreadMap();
   const flagged = item.leaves.filter(x => leafIssues(x).length > 0);
-  if (!flagged.length) return '';
-  return `<div class="qa-attn-strip" role="region" aria-label="Pages needing attention">
+  const ms = item.metadata_suggestion || {};
+  const pendCount = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
+  let metaHtml = '';
+  if (item.metadata_extracting) {
+    metaHtml = `<div class="meta-strip"><span>Running OCR &amp; ISBN lookup on Title / Technical pages…</span></div>`;
+  } else if (pendCount > 0 && reviewing()) {
+    metaHtml = `<div class="meta-strip">
+      <b>Metadata extracted (${pendCount} update${pendCount === 1 ? '' : 's'}${ms.chosen_isbn ? ` · ISBN ${esc(ms.chosen_isbn)}` : ''}):</b>
+      <button type="button" class="primary sm" id="reviewMetaBtn">Review &amp; confirm</button>
+      <button type="button" class="sm" id="dismissMetaBtn">Dismiss</button>
+    </div>`;
+  }
+  const attnHtml = flagged.length ? `<div class="qa-attn-strip" role="region" aria-label="Pages needing attention">
     <b>Needs attention (${flagged.length}):</b>
     ${flagged.slice(0, 8).map(x => `<button type="button" class="sm" data-jump-leaf="${x.leaf_number}" title="${esc(leafIssues(x).map(i => i.note).join('; '))}">${esc(leafPlaceLabel(x, smap))}</button>`).join('')}
     ${flagged.length > 8 ? `<span class="small muted">+${flagged.length - 8} more (see Pages → Attention)</span>` : ''}
-  </div>`;
+  </div>` : '';
+  return metaHtml + attnHtml;
 }
 function tile(l) {
   const card = l.page_type === 'Color Card';
@@ -1081,6 +1139,7 @@ function inspector(l, opts = {}) {
   return `<div class="inspector" title="${esc(SIDE[l.side])} camera, ${l.camera_time.toFixed(2)} s, ${l.retakes} retake${l.retakes === 1 ? '' : 's'}${l.captured_by ? ', shot by ' + esc(l.captured_by) : ''}">
     <strong class="num">${opts.quick ? `${SIDE[l.side]} L${l.leaf_number}` : `Leaf ${l.leaf_number}`}</strong>
     <select id="ptype" data-edit-n="${l.leaf_number}" aria-label="Page type" ${can ? '' : 'disabled'}>${options(cfg.page_types, l.page_type)}</select>
+    ${can ? `<span style="display:inline-flex;gap:3px" aria-label="Quick mark key pages">${[['Title', 'Title (3)'], ['Technical', 'Technical (4)'], ['Index', 'Index (5)']].map(([pt, tip]) => `<button type="button" class="qtag" data-qtype="${pt}" data-n="${l.leaf_number}" aria-pressed="${l.page_type === pt}" title="Mark as ${tip}">${pt === 'Technical' ? 'Tech' : pt}</button>`).join('')}</span>` : ''}
     <select id="rot" data-edit-n="${l.leaf_number}" aria-label="Rotation" ${can ? '' : 'disabled'}>${options(cfg.rotations, l.rotate_degree, r => r + '°')}</select>
     <button class="icon" id="retake" data-n="${l.leaf_number}" ${can && !busy ? '' : 'disabled'} title="Retake leaf ${l.leaf_number} (R)" aria-label="Retake leaf ${l.leaf_number}">${ico('retake')}</button>
     ${can ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Auto deskew / straighten leaf ${l.leaf_number} (W)">${ico('straighten')}<span>Deskew</span></button>
@@ -1181,6 +1240,7 @@ function pagesTab() {
         ${leafAttentionBanner(l)}
         <div class="pv-actions">
           <label class="f" style="min-width:120px">Type<select id="ptype" ${can ? '' : 'disabled'}>${options(cfg.page_types, l.page_type)}</select></label>
+          ${can ? `<div style="display:flex;gap:4px;align-items:center">${[['Title', 'Title (3)'], ['Technical', 'Technical (4)'], ['Index', 'Index (5)']].map(([pt, tip]) => `<button type="button" class="qtag" data-qtype="${pt}" data-n="${l.leaf_number}" aria-pressed="${l.page_type === pt}" title="Mark as ${tip}">${pt === 'Technical' ? 'Tech' : pt}</button>`).join('')}</div>` : ''}
           <label class="f" style="min-width:85px">Rotate<select id="rot" ${can ? '' : 'disabled'}>${options(cfg.rotations, l.rotate_degree, r => r + '°')}</select></label>
           <span class="gap"></span>
           <button class="icon" id="retake" ${can && !busy ? '' : 'disabled'} title="Retake leaf ${l.leaf_number} (R)" aria-label="Retake leaf">${ico('retake')}</button>
@@ -1242,12 +1302,31 @@ function detailsTab() {
       <div class="two"><label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options(cfg.collection_sets.map(c => c.name), item.collection_set)}</select></label>
         <label class="f">Scanning type<select name="scan_mode" ${can ? '' : 'disabled'}><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${item.scan_mode === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
       <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
-      <div class="two">${f('volume', 'Volume')}${f('isbn', 'ISBN or ISSN')}</div>
+      <div class="two">${f('volume', 'Volume')}<label class="f">ISBN or ISSN<div style="display:flex;gap:6px"><input name="isbn" value="${esc(item.isbn)}" ${can ? '' : 'disabled'} style="flex:1">${can ? `<button type="button" class="sm" id="pullIsbnBtn" ${busy ? 'disabled' : ''} title="Pull book metadata from Open Library &amp; Google Books using this ISBN">Pull ISBN</button>` : ''}</div></label></div>
       <div class="two">${me.role === 'admin' ? f('operator', 'Operator') : `<label class="f">Operator<input value="${esc(item.operator)}" disabled><span class="hint">Set to the agent who created the book</span></label>`}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
       <label class="f">Notes<textarea name="notes" rows="3" ${can ? '' : 'disabled'}>${esc(item.notes)}</textarea></label>
       ${can ? '<div><button class="primary" type="submit">Save book details<kbd>⌘S</kbd></button></div>' : ''}
     </form>
     <aside>
+      <div class="panel" style="margin-bottom:14px"><h3>Title, Technical &amp; Index Metadata</h3>
+        ${(() => {
+          const titleLeaves = item.leaves.filter(x => x.page_type === 'Title').map(x => `L${x.leaf_number}`);
+          const techLeaves = item.leaves.filter(x => x.page_type === 'Technical').map(x => `L${x.leaf_number}`);
+          const idxLeaves = item.leaves.filter(x => x.page_type === 'Index').map(x => `L${x.leaf_number}`);
+          const ms = item.metadata_suggestion || {};
+          const pend = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
+          return `<dl class="facts">
+            <dt>Title page</dt><dd>${titleLeaves.length ? esc(titleLeaves.join(', ')) : '<span class="muted">Not marked</span>'}</dd>
+            <dt>Technical page</dt><dd>${techLeaves.length ? esc(techLeaves.join(', ')) : '<span class="muted">Not marked</span>'}</dd>
+            <dt>Index page(s)</dt><dd>${idxLeaves.length ? esc(idxLeaves.join(', ')) : '<span class="muted">None marked</span>'}</dd>
+            <dt>Status</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : ms.status === 'dismissed' ? '<span class="small muted">Dismissed</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
+          </dl>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
+            ${pend && can ? '<button type="button" class="sm" id="reviewMetaBtn">Review &amp; confirm</button>' : ''}
+          </div>`;
+        })()}
+      </div>
       <div class="panel"><h3>Standard book size</h3>
         ${item.book_size ? `<dl class="facts"><dt>Format</dt><dd><b>${esc(item.book_size.format || 'Custom Size')}</b></dd><dt>Dimensions</dt><dd class="num">${esc(item.book_size.width_cm)} × ${esc(item.book_size.height_cm)} cm (${esc(item.book_size.width_in)} × ${esc(item.book_size.height_in)} in · ${esc(item.book_size.width_mm)} × ${esc(item.book_size.height_mm)} mm)</dd><dt>Source</dt><dd>${esc(item.book_size.source)} (retained in scandata &amp; metadata)</dd></dl>` : '<p class="small" style="margin:6px 0">Not yet detected. Enter known size below (e.g. 5.5 × 8.5 in) or click Detect from pages.</p>'}
         <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">
@@ -1308,8 +1387,15 @@ function outputTab() {
           ${od.package_dir ? `<dt>Package folder</dt><dd class="num">${esc(od.package_dir)}</dd>` : ''}
           ${od.local_books_path ? `<dt>Local archive</dt><dd class="num">${esc(od.local_books_path)}</dd>` : ''}
           ${item.book_size ? `<dt>Book dimensions</dt><dd class="num">${esc(item.book_size.label)}</dd>` : ''}
+          <dt>Title / Tech / Index</dt><dd>${(() => {
+            const tl = item.leaves.filter(x => x.page_type === 'Title').map(x => `L${x.leaf_number}`).join(', ') || '—';
+            const thl = item.leaves.filter(x => x.page_type === 'Technical').map(x => `L${x.leaf_number}`).join(', ') || '—';
+            const il = item.leaves.filter(x => x.page_type === 'Index').map(x => `L${x.leaf_number}`).join(', ') || '—';
+            return `Title: ${esc(tl)} · Technical: ${esc(thl)} · Index: ${esc(il)}`;
+          })()}</dd>
           <dt>Raw masters</dt><dd class="num">${od.raw_count} JPEG${od.raw_count === 1 ? '' : 's'} (${fmtBytes(od.raw_bytes)})${od.raw_dir ? ` · ${esc(od.raw_dir)}` : ''}</dd>
         </dl>
+        ${reviewing() ? `<div style="margin-top:8px"><button type="button" class="sm ico" id="outExtractMetaBtn">${ico('wand')}<span>Extract &amp; confirm metadata (OCR + ISBN)</span></button></div>` : ''}
       </div>
 
       <div class="panel">
@@ -1424,7 +1510,19 @@ function bindBook() {
   });
   bind('finish', () => run('finish', 'finish', 'Checking the book'));
   bind('reopen', () => { if (item.state !== 'packaging_completed' || confirm('Reopen capture? The package built for this book will be discarded and built again later.')) run('reopen', 'reopen', 'Reopening'); });
-  bind('package', () => run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)'));
+  bind('package', () => handlePackageTrigger());
+  bind('reviewMetaBtn', () => openMetadataConfirmModal());
+  bind('dismissMetaBtn', async () => {
+    try { item = await api('POST', `${base()}/confirm-metadata`, {dismiss: true}); render(); say('Metadata suggestion dismissed.'); }
+    catch (err) { say(err.message, true); }
+  });
+  bind('extractMetaBtn', () => runMetadataExtract({openModal: true}));
+  bind('outExtractMetaBtn', () => runMetadataExtract({openModal: true}));
+  bind('pullIsbnBtn', () => {
+    const typed = ($('#book input[name="isbn"]')?.value || item.isbn || '').trim();
+    if (!typed) { say('Enter an ISBN first to pull external book metadata.', true); $('#book input[name="isbn"]')?.focus(); return; }
+    runMetadataExtract({isbn: typed, openModal: true});
+  });
   bind('push', () => run('push', 'push', 'Sending to Repub'));
   bind('retryPush', () => run('retryPush', 'retry-push', 'Retrying push to Repub'));
   bind('repubStatus', () => run('repubStatus', 'repub-status', 'Checking Repub status'));
@@ -1540,6 +1638,14 @@ function bindBook() {
   $$('[data-del-one]').forEach(b => b.onclick = e => { e.stopPropagation(); openDeleteModal(+b.dataset.delOne, false); });
   $$('[data-del-spread]').forEach(b => b.onclick = e => { e.stopPropagation(); openDeleteModal(+b.dataset.delSpread, true); });
   const edit = (n, body) => api('PATCH', `${base()}/leaves/${n}`, body).then(reload).catch(e => { say(e.message, true); reload(); });
+  $$('[data-qtype]').forEach(b => b.onclick = () => {
+    const tn = +b.dataset.n;
+    const cur = leafBy(tn);
+    if (!cur) return;
+    sel = tn;
+    const nextPt = cur.page_type === b.dataset.qtype ? 'Normal' : b.dataset.qtype;
+    edit(tn, {page_type: nextPt});
+  });
   $$('select[data-edit]').forEach(s => s.onchange = () => { sel = +s.dataset.n; edit(sel, {[s.dataset.edit]: s.dataset.edit === 'rotate_degree' ? +s.value : s.value}); });
   if ($('#ptype')) $('#ptype').onchange = e => { const tn = e.target.dataset.editN !== undefined ? +e.target.dataset.editN : sel; edit(tn, {page_type: e.target.value}); };
   if ($('#rot')) $('#rot').onchange = e => { const tn = e.target.dataset.editN !== undefined ? +e.target.dataset.editN : sel; edit(tn, {rotate_degree: +e.target.value}); };
@@ -1943,6 +2049,176 @@ function openSpreadCaptureConfirm(kind, leaves, curTail, lastNum) {
     else run('shoot', 'shoot', 'Shooting spread at end');
   };
   $('#capRecapture', el).focus();
+}
+async function runMetadataExtract({isbn = '', openModal = true} = {}) {
+  if (busy || !item) return;
+  busy = true; say(isbn ? `Looking up ISBN ${isbn} & scanning Title/Technical pages…` : 'Running OCR & ISBN lookup on Title / Technical pages…'); render();
+  try {
+    const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true, isbn});
+    item = res.item;
+    busy = false;
+    render();
+    if (openModal) openMetadataConfirmModal();
+    else notifyPendingMetadata();
+  } catch (err) {
+    busy = false;
+    say(err.message, true);
+    render();
+  }
+}
+function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null, onSkipPackage = null} = {}) {
+  if (!item) return;
+  closeModal();
+  const ms = item.metadata_suggestion || {};
+  const props = ms.proposals || {};
+  const ext = ms.external_sources || {};
+  const rows = Object.values(props);
+  const srcList = (ms.source_leaves || []).map(x => `${x.page_type} (L${x.leaf_number})`);
+  const idxList = (item.index_leaves || ms.index_leaves || []).map(n => `L${n}`);
+  const extPills = Object.values(ext).map(s => `<span class="qa-pill ${s.status === 'found' ? 'ok' : s.status === 'error' ? 'warn' : ''}">${esc(s.label)}: ${esc(s.status === 'found' ? 'Found ✓' : s.status === 'error' ? 'Offline/Error' : 'Not found')}</span>`).join(' ');
+
+  const el = document.createElement('div');
+  el.className = 'modal-back';
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Confirm Book Metadata" style="max-width:760px">
+    <div class="modal-head"><h2>${beforePackage ? 'Confirm Book Metadata Before Packaging' : 'Confirm Extracted Book Metadata'}</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+    <p class="small" style="margin:0 0 8px">
+      ${srcList.length ? `<b>OCR pages:</b> ${esc(srcList.join(', '))}` : '<b>No Title/Technical pages marked</b>'}
+      ${idxList.length ? ` · <b>Index:</b> ${esc(idxList.join(', '))}` : ''}
+      ${ms.ocr_engines && ms.ocr_engines.includes('unavailable') ? ' · <span style="color:var(--bad)">Tesseract unavailable for OCR</span>' : ''}
+    </p>
+    <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px;padding:8px 10px;background:var(--soft);border-radius:8px">
+      <label class="f" style="flex:1;min-width:190px">ISBN for external catalog lookup<input id="metaIsbnInput" value="${esc(ms.chosen_isbn || item.isbn || '')}" placeholder="9780140328721"></label>
+      <button type="button" class="sm ico" id="metaRetryIsbn">${ico('refresh')}<span>Pull Open Library &amp; Google Books</span></button>
+      <div style="width:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${extPills || '<span class="small muted">Enter or OCR an ISBN to pull bibliographic records from Open Library &amp; Google Books.</span>'}</div>
+    </div>
+    ${rows.length ? `<div style="max-height:46vh;overflow:auto">
+      <table class="meta-tbl">
+        <thead><tr><th style="width:28px"><input type="checkbox" id="metaChkAll" title="Select all" ${rows.some(r => r.recommended) ? 'checked' : ''}></th><th>Field</th><th>Current</th><th>Extracted / External (editable)</th></tr></thead>
+        <tbody>${rows.map(p => `<tr data-mf="${esc(p.field)}">
+          <td><input type="checkbox" class="meta-chk" data-mchk="${esc(p.field)}" ${p.recommended ? 'checked' : ''}></td>
+          <td><b>${esc(p.label)}</b><div class="small muted">${esc(p.source || '')}</div></td>
+          <td class="small">${p.current ? esc(p.current) : '<span class="muted">— empty —</span>'}</td>
+          <td>
+            <input type="text" class="meta-val" data-mval="${esc(p.field)}" value="${esc(p.proposed)}" style="width:100%;padding:5px 8px;font-size:13px">
+            ${(p.alternatives || []).length ? `<div>${p.alternatives.map(a => `<button type="button" class="meta-alt" data-malt="${esc(p.field)}" data-altv="${esc(a.value)}" title="${esc(a.source)}">Use ${esc(a.source.split(' (')[0])}: ${esc(a.value)}</button>`).join('')}</div>` : ''}
+          </td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>` : `<p class="notice warn" style="margin:6px 0">No bibliographic fields were extracted yet. Mark clear <b>Title</b> / <b>Technical</b> pages or enter an ISBN above and pull from external sources.</p>`}
+    ${(ms.ocr_pages || []).some(op => op.text) ? `<details class="more" style="margin-top:8px"><summary class="small">Inspect OCR text from Title &amp; Technical pages</summary>${ms.ocr_pages.filter(op => op.text).map(op => `<div style="margin-bottom:8px"><div class="small"><b>Leaf ${op.leaf_number} (${esc(op.page_type)})</b></div><pre class="small" style="margin:4px 0;padding:8px;background:var(--soft);border-radius:6px;white-space:pre-wrap;max-height:130px;overflow:auto">${esc(op.text)}</pre></div>`).join('')}</details>` : ''}
+    <div id="metaMsg" class="msg" role="status" style="margin-top:8px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px">
+      <button type="button" id="m-cancel">Cancel</button>
+      ${beforePackage
+        ? `<button type="button" id="metaSkipPkgBtn">Skip &amp; Package As-Is</button>
+           <button type="button" class="primary ico" id="metaConfirmBtn">${ico('check')}<span>Confirm Metadata &amp; Package</span></button>`
+        : `<button type="button" id="metaDismissBtn">Dismiss</button>
+           <button type="button" class="primary ico" id="metaConfirmBtn" ${rows.length ? '' : 'disabled'}>${ico('check')}<span>Confirm &amp; Update Book</span></button>`}
+    </div>
+  </div>`;
+  document.body.appendChild(el); modalEl = el;
+  el.onclick = e => { if (e.target === el) closeModal(); };
+  $('#m-close', el).onclick = closeModal;
+  $('#m-cancel', el).onclick = closeModal;
+
+  const chkAll = $('#metaChkAll', el);
+  if (chkAll) chkAll.onchange = () => $$('.meta-chk', el).forEach(c => { c.checked = chkAll.checked; });
+  $$('.meta-val', el).forEach(inp => inp.oninput = () => {
+    const chk = $(`.meta-chk[data-mchk="${inp.dataset.mval}"]`, el);
+    if (chk) chk.checked = true;
+  });
+  $$('[data-malt]', el).forEach(b => b.onclick = () => {
+    const f = b.dataset.malt;
+    const inp = $(`.meta-val[data-mval="${f}"]`, el);
+    const chk = $(`.meta-chk[data-mchk="${f}"]`, el);
+    if (inp) inp.value = b.dataset.altv;
+    if (chk) chk.checked = true;
+  });
+  $('#metaRetryIsbn', el).onclick = async () => {
+    const typed = ($('#metaIsbnInput', el)?.value || '').trim();
+    const btn = $('#metaRetryIsbn', el);
+    btn.disabled = true;
+    const m = $('#metaMsg', el); if (m) { m.textContent = 'Running OCR & ISBN lookup…'; m.className = 'msg'; }
+    try {
+      const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true, isbn: typed});
+      item = res.item;
+      openMetadataConfirmModal({beforePackage, onAfterConfirm, onSkipPackage});
+    } catch (err) {
+      btn.disabled = false;
+      if (m) { m.textContent = err.message; m.className = 'msg err'; }
+    }
+  };
+  if ($('#metaDismissBtn', el)) $('#metaDismissBtn', el).onclick = async () => {
+    try {
+      item = await api('POST', `${base()}/confirm-metadata`, {dismiss: true});
+      closeModal(); render(); say('Metadata suggestion dismissed.');
+    } catch (err) {
+      const m = $('#metaMsg', el); if (m) { m.textContent = err.message; m.className = 'msg err'; }
+    }
+  };
+  if ($('#metaSkipPkgBtn', el)) $('#metaSkipPkgBtn', el).onclick = async () => {
+    try {
+      item = await api('POST', `${base()}/confirm-metadata`, {dismiss: true});
+      closeModal(); render();
+      onSkipPackage?.();
+    } catch (err) {
+      closeModal();
+      onSkipPackage?.();
+    }
+  };
+  $('#metaConfirmBtn', el).onclick = async () => {
+    const chosen = {};
+    $$('.meta-chk', el).forEach(c => {
+      if (!c.checked) return;
+      const val = ($(`.meta-val[data-mval="${c.dataset.mchk}"]`, el)?.value || '').trim();
+      if (val) chosen[c.dataset.mchk] = val;
+    });
+    if (!Object.keys(chosen).length) {
+      const m = $('#metaMsg', el);
+      if (m) { m.textContent = beforePackage ? 'Check at least one field to update, or click Skip & Package As-Is.' : 'Check at least one field to update.'; m.className = 'msg err'; }
+      return;
+    }
+    const btn = $('#metaConfirmBtn', el); btn.disabled = true;
+    try {
+      item = await api('POST', `${base()}/confirm-metadata`, {fields: chosen});
+      lastMetaNotifiedSig = (item.metadata_suggestion && item.metadata_suggestion.signature) || '';
+      closeModal();
+      say(`Confirmed book metadata (${Object.keys(chosen).join(', ')}).`);
+      render();
+      onAfterConfirm?.();
+    } catch (err) {
+      btn.disabled = false;
+      const m = $('#metaMsg', el); if (m) { m.textContent = err.message; m.className = 'msg err'; }
+    }
+  };
+}
+async function handlePackageTrigger() {
+  if (!item || busy) return;
+  const doPkg = () => run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)');
+  const ms = item.metadata_suggestion || {};
+  const hasTT = item.leaves.some(x => x.page_type === 'Title' || x.page_type === 'Technical');
+  const shouldCheck = ms.status === 'pending' || item.metadata_needs_extract
+    || (!hasTT && item.isbn && (!item.creator || !item.publisher || !item.date) && ms.status !== 'confirmed' && ms.status !== 'dismissed');
+  if (!shouldCheck) return doPkg();
+  if (ms.status === 'pending' && !item.metadata_needs_extract) {
+    return openMetadataConfirmModal({beforePackage: true, onAfterConfirm: doPkg, onSkipPackage: doPkg});
+  }
+  busy = true; say('Extracting Title/Technical & ISBN metadata before packaging…'); render();
+  try {
+    const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true});
+    item = res.item;
+    busy = false;
+    render();
+    const pend = item.metadata_suggestion && item.metadata_suggestion.status === 'pending'
+      && Object.values(item.metadata_suggestion.proposals || {}).some(p => p.different);
+    if (pend) {
+      return openMetadataConfirmModal({beforePackage: true, onAfterConfirm: doPkg, onSkipPackage: doPkg});
+    }
+    doPkg();
+  } catch (err) {
+    busy = false; render();
+    doPkg();
+  }
 }
 async function run(kind, path, working, body = undefined) {
   if (busy) return;
@@ -2946,6 +3222,7 @@ document.addEventListener('keydown', e => {
   else if ((key === 'k' || key === 'K') && ['capture', 'pages'].includes(tab) && (sel !== null || shown.length) && canEditLeaves()) runProcess('auto_crop');
   else if ((key === 'x' || key === 'X') && tab === 'pages' && sel !== null && canEditLeaves()) { cropDraft = cropDraft ? null : [0.05, 0.05, 0.95, 0.95]; render(); }
   else if ((key === 'l' || key === 'L') && tab !== 'details') { $('#laserToggle')?.click(); }
+  else if ((key === 'm' || key === 'M') && tab !== 'details' && reviewing()) { runMetadataExtract({openModal: true}); }
   else if ((key === 'f' || key === 'F') && tab !== 'details' && item.leaves.length) openFullView(sel !== null ? sel : item.leaves[0].leaf_number);
   else if ((key === 'r' || key === 'R') && sel !== null && canEditLeaves()) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
   else if ((key === 'v' || key === 'V') && sel !== null && canEditLeaves()) {

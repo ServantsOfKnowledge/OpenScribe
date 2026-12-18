@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS items (
     repub_state TEXT NOT NULL DEFAULT '',
     correction_notes TEXT NOT NULL DEFAULT '{}',
     corrected_leaves TEXT NOT NULL DEFAULT '[]',
+    metadata_suggestion TEXT NOT NULL DEFAULT '{}',
     scale_ppi REAL NOT NULL DEFAULT 0,
     scale_unit TEXT NOT NULL DEFAULT 'cm',
     scale_source TEXT NOT NULL DEFAULT 'ppi',
@@ -98,6 +99,7 @@ ITEM_MIGRATIONS = {
     "repub_state": "TEXT NOT NULL DEFAULT ''",
     "correction_notes": "TEXT NOT NULL DEFAULT '{}'",
     "corrected_leaves": "TEXT NOT NULL DEFAULT '[]'",
+    "metadata_suggestion": "TEXT NOT NULL DEFAULT '{}'",
     "scale_ppi": "REAL NOT NULL DEFAULT 0",
     "scale_unit": "TEXT NOT NULL DEFAULT 'cm'",
     "scale_source": "TEXT NOT NULL DEFAULT 'ppi'",
@@ -225,6 +227,13 @@ class Store:
                 (float(width_mm), float(height_mm), source, time.time(), item_id),
             )
 
+    def set_metadata_suggestion(self, item_id: str, suggestion_json: str) -> None:
+        with self.conn() as c:
+            c.execute(
+                "UPDATE items SET metadata_suggestion = ?, updated_at = ? WHERE id = ?",
+                (suggestion_json, time.time(), item_id),
+            )
+
     def set_book_rotations(self, item_id: str, **rots: int | None) -> None:
         fields = {k: v for k, v in rots.items() if k in ("rot_left", "rot_right", "rot_insert")}
         if not fields:
@@ -311,7 +320,7 @@ class Store:
             "state", "title", "creator", "language", "collection_set", "page_progression",
             "publisher", "date", "volume", "isbn", "operator", "ppi", "notes", "scan_mode",
             "rot_left", "rot_right", "rot_insert", "scale_ppi", "scale_unit", "scale_source",
-            "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves",
+            "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves", "metadata_suggestion",
         }
         clean_item = {k: v for k, v in item_fields.items() if k in allowed_item_cols}
         clean_item["updated_at"] = time.time()

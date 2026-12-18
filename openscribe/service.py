@@ -36,6 +36,7 @@ from .config import PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, SCAN_MODES,
 from . import auth, processor
 from .auth import AuthError
 from .diagnostics import StationLogBuffer
+from .metadata_extract import build_metadata_suggestion, suggestion_signature
 from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
 from .portal_link import PortalError, PortalLink
 from .repub import RepubClient, RepubError, build_repub_client
@@ -59,7 +60,8 @@ class WorkflowError(Exception):
 
 class Station:
     def __init__(self, settings: Settings, rig: CameraRig | None = None,
-                 store: Store | None = None, repub: RepubClient | None = None, portal_http=None):
+                 store: Store | None = None, repub: RepubClient | None = None, portal_http=None,
+                 isbn_fetcher=None):
         self.s = settings
         self.root = Path(settings.data_dir)
         (self.root / "items").mkdir(parents=True, exist_ok=True)
@@ -72,6 +74,8 @@ class Station:
         self.camera_token = self._load_camera_token()
         self._jobs: dict[tuple[str, int], Future] = {}
         self._ocr_jobs: dict[tuple[str, int], Future] = {}
+        self._meta_jobs: dict[str, Future] = {}
+        self._isbn_fetcher = isbn_fetcher
         self._jobs_lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=settings.worker_count(), thread_name_prefix="jp2")
         self.throttle = auth.LoginThrottle()
@@ -312,7 +316,7 @@ class Station:
             notes.append({"code": "underexposed", "severity": "warn", "source": "system",
                           "note": f"Underexposed / dark page (brightness {mean_luma:.0f}/255 — increase lamp power or exposure)", "ts": now})
         clipped_white = float((small_gray >= 250).mean())
-        if page_type in ("Normal", "Title", "Index") and clipped_white > 0.28:
+        if page_type in ("Normal", "Title", "Technical", "Index") and clipped_white > 0.28:
             notes.append({"code": "overexposed", "severity": "warn", "source": "system",
                           "note": f"Overexposed / blown highlights ({int(clipped_white * 100)}% clipped white — lower exposure or dim lamps)", "ts": now})
         # Light-source uniformity & specular hotspot checks on central page area
@@ -321,7 +325,7 @@ class Station:
         ix0, ix1 = int(sw * 0.15), int(sw * 0.85)
         core = small_gray[iy0:iy1, ix0:ix1] if (iy1 > iy0 + 20 and ix1 > ix0 + 20) else small_gray
         ch, cw = core.shape
-        if page_type in ("Normal", "Title", "Index", "Cover") and ch >= 20 and cw >= 20 and std_luma >= 8.0:
+        if page_type in ("Normal", "Title", "Technical", "Index", "Cover") and ch >= 20 and cw >= 20 and std_luma >= 8.0:
             core_mean = float(np.mean(core))
             lr_diff = abs(float(np.mean(core[:, :cw // 2])) - float(np.mean(core[:, cw // 2:])))
             tb_diff = abs(float(np.mean(core[:ch // 2, :])) - float(np.mean(core[ch // 2:, :])))
@@ -346,7 +350,7 @@ class Station:
         if self.s.blur_threshold > 0 and 0 <= blur_score < self.s.blur_threshold:
             notes.append({"code": "blurry", "severity": "warn", "source": "system",
                           "note": f"Blurry image (sharpness {blur_score} < {int(self.s.blur_threshold)}) — retake recommended", "ts": now})
-        if page_type in ("Normal", "Title", "Index", "Cover"):
+        if page_type in ("Normal", "Title", "Technical", "Index", "Cover"):
             skew = self._detect_skew(work)
             if abs(skew) > 2.0:
                 notes.append({"code": "skewed", "severity": "warn", "source": "system",
@@ -384,7 +388,7 @@ class Station:
         tmp.replace(path)
         self._write_thumbs(identifier, leaf_number, rotate_degree)
         self._queue_jp2(identifier, leaf_number)
-        self._queue_ocr(identifier, leaf_number, rotate_degree)
+        self._queue_ocr(identifier, leaf_number, rotate_degree, force=(page_type in ("Title", "Technical", "Index")))
         w, h = self._upright_dims(path, rotate_degree)
         blur = self.compute_blur_score(path)
         sys_notes, mean_luma = self._evaluate_leaf_qa(path, rotate_degree, page_type, blur, auto_actions=auto_actions)
@@ -439,7 +443,7 @@ class Station:
 
     @staticmethod
     def _scene(page_type: str) -> str | None:
-        return {"Color Card": "color_card", "Cover": "cover"}.get(page_type)
+        return {"Color Card": "color_card", "Cover": "cover", "Title": "title", "Technical": "technical", "Index": "index"}.get(page_type)
 
     def _add_leaf(self, item: dict, number: int, side: str, shot, page_type: str, actor: dict | None = None) -> dict:
         rotation = self.book_rotation(item, side)
@@ -454,6 +458,8 @@ class Station:
             mean_luma=mean_luma, qa_notes=json.dumps(qa_notes),
             width=width, height=height)
         added["qa_notes"] = qa_notes
+        if page_type in ("Title", "Technical"):
+            self._queue_metadata_extract(item["identifier"])
         return self._attach_raw_info(item["identifier"], added)
 
     # ---- background JP2 conversion ----------------------------------------
@@ -489,11 +495,11 @@ class Station:
                                                       self._jp2_path(identifier, l["leaf_number"])))
         return {"ready": ready, "total": len(leaves), "background": self.s.background_jp2}
 
-    def _queue_ocr(self, identifier: str, leaf_number: int, rotate_degree: int = 0) -> None:
-        if not (self.s.generate_pdf_ocr and self.s.background_ocr):
+    def _queue_ocr(self, identifier: str, leaf_number: int, rotate_degree: int = 0, *, force: bool = False) -> None:
+        if not force and not (self.s.generate_pdf_ocr and self.s.background_ocr):
             return
-        from .ocr_pdf import build_leaf_ocr, ocr_capabilities
-        if not ocr_capabilities().get("ready"):
+        from .ocr_pdf import ocr_capabilities
+        if not ocr_capabilities().get("tesseract_available"):
             return
         src = self._capture_path(identifier, leaf_number)
         ocr_dir = self.item_dir(identifier) / "ocr"
@@ -501,10 +507,32 @@ class Station:
         ppi = int(self.s.ppi)
 
         def job() -> None:
-            build_leaf_ocr(src, rotate_degree, ocr_dir, leaf_number, lang=lang, dpi=ppi)
+            from .metadata_extract import ocr_leaf_text
+            ocr_leaf_text(src, rotate_degree, ocr_dir, leaf_number, lang=lang, dpi=ppi)
 
         with self._jobs_lock:
             self._ocr_jobs[(identifier, leaf_number)] = self._pool.submit(job)
+
+    def _wait_meta(self, identifier: str) -> None:
+        with self._jobs_lock:
+            fut = self._meta_jobs.get(identifier)
+        if fut is not None:
+            try:
+                fut.result()
+            except Exception:
+                pass
+            with self._jobs_lock:
+                self._meta_jobs.pop(identifier, None)
+
+    def _queue_metadata_extract(self, identifier: str) -> None:
+        def job() -> None:
+            try:
+                self.extract_metadata(identifier, lookup_isbn=True, quiet_if_empty=True)
+            except Exception as exc:
+                logging.getLogger("openscribe.service").debug("Background metadata extract skipped for %s: %s", identifier, exc)
+
+        with self._jobs_lock:
+            self._meta_jobs[identifier] = self._pool.submit(job)
 
     def _wait_ocr(self, identifier: str) -> None:
         with self._jobs_lock:
@@ -652,6 +680,7 @@ class Station:
 
         self._wait_jp2(identifier)
         self._wait_ocr(identifier)
+        self._wait_meta(identifier)
         folder = self.item_dir(identifier)
         for sub in ("capture", "raw", "originals", "thumbs", "upright", "jp2", "ocr"):
             target = folder / sub
@@ -720,6 +749,15 @@ class Station:
         item["jp2"] = self.jp2_progress(identifier)
         item["qc"] = self.qc(identifier) if item["leaves"] else {"errors": [], "warnings": []}
         item["undo_label"] = self._peek_undo(identifier) if item["state"] in LEAF_EDITABLE else ""
+        ms = self._decode_json_field(item.get("metadata_suggestion"), {})
+        item["metadata_suggestion"] = ms
+        with self._jobs_lock:
+            mfut = self._meta_jobs.get(identifier)
+            item["metadata_extracting"] = bool(mfut and not mfut.done())
+        meta_sig = suggestion_signature(leaves, item.get("isbn") or "")
+        has_title_tech = any(l["page_type"] in ("Title", "Technical") for l in leaves)
+        item["metadata_needs_extract"] = bool(has_title_tech and (not ms or ms.get("signature") != meta_sig))
+        item["index_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Index"]
         return item
 
     @staticmethod
@@ -948,6 +986,8 @@ class Station:
         if item["state"] == "under_correction":
             corrected = sorted(set(self._decode_json_field(item.get("corrected_leaves"), [])) | {leaf_number})
             self.store.set_repub_status(item["id"], corrected_leaves=json.dumps(corrected))
+        if leaf["page_type"] in ("Title", "Technical"):
+            self._queue_metadata_extract(identifier)
         return updated
 
     def retake(self, identifier: str, leaf_number: int, actor: dict | None = None) -> dict:
@@ -1018,6 +1058,14 @@ class Station:
         self._attach_raw_info(identifier, updated)
         if "rotate_degree" in fields:  # the JP2 stays unrotated; only the previews change
             self._write_thumbs(identifier, leaf_number, fields["rotate_degree"])
+            for ext in ("pdf", "hocr", "txt"):
+                (self.item_dir(identifier) / "ocr" / f"{leaf_number:04d}.{ext}").unlink(missing_ok=True)
+        eff_type = updated["page_type"]
+        eff_rot = updated["rotate_degree"]
+        if eff_type in ("Title", "Technical", "Index"):
+            self._queue_ocr(identifier, leaf_number, eff_rot, force=True)
+        if eff_type in ("Title", "Technical"):
+            self._queue_metadata_extract(identifier)
         return updated
 
     @staticmethod
@@ -1043,6 +1091,7 @@ class Station:
         self._push_undo(item, "Delete spread" if len(remove_nums) == 2 and event_name == "spread_deleted" else (f"Delete {len(remove_nums)} leaves" if len(remove_nums) > 1 else f"Delete leaf {remove_nums[0]}"))
         self._wait_jp2(identifier)
         self._wait_ocr(identifier)
+        self._wait_meta(identifier)
         folder = self.item_dir(identifier)
         for n in remove_nums:
             self._capture_path(identifier, n).unlink(missing_ok=True)
@@ -2195,6 +2244,101 @@ class Station:
             raise WorkflowError(str(exc), 422) from exc
         self._event(item, f"ocr_pdf_generated ({use_lang})", actor)
         return res
+
+    def extract_metadata(
+        self,
+        identifier: str,
+        *,
+        lookup_isbn: bool = True,
+        isbn_override: str = "",
+        lang: str | None = None,
+        leaf_numbers: list[int] | None = None,
+        run_ocr: bool = True,
+        quiet_if_empty: bool = False,
+        actor: dict | None = None,
+    ) -> dict:
+        """Run OCR on Title/Technical pages, parse bibliographic data, and pull external ISBN records."""
+        item = self._item(identifier)
+        leaves = self.store.list_leaves(item["id"])
+        has_targets = bool(
+            leaf_numbers
+            or any(l["page_type"] in ("Title", "Technical") for l in leaves)
+            or str(isbn_override or item.get("isbn") or "").strip()
+        )
+        if not has_targets:
+            if quiet_if_empty:
+                return {"suggestion": {}, "item": self.get_item(identifier)}
+            raise WorkflowError("Mark at least one Title or Technical page (or enter an ISBN) first.", 422)
+
+        self._wait_ocr(identifier)
+        use_lang = (lang or self.s.ocr_language or "eng").strip() or "eng"
+        suggestion = build_metadata_suggestion(
+            item=item,
+            leaves=leaves,
+            item_dir=self.item_dir(identifier),
+            lang=use_lang,
+            lookup_isbn=lookup_isbn,
+            isbn_override=isbn_override,
+            leaf_numbers=leaf_numbers,
+            run_ocr=run_ocr,
+            fetcher=self._isbn_fetcher,
+        )
+        prev = self._decode_json_field(item.get("metadata_suggestion"), {})
+        if (quiet_if_empty
+                and prev.get("signature") == suggestion.get("signature")
+                and prev.get("status") in ("confirmed", "dismissed")):
+            suggestion["status"] = prev["status"]
+        self.store.set_metadata_suggestion(item["id"], json.dumps(suggestion))
+        if not quiet_if_empty:
+            isbn_note = f" (ISBN {suggestion['chosen_isbn']})" if suggestion.get("chosen_isbn") else ""
+            self._event(item, f"metadata_extracted ({len(suggestion.get('proposals') or {})} fields{isbn_note})", actor)
+        return {"suggestion": suggestion, "item": self.get_item(identifier)}
+
+    def confirm_metadata(
+        self,
+        identifier: str,
+        *,
+        fields: dict | None = None,
+        dismiss: bool = False,
+        actor: dict | None = None,
+    ) -> dict:
+        """Apply staff-confirmed metadata extracted from Title/Technical pages or external ISBN lookup."""
+        item = self._item(identifier)
+        leaves = self.store.list_leaves(item["id"])
+        suggestion = self._decode_json_field(item.get("metadata_suggestion"), {})
+        if dismiss:
+            if not suggestion.get("signature"):
+                suggestion["signature"] = suggestion_signature(leaves, item.get("isbn") or "")
+            suggestion["status"] = "dismissed"
+            suggestion["dismissed_at"] = round(time.time(), 2)
+            self.store.set_metadata_suggestion(item["id"], json.dumps(suggestion))
+            self._event(item, "metadata_suggestion_dismissed", actor)
+            return self.get_item(identifier)
+
+        if item["state"] not in REVIEWING:
+            raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
+        allowed = {"title", "creator", "language", "publisher", "date", "volume", "isbn", "notes", "page_progression"}
+        incoming = {k: v for k, v in (fields or {}).items() if k in allowed}
+        clean = self._check_book_fields(incoming) if incoming else {}
+        if not clean:
+            raise WorkflowError("Select at least one metadata field to confirm and update.", 422)
+
+        self._push_undo(item, "Confirm extracted metadata")
+        suggestion["status"] = "confirmed"
+        suggestion["confirmed_by"] = actor["username"] if actor else ""
+        suggestion["confirmed_at"] = round(time.time(), 2)
+        suggestion["applied_fields"] = sorted(clean.keys())
+        eff_isbn = clean.get("isbn", item.get("isbn") or "")
+        suggestion["signature"] = suggestion_signature(leaves, eff_isbn)
+        for k, val in clean.items():
+            if k in suggestion.get("proposals", {}):
+                suggestion["proposals"][k]["current"] = str(val)
+                suggestion["proposals"][k]["different"] = (str(val) != str(suggestion["proposals"][k].get("proposed") or ""))
+                suggestion["proposals"][k]["recommended"] = False
+        self.store.update_item(item["id"], **clean)
+        self.store.set_metadata_suggestion(item["id"], json.dumps(suggestion))
+        self._event(item, f"metadata_confirmed ({', '.join(sorted(clean.keys()))})", actor)
+        return self.get_item(identifier)
 
     def _camera_model(self) -> str:
         models = {c["model"] for c in self.rig.status() if c.get("model")}
