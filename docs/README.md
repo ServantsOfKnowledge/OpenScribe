@@ -1,8 +1,10 @@
 # OpenScribe
 
+See also the full **[Product & System Architecture Guide](product_overview.md)** (live at `/guide#arch`) and **[Product Marketing Brochure](product_brochure.md)** (live at `/guide#brochure`).
+
 A capture station: describe a book, shoot left and right pages and inserts, review and retake,
-build the `<identifier>_preimage.zip` package and hand it to Repub. When no Repub server URL
-is configured, packages are copied to `<data>/outbox/<identifier>/`.
+build the `<identifier>_preimage.zip` package (plus optional searchable PDF, `_hocr.html.gz`, and `_djvu.txt`),
+and hand it to Repub or stage locally in `scribe_books/<identifier>/`.
 
 ## Run it
 

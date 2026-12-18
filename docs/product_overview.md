@@ -1,0 +1,121 @@
+![Servants of Knowledge Logo](../openscribe/static/assets/sok-logo.png)
+
+# SOK OpenScribe — Product & Architecture Document
+
+**Open-Source Archival Book Digitization Station & Central Fleet Operations Portal**  
+*Built for Servants of Knowledge (SOK)*
+
+---
+
+## 1. Executive Summary
+
+**SOK OpenScribe** is a two-service archival digitization platform designed for cultural heritage institutions, libraries, and scanning centers:
+
+- **OpenScribe Capture Station (`openscribe`)** — A local-first FastAPI + HTML5/PWA workstation that drives dual Book cradles, single-camera Folio rigs, or combined 2+1 Book+Folio setups. It performs startup & mode-specific calibration, camera hardware optimization & parity checks, non-destructive on-the-fly crop & deskew, automated visual Self-QA (blur, exposure, lamp balance, specular glare, visual Color Card verification), background JPEG 2000 encoding, optional on-station Searchable PDF + Internet Archive OCR generation (`tesseract` + `pymupdf`), multi-step Undo, and archival preimage packaging.
+- **OpenScribe Portal (`openscribe-portal`)** — A lightweight central fleet administration server for managing scanning centers, operators, collection sets, central policy locks, live camera diagnostics, and cross-station book tracking without moving heavy image files off the scanning station.
+
+> OpenScribe is built for **offline-resilient archival production**: stations keep capturing, authenticating cached operators, preserving untouched `raw/` camera masters alongside processed working copies, maintaining a bounded 10-step local `.undo/` recovery stack, and staging complete deliverable folders in `scribe_books/<identifier>/` even when the Central Portal or Repub server is unreachable.
+
+---
+
+## 2. System Architecture
+
+OpenScribe separates **high-bandwidth capture & image processing** (kept strictly local on the station), **central governance** (`OpenScribe-Portal`), and **optional downstream ingest** (`Repub` / Internet Archive).
+
+```mermaid
+flowchart LR
+    subgraph Hardware["Capture Hardware (USB / LAN / Mobile)"]
+        LC["Left Camera (gphoto2 DSLR / PTP / v4l2 / Mobile)"]
+        RC["Right Camera (gphoto2 DSLR / PTP / v4l2 / Mobile)"]
+        IC["Insert / Folio Camera (Foldouts, Maps, Single Folio)"]
+        LASER["Optional Hardware Laser Guide Hook"]
+    end
+
+    subgraph Station["OpenScribe Station (:8001 HTTP / :8443 HTTPS)"]
+        API["FastAPI App & Auth (Cookie + X-OpenScribe)"]
+        CAL["Rig Calibration (Book / Folio Baseline, Optics, Camera Optimize)"]
+        RIG["CameraRig Drivers & USB Claim Recovery"]
+        PIPE["On-the-Fly Crop, Deskew & Self-QA (Blur, Lighting, Color Card)"]
+        UNDO["Bounded 10-Step Snapshot Undo (.undo/)"]
+        BG["ThreadPools: Background JP2 & Per-Leaf Tesseract OCR"]
+        PKG["Packager & OCR/PDF Merger (ZIP, meta.xml, scandata.json, PDF, hOCR, djvu.txt, Checksums)"]
+        DB[("SQLite station.db")]
+        DISK[("raw/ + capture/ + ocr/ + package/ + scribe_books/")]
+        PORTALLINK["PortalLink Sync (30s Heartbeat)"]
+        REPUBC["RepubApiClient / OutboxClient"]
+    end
+
+    subgraph Control["Central & Downstream Services"]
+        PORTAL["OpenScribe-Portal (:8100)"]
+        REPUB["Repub Server (/submit/)"]
+    end
+
+    LC & RC & IC --> RIG
+    CAL --> RIG
+    RIG --> API
+    API --> PIPE --> DISK
+    PIPE --> UNDO
+    PIPE --> BG --> PKG --> DISK
+    API <--> DB
+    API --> LASER
+    PORTALLINK <-->|"Heartbeat, Diagnostics, Agents, Books"| PORTAL
+    REPUBC -->|"Preimage ZIP + Metadata + Dimensions"| REPUB
+    REPUBC -.->|"Offline / No URL Fallback"| DISK
+```
+
+### Core Repository Modules
+
+| Component | Module | Responsibility |
+| :--- | :--- | :--- |
+| Station CLI & App Mode | `openscribe/__main__.py` | HTTP/HTTPS startup, desktop window (`app`), macOS `.app` / Linux `.desktop` installer (`install-desktop`), CLI password/admin recovery |
+| Station Web & API | `openscribe/app.py` | FastAPI endpoints, CSRF `X-OpenScribe`, session auth, mobile pairing, mid-book insert/recapture, undo, OCR/PDF generation, scale & station calibration, live `/guide` docs |
+| Workflow Engine | `openscribe/service.py` | Book lifecycle state machine, Book/Folio calibration profiles, Left=Color Card / Right=Cover start checks, Self-QA (blur/lighting/glare/Color Card), 10-step undo, background JP2/OCR queues |
+| Image Processing | `openscribe/processor.py` | 1:1 lossless pixel slicing (`crop_image`), rotation, grayscale thresholding, border contour detection, and optional `page_dewarp` |
+| On-Station OCR & PDF | `openscribe/ocr_pdf.py` | Single-pass Tesseract OCR per leaf (`pdf` + `hocr` + `txt`) with PyMuPDF multi-page searchable PDF, `<id>_hocr.html[.gz]`, and `<id>_djvu.txt` assembly |
+| Camera Abstraction | `openscribe/cameras/__init__.py` | Unified `CameraRig` for `gphoto2` (with macOS `ptpcamerad` recovery), `ptp`, `http`, `v4l2`, LAN `mobile`, and `simulated` drivers |
+| Packaging & Checksums | `openscribe/packager.py` | Archival JP2 encoding, `scandata.json` (calibrated PPI & bibliographic dimensions), `*_meta.xml`, `*_preimage.zip`, MD5/SHA1/SHA256/CRC32 digests |
+| Repub Integration | `openscribe/repub.py` | `RepubApiClient` submission/polling, `under_correction` retake round-trips, and `OutboxClient` offline staging into `scribe_books/` |
+| Diagnostics & Parity | `openscribe/diagnostics.py` | Camera discovery, live widget pull/set, automated archival camera optimization (ISO/f/8/WB/JPEG), cross-camera parity check & sync, ring logs |
+| Persistence & Config | `openscribe/store.py`, `openscribe/config.py` | Thread-safe SQLite store (contiguous renumber, mid-book shift, snapshot restore) and layered `station.json` config |
+| Station UI / PWA | `openscribe/static/index.html`, `camera.html`, `guide.html`, `sw.js` | Single-screen workstation + PWA, edge check popup stack, insert/recapture dialogs, undo (`Ctrl/⌘+Z`), dual cm/in canvas rulers, 10%–200% zoom lens, Output viewer |
+| Central Portal | `OpenScribe-Portal/portal/app.py` | Center/station/agent/collection governance, enrollment codes, remote hardware diagnostics, and central book tracking |
+
+---
+
+## 3. Book Lifecycle & Dual-Master Storage
+
+```mermaid
+stateDiagram-v2
+    [*] --> identifier_assigned: Create Book (Inherits Station Book/Folio Calibration)
+    identifier_assigned --> scribing: First Spread (Left Color Card + Right Cover) or Folio
+    scribing --> ready_for_packaging: Finish Capture + QC + Visual Color Card + Book Size
+    ready_for_packaging --> scribing: Reopen, Undo, or Delete Below Min Leaves
+    scribing --> identifier_assigned: Undo All or Delete All Leaves
+    ready_for_packaging --> packaging: Start Package
+    packaging --> packaging_completed: Preimage ZIP + Meta + Checksums (+ Optional PDF & OCR)
+    packaging_completed --> scribing: Reopen
+    packaging_completed --> upload_queued: Send to Repub OR Stage in scribe_books
+    upload_queued --> under_correction: Repub Flags Leaves
+    under_correction --> upload_queued: Retake + Submit Corrections
+```
+
+```text
+<data_dir>/items/<identifier>/
+├── raw/            0000.jpg ... NNNN.jpg   # Untouched camera master JPEGs
+├── originals/      0000.jpg ...            # Pre-crop/skew reset backup
+├── capture/        0000.jpg ... NNNN.jpg   # Active working images (1:1 crop / deskew)
+├── .undo/          <ts>_<seq>/             # Bounded last 10 undo snapshots (hardlinked)
+├── jp2/            0000.jp2 ... NNNN.jp2   # Background-encoded JPEG 2000 cache
+├── ocr/            0000.{pdf,hocr,txt}     # Background per-leaf Tesseract cache
+└── package/        <id>_preimage.zip, <id>_meta.xml, <id>_checksums.json,
+                    [optional] <id>.pdf, <id>_hocr.html[.gz], <id>_djvu.txt
+```
+
+---
+
+## 4. Archival Standards & Verification
+
+- **Spatial Resolution & Zero-Loss Crop**: Targets $\ge 300\text{–}360\text{ PPI}$ with `crop_image()` performing strict 1:1 NumPy slices (no downsampling) while keeping raw masters intact.
+- **Color & Metrology**: Enforces opening Left `Color Card` + Right `Cover`, visual HSV chromatic patch validation, dual `cm/mm` + `in` calibrated canvas scales, and standard bibliographic dimensions in `scandata.json` & `*_meta.xml`.
+- **Self-QA & Edge Alerts**: Live checks for blur, under/overexposure, uneven illumination gradients, specular glare hotspots, Left/Right lamp imbalance, skew, and missing Color Cards with per-spread attention banners and floating edge popups.
+- **Test Verification**: `OpenScribe` (**85 passing tests**) + `OpenScribe-Portal` (**18 passing tests**).

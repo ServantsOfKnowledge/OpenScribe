@@ -269,6 +269,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def camera_page():
         return FileResponse(STATIC / "camera.html")
 
+    @app.get("/guide")
+    def guide_page():
+        return FileResponse(STATIC / "guide.html")
+
     # ---- reference data for the UI -------------------------------------------
     @app.get("/api/config")
     def config(op: dict = Depends(current_agent)):

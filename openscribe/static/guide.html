@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SOK OpenScribe — Product Docs, Architecture & Brochure</title>
+<link rel="icon" href="/assets/sok-logo.png">
+<style>
+  @font-face{font-family:'Inter';font-style:normal;font-weight:400 700;font-display:swap;src:url(/assets/InterVariable.woff2) format('woff2')}
+  :root{--bg:#f8f8f6;--card:#fff;--ink:#171717;--text:#4c4c4a;--line:#e5e4df;--line2:#cdccc6;--soft:#f2f1ed;--accent:#1b4d3e;--warn-bg:#fff8db;--warn-bd:#e6d46c;--blue:#2b5b84}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+  header.bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:12px 24px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-weight:700;font-size:15px}
+  .brand img{width:28px;height:28px;border-radius:50%}
+  .tabs{display:inline-flex;gap:6px;background:var(--soft);padding:3px;border-radius:8px;border:1px solid var(--line)}
+  .tabs button{border:0;background:transparent;padding:6px 12px;border-radius:6px;font:inherit;font-size:13px;font-weight:600;color:var(--text);cursor:pointer}
+  .tabs button[aria-selected="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .spacer{flex:1}
+  a.btn,button.btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:7px;border:1px solid var(--line2);background:#fff;color:var(--ink);text-decoration:none;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+  a.btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+  main{max-width:1080px;margin:24px auto 64px;padding:0 20px}
+  section.doc[hidden]{display:none}
+  .hero{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px 32px;display:flex;gap:24px;align-items:center;flex-wrap:wrap;margin-bottom:20px}
+  .hero img{width:76px;height:76px;border-radius:50%;flex:0 0 auto}
+  .hero h1{margin:0 0 6px;font-size:1.85rem;line-height:1.2}
+  .hero p{margin:0;color:var(--text);max-width:68ch}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px 26px;margin-bottom:18px}
+  .panel h2{margin:0 0 12px;font-size:1.22rem;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  .panel h3{margin:16px 0 8px;font-size:1rem}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+  .card-mini{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .card-mini b{display:block;margin-bottom:4px;font-size:14px}
+  .card-mini p{margin:0;font-size:13.5px;color:var(--text)}
+  .callout{background:var(--warn-bg);border:1px solid var(--warn-bd);border-radius:10px;padding:12px 16px;font-size:13.5px;margin:12px 0}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-weight:600;color:var(--text);background:var(--soft)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:var(--soft);padding:1px 5px;border-radius:4px}
+  pre{background:#191919;color:#f3f3f1;padding:14px 16px;border-radius:10px;overflow:auto;font-size:12.5px;line-height:1.5}
+  .diagram{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto;margin:12px 0}
+  .quote{font-size:1.05rem;font-style:italic;border-left:4px solid var(--ink);padding:8px 16px;background:var(--soft);border-radius:0 8px 8px 0;margin:14px 0}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:#e6f2ec;color:var(--accent);border:1px solid #bcd6ce}
+  @media print{header.bar{display:none}section.doc[hidden]{display:block!important;page-break-before:always}body{background:#fff}.panel,.hero{box-shadow:none;border-color:#ccc}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/"><img src="/assets/sok-logo.png" alt="Servants of Knowledge">SOK OpenScribe Docs</a>
+  <div class="tabs" role="tablist">
+    <button type="button" data-tab="arch" aria-selected="true">Architecture &amp; System Guide</button>
+    <button type="button" data-tab="brochure" aria-selected="false">Product Brochure</button>
+    <button type="button" data-tab="standards" aria-selected="false">Archival Standards &amp; QA</button>
+  </div>
+  <span class="spacer"></span>
+  <button type="button" class="btn" onclick="window.print()">Print / Save PDF</button>
+  <a class="btn primary" href="/">Back to Station</a>
+</header>
+
+<main>
+  <!-- TAB 1: ARCHITECTURE & SYSTEM GUIDE -->
+  <section class="doc" id="tab-arch">
+    <div class="hero">
+      <img src="/assets/sok-logo.png" alt="Servants of Knowledge Logo">
+      <div>
+        <span class="pill">Live Documentation · Station v0.2 · 103 Automated Tests Verified</span>
+        <h1>SOK OpenScribe — Product &amp; System Architecture</h1>
+        <p>Open-source archival digitization station (<code>openscribe</code>) paired with central fleet governance (<code>OpenScribe-Portal</code>), engineered for offline resilience, zero-loss image pipelines, and automated Self-QA.</p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>1. End-to-End System Architecture</h2>
+      <p>High-bandwidth camera I/O, image processing, OCR, and storage stay local on the scanning cradle while lightweight central governance (agents, collection sets, hardware diagnostics, book ledger) synchronizes over HTTPS/REST every 30 seconds.</p>
+      <div class="diagram">
+        <svg viewBox="0 0 980 340" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#4c4c4a"/>
+            </marker>
+          </defs>
+          <!-- Hardware Box -->
+          <rect x="12" y="16" width="215" height="308" rx="10" fill="#f7f7f4" stroke="#cdccc6"/>
+          <text x="26" y="40" font-size="12" font-weight="700" fill="#171717">CAPTURE HARDWARE</text>
+          <rect x="26" y="54" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
+          <text x="36" y="75" font-size="11.5" font-weight="600">Left Camera</text>
+          <text x="36" y="92" font-size="10.5" fill="#4c4c4a">gphoto2 / PTP / v4l2 / Mobile</text>
+          <rect x="26" y="118" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
+          <text x="36" y="139" font-size="11.5" font-weight="600">Right Camera</text>
+          <text x="36" y="156" font-size="10.5" fill="#4c4c4a">Book Spread Pair / Sync</text>
+          <rect x="26" y="182" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
+          <text x="36" y="203" font-size="11.5" font-weight="600">Insert / Folio Camera</text>
+          <text x="36" y="220" font-size="10.5" fill="#4c4c4a">Foldouts, Maps, 1-Cam Folio</text>
+          <rect x="26" y="248" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
+          <text x="36" y="269" font-size="11.5" font-weight="600">Laser Edge Guide Hook</text>
+          <text x="36" y="286" font-size="10.5" fill="#4c4c4a">Red / Green Edge Beams</text>
+
+          <!-- Station Box -->
+          <rect x="255" y="16" width="465" height="308" rx="10" fill="#eef4f0" stroke="#a6c4b3"/>
+          <text x="272" y="40" font-size="12" font-weight="700" fill="#1b4d3e">OPENSCRIBE STATION (:8001 HTTP / :8443 HTTPS)</text>
+
+          <rect x="272" y="54" width="205" height="56" rx="7" fill="#fff" stroke="#b9d0c3"/>
+          <text x="282" y="75" font-size="11.5" font-weight="600">Rig Calibration &amp; Drivers</text>
+          <text x="282" y="92" font-size="10.5" fill="#4c4c4a">Book/Folio baselines, DSLR optimize</text>
+
+          <rect x="495" y="54" width="208" height="56" rx="7" fill="#fff" stroke="#b9d0c3"/>
+          <text x="505" y="75" font-size="11.5" font-weight="600">FastAPI + PWA + Undo Stack</text>
+          <text x="505" y="92" font-size="10.5" fill="#4c4c4a">Cookie auth, 10-step .undo/, Edge QA</text>
+
+          <rect x="272" y="126" width="205" height="62" rx="7" fill="#fff" stroke="#b9d0c3"/>
+          <text x="282" y="147" font-size="11.5" font-weight="600">On-the-Fly Pipeline &amp; Self-QA</text>
+          <text x="282" y="163" font-size="10.5" fill="#4c4c4a">1:1 Crop, Deskew, Blur, Lamp, Glare,</text>
+          <text x="282" y="177" font-size="10.5" fill="#4c4c4a">Color Card HSV verification</text>
+
+          <rect x="495" y="126" width="208" height="62" rx="7" fill="#fff" stroke="#b9d0c3"/>
+          <text x="505" y="147" font-size="11.5" font-weight="600">Background Workers</text>
+          <text x="505" y="163" font-size="10.5" fill="#4c4c4a">JP2 Encoder (jp2/)</text>
+          <text x="505" y="177" font-size="10.5" fill="#4c4c4a">Optional Tesseract OCR (ocr/)</text>
+
+          <rect x="272" y="204" width="431" height="52" rx="7" fill="#fff" stroke="#b9d0c3"/>
+          <text x="282" y="225" font-size="11.5" font-weight="600">Packaging &amp; Local Storage (station.db · raw/ · capture/ · scribe_books/)</text>
+          <text x="282" y="242" font-size="10.5" fill="#4c4c4a">&lt;id&gt;_preimage.zip · scandata.json · _meta.xml · _checksums.json · [opt] .pdf, _hocr.html.gz, _djvu.txt</text>
+
+          <rect x="272" y="268" width="205" height="42" rx="7" fill="#fff" stroke="#b9d0c3"/>
+          <text x="282" y="288" font-size="11.5" font-weight="600">PortalLink (30s Sync)</text>
+          <text x="282" y="302" font-size="10.5" fill="#4c4c4a">Diagnostics, Agents, Ledger</text>
+
+          <rect x="495" y="268" width="208" height="42" rx="7" fill="#fff" stroke="#b9d0c3"/>
+          <text x="505" y="288" font-size="11.5" font-weight="600">Repub / Outbox Client</text>
+          <text x="505" y="302" font-size="10.5" fill="#4c4c4a">Upload or stage locally</text>
+
+          <!-- Control & Downstream -->
+          <rect x="748" y="16" width="218" height="308" rx="10" fill="#eef2f8" stroke="#c0cde0"/>
+          <text x="762" y="40" font-size="12" font-weight="700" fill="#2b5b84">CENTRAL &amp; DOWNSTREAM</text>
+          <rect x="762" y="64" width="190" height="96" rx="7" fill="#fff" stroke="#c5d2e4"/>
+          <text x="774" y="88" font-size="12" font-weight="600">OpenScribe-Portal (:8100)</text>
+          <text x="774" y="106" font-size="10.5" fill="#4c4c4a">Central Centers &amp; Stations</text>
+          <text x="774" y="122" font-size="10.5" fill="#4c4c4a">Collection Policies &amp; Agents</text>
+          <text x="774" y="138" font-size="10.5" fill="#4c4c4a">Hardware Parity Telemetry</text>
+
+          <rect x="762" y="196" width="190" height="106" rx="7" fill="#fff" stroke="#c5d2e4"/>
+          <text x="774" y="220" font-size="12" font-weight="600">Repub / Internet Archive</text>
+          <text x="774" y="238" font-size="10.5" fill="#4c4c4a">Preimage ZIP Ingest</text>
+          <text x="774" y="254" font-size="10.5" fill="#4c4c4a">Correction Round-Trips</text>
+          <text x="774" y="270" font-size="10.5" fill="#4c4c4a">Falls back to scribe_books/</text>
+          <text x="774" y="286" font-size="10.5" fill="#4c4c4a">when offline or local-only</text>
+
+          <!-- Arrows -->
+          <line x1="213" y1="80" x2="270" y2="80" stroke="#4c4c4a" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="213" y1="144" x2="270" y2="144" stroke="#4c4c4a" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="213" y1="208" x2="270" y2="160" stroke="#4c4c4a" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="477" y1="156" x2="493" y2="156" stroke="#4c4c4a" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="374" y1="188" x2="374" y2="202" stroke="#4c4c4a" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="598" y1="188" x2="598" y2="202" stroke="#4c4c4a" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="477" y1="289" x2="760" y2="115" stroke="#2b5b84" stroke-width="1.5" marker-end="url(#arr)"/>
+          <line x1="703" y1="289" x2="760" y2="249" stroke="#2b5b84" stroke-width="1.5" marker-end="url(#arr)"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>2. Complete Station Workflow &amp; Capabilities</h2>
+      <div class="grid2">
+        <div class="card-mini">
+          <b>Startup &amp; Mode-Switch Calibration</b>
+          <p>Separate <code>book</code> and <code>folio</code> calibration profiles store orientations, optical scale PPI, and units. Calibrate once at startup (`Calibrate rig once`) or when switching between Book and Folio rigs.</p>
+        </div>
+        <div class="card-mini">
+          <b>Camera Hardware Optimization &amp; Parity</b>
+          <p><code>Optimize cameras</code> configures DSLR/PTP ISO, ~f/8 depth of field, anti-blur shutter, white balance, and JPEG quality, while parity checks prevent mismatched paired lenses/formats.</p>
+        </div>
+        <div class="card-mini">
+          <b>Book Start &amp; Visual Color Card Checks</b>
+          <p>Opening spread enforces <b>Left = Color Card</b> and <b>Right = Cover</b>. Multi-patch HSV verification blocks regular pages or covers labeled as Color Card.</p>
+        </div>
+        <div class="card-mini">
+          <b>Mid-Book Confirmation &amp; Flexible Insert</b>
+          <p>Pressing <code>Space</code> on an earlier spread prompts <b>Recapture in place</b> vs <b>Insert after</b>; pressing <code>I</code> inserts a <b>Page</b>, <b>Spread</b>, or <b>Color Card</b> at any position.</p>
+        </div>
+        <div class="card-mini">
+          <b>10-Step Per-Book Undo (Ctrl/⌘+Z)</b>
+          <p>Atomic snapshots inside <code>.undo/</code> revert captures, inserts, retakes, deletes, crops, skew adjustments, and metadata changes cleanly.</p>
+        </div>
+        <div class="card-mini">
+          <b>On-Station OCR &amp; Searchable PDF</b>
+          <p><code>ocr_pdf.py</code> runs background single-pass Tesseract + PyMuPDF to output <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: PRODUCT BROCHURE -->
+  <section class="doc" id="tab-brochure" hidden>
+    <div class="hero">
+      <img src="/assets/sok-logo.png" alt="Servants of Knowledge Logo">
+      <div>
+        <span class="pill">Product Brochure · SOK OpenScribe</span>
+        <h1>Archival-Grade Digitization Without Hardware Lock-In</h1>
+        <p>Turn standard cameras and V-cradles into a self-auditing, measurable, offline-resilient archival production studio — built for libraries, archives, museums, monasteries, and digitization centers.</p>
+      </div>
+    </div>
+
+    <div class="quote">"Digitization software should never dictate which camera you can afford, let a blurry or unevenly lit page slip past unnoticed, discard your raw masters, or stall an entire center when the internet drops."</div>
+
+    <div class="panel">
+      <h2>Scanning Room Workflow in 4 Audited Stages</h2>
+      <table>
+        <thead><tr><th>Stage</th><th>Automated Assistance</th><th>Operator Effort</th></tr></thead>
+        <tbody>
+          <tr><td><b>1. Rig Startup &amp; Calibration</b></td><td>Header pill tracks active <b>Book</b> / <b>Folio</b> baseline; <b>Optimize cameras</b> locks base ISO, f/8, WB, JPEG; dual <code>cm/mm</code> + <code>in</code> scales calibrate from <b>Book Size</b>, <b>Color Card</b>, or <b>EXIF</b>.</td><td>&lt; 15 s once at shift start</td></tr>
+          <tr><td><b>2. Guarded High-Speed Capture</b></td><td>Single-key shooting (<code>Space</code> spread/folio, <code>I</code> Insert Page/Spread/Color Card); mid-book confirmation prevents out-of-order errors; immediate Self-QA alerts warn before page turns.</td><td>No-scroll full-view screen</td></tr>
+          <tr><td><b>3. Precision Review &amp; Undo</b></td><td>Optical magnifier (10%–200%), full screen (<code>F</code>), instant <b>Raw vs Cropped</b> compare, spread/leaf <b>Attention</b> banners with 1-click Retake/Deskew, single/spread/batch delete, 10-step Undo (<code>Ctrl/⌘+Z</code>).</td><td>Zero-guesswork fixes</td></tr>
+          <tr><td><b>4. Preservation Handoff</b></td><td>Background JPEG 2000 conversion, <code>scandata.json</code> + bibliographic dimensions, Dublin Core <code>_meta.xml</code>, MD5/SHA1/SHA256/CRC32 digests, optional <b>Searchable PDF &amp; OCR</b>, Repub or <code>scribe_books/</code>.</td><td>Single keypress (<code>⇧↵</code>)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="panel">
+      <h2>Deployment Models</h2>
+      <div class="grid2">
+        <div class="card-mini">
+          <b>Standalone Reading-Room Station</b>
+          <p>Runs locally via browser PWA, macOS <code>.app</code>, Linux <code>.desktop</code>, or standalone Python app window; writes complete archival packages and untouched raw masters straight into <code>scribe_books/</code>.</p>
+        </div>
+        <div class="card-mini">
+          <b>Multi-Station Fleet with OpenScribe-Portal</b>
+          <p>Bind dozens of stations via one enrollment code to centralize operators, collection sets, settings locks, hardware parity checks, and live production status across centers.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: ARCHIVAL STANDARDS & QA -->
+  <section class="doc" id="tab-standards" hidden>
+    <div class="panel">
+      <h2>What "Archival Standards" Means in SOK OpenScribe</h2>
+      <table>
+        <thead><tr><th>Standard Pillar</th><th>Requirement</th><th>How OpenScribe Enforces It</th></tr></thead>
+        <tbody>
+          <tr><td><b>Spatial Fidelity (&ge; 300 PPI)</b></td><td>Preserve 300–400+ PPI after border removal with zero destructive downsampling.</td><td><code>crop_image()</code> performs 1:1 pixel slices; untouched <code>raw/</code> JPEGs remain archived; live <b>Crop Activity</b> computes post-crop PPI vs target PPI.</td></tr>
+          <tr><td><b>Color &amp; Dimensional Truth</b></td><td>Every volume requires a calibrated Color Card reference and recorded physical dimensions.</td><td>Enforces Left=<code>Color Card</code>, Right=<code>Cover</code> on book start; visual HSV checker flags missing Color Cards; dual <code>cm</code>/<code>in</code> rulers + standard book formats saved to <code>scandata.json</code> &amp; <code>_meta.xml</code>.</td></tr>
+          <tr><td><b>Lighting, Focus &amp; Geometry QA</b></td><td>Detect focus failure, lamp mismatch, blown highlights, glare, or skew at capture time.</td><td>Real-time Self-QA checks <code>blurry</code>, <code>overexposed</code>, <code>underexposed</code>, <code>uneven_lighting</code>, <code>glare_hotspot</code>, <code>lamp_imbalance</code>, and <code>skewed</code>, flagging exact spreads in frame banners &amp; corner edge popups.</td></tr>
+          <tr><td><b>Open Preservation Formats &amp; Fixity</b></td><td>Self-describing deliverables with cryptographic checksums and searchable OCR derivatives.</td><td>Full-size JPEG 2000 ZIP + Dublin Core XML + MD5/SHA1/SHA256/CRC32 digests, plus optional station-built <code>.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code>.</td></tr>
+        </tbody>
+      </table>
+      <h3>Optical PPI Calibration Formula</h3>
+      <p>Calculated cleanly from camera sensor width <code>S_mm</code>, focal length <code>f</code>, working distance <code>D</code>, and long-edge resolution <code>W_px</code>:</p>
+      <pre>FOV_long (mm) = S_mm * ((D - f) / f)
+PPI           = (25.4 * W_px) / FOV_long</pre>
+    </div>
+  </section>
+</main>
+
+<script>
+document.querySelectorAll('.tabs button').forEach(btn => {
+  btn.onclick = () => {
+    const id = btn.dataset.tab;
+    document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b === btn)));
+    document.querySelectorAll('section.doc').forEach(sec => sec.hidden = sec.id !== 'tab-' + id);
+    history.replaceState(null, '', '#' + id);
+  };
+});
+const initTab = location.hash.replace('#', '');
+if (['arch', 'brochure', 'standards'].includes(initTab)) {
+  document.querySelector(`.tabs button[data-tab="${initTab}"]`)?.click();
+}
+</script>
+</body>
+</html>
