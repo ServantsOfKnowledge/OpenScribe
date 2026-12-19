@@ -1671,7 +1671,7 @@ function outputTab() {
             </tr>
             <tr>
               <td class="num"><b>${esc(item.identifier)}.pdf</b></td>
-              <td class="small">Searchable multi-page PDF with embedded OCR text layer</td>
+              <td class="small">Searchable multi-page PDF with OCR layer &amp; QR badge (excludes opening/closing Color Cards)</td>
               <td class="num small">${pdfFile ? fmtBytes(pdfFile.size) : '—'}</td>
               <td>${pdfFile ? `<a class="sm primary" href="${dl('pdf')}" download style="display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border:1px solid var(--ink);border-radius:6px;text-decoration:none;background:var(--ink);color:#fff;font-size:12px">Download PDF</a>` : '<span class="small muted">Not generated</span>'}</td>
             </tr>

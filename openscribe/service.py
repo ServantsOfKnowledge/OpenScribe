@@ -396,7 +396,8 @@ class Station:
         tmp.replace(path)
         self._write_thumbs(identifier, leaf_number, rotate_degree)
         self._queue_jp2(identifier, leaf_number)
-        self._queue_ocr(identifier, leaf_number, rotate_degree, force=(page_type in ("Title", "Technical", "Index")))
+        if page_type != "Color Card":
+            self._queue_ocr(identifier, leaf_number, rotate_degree, force=(page_type in ("Title", "Technical", "Index")))
         w, h = self._upright_dims(path, rotate_degree)
         blur = self.compute_blur_score(path)
         sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(path, rotate_degree, page_type, blur, auto_actions=auto_actions)

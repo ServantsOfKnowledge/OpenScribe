@@ -200,6 +200,9 @@ def assemble_book_ocr_pdf(
     started = time.perf_counter()
     ocr_cache = item_dir / "ocr"
     ppi = max(72, min(1200, int(item.get("ppi") or 300)))
+    pdf_leaves = [l for l in leaves if l.get("page_type") != "Color Card"]
+    if not pdf_leaves:
+        raise RuntimeError("No book pages (non-Color Card) available to generate PDF")
 
     def _job(leaf: dict):
         n = leaf["leaf_number"]
@@ -211,7 +214,7 @@ def assemble_book_ocr_pdf(
     max_workers = max(1, workers or min(4, os.cpu_count() or 2))
     results: dict[int, dict] = {}
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        for n, info in pool.map(_job, leaves):
+        for n, info in pool.map(_job, pdf_leaves):
             results[n] = info
 
     fitz = _import_pymupdf()
@@ -219,7 +222,7 @@ def assemble_book_ocr_pdf(
     hocr_parts: list[str] = []
     txt_parts: list[str] = []
     reused = 0
-    for leaf in leaves:
+    for leaf in pdf_leaves:
         n = leaf["leaf_number"]
         info = results[n]
         if info.get("cached"):
@@ -239,7 +242,7 @@ def assemble_book_ocr_pdf(
 
     qr_info: dict = {"enabled": False}
     if qr_enabled and len(merged) > 0:
-        qr_idx = _qr_target_page_index(leaves)
+        qr_idx = _qr_target_page_index(pdf_leaves)
         prefix = str(qr_url_prefix or "").strip()
         qr_payload = f"{prefix}{identifier}" if prefix else identifier
         _stamp_identifier_qr(merged[qr_idx], fitz, identifier, qr_payload)
@@ -247,7 +250,7 @@ def assemble_book_ocr_pdf(
             "enabled": True,
             "payload": qr_payload,
             "page_number_1based": qr_idx + 1,
-            "leaf_number": leaves[qr_idx]["leaf_number"],
+            "leaf_number": pdf_leaves[qr_idx]["leaf_number"],
         }
 
     hocr_doc = (
@@ -290,7 +293,8 @@ def assemble_book_ocr_pdf(
 
     return {
         "identifier": identifier,
-        "pages": len(leaves),
+        "pages": len(pdf_leaves),
+        "excluded_color_cards": len(leaves) - len(pdf_leaves),
         "language": lang,
         "ocr_reused": reused,
         "ocr_generated": len(leaves) - reused,

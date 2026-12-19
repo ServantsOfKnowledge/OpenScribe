@@ -939,16 +939,24 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
         else Shot("left", raw_bytes, 0.01, "IMG_OCR_L.JPG")
     )
     svc.rig.cameras["right"].capture = lambda scene=None: Shot("right", raw_bytes, 0.01, "IMG_OCR_R.JPG")
+    assert client.post(f"{base}/shoot").status_code == 200  # Spread 1: leaves 2, 3 (body)
+    # Spread 2: closing spread (leaf 4 Back Cover, leaf 5 Color Card auto-asserted on finish)
+    svc.rig.cameras["right"].capture = lambda scene=None: (
+        SimulatedCamera("right").capture("color_card") if scene == "color_card"
+        else Shot("right", raw_bytes, 0.01, "IMG_CLOSE_R.JPG")
+    )
     assert client.post(f"{base}/shoot").status_code == 200
 
     assert client.post(f"{base}/finish").status_code == 200
     pkg = client.post(f"{base}/package")
     assert pkg.status_code == 200, pkg.text
-    assert pkg.json()["ocr_pdf"]["pages"] == 4
+    assert pkg.json()["zip_files"] == 7  # all 6 JP2s (including start & end Color Cards) + scandata.json
+    assert pkg.json()["ocr_pdf"]["pages"] == 4  # opening (L0) & closing (L5) Color Cards excluded from PDF
+    assert pkg.json()["ocr_pdf"]["excluded_color_cards"] == 2
     assert pkg.json()["ocr_pdf"]["identifier_qr"] == {
         "enabled": True,
         "payload": "ocr-pdf-book",
-        "page_number_1based": 4,  # Leaf 0=Color Card, Leaf 1=Cover -> Leaf 3 (page 4) is 2nd page after Cover
+        "page_number_1based": 3,  # PDF pages = [L1 Cover, L2, L3, L4]; index 2 (PDF page 3 / Leaf 3) is 2nd page after Cover
         "leaf_number": 3,
     }
 
@@ -963,10 +971,10 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
     assert len(doc) == 4
     extracted = "\n".join(pg.get_text() for pg in doc)
     assert "ServantsOfKnowledge" in extracted
-    # 2nd page after Cover (index 3) contains the identifier text + embedded QR PNG image overlay
-    assert "ocr-pdf-book" in doc[3].get_text()
-    assert len(doc[3].get_images()) >= 2  # scanned page image + identifier QR PNG
-    assert "ocr-pdf-book" not in doc[1].get_text()  # Cover page itself stays untouched
+    # 2nd page after Cover (PDF index 2 -> Leaf 3) contains the identifier text + embedded QR PNG image overlay
+    assert "ocr-pdf-book" in doc[2].get_text()
+    assert len(doc[2].get_images()) >= 2  # scanned page image + identifier QR PNG
+    assert "ocr-pdf-book" not in doc[0].get_text()  # Cover page (PDF page 1) itself stays untouched
 
     # Verify custom QR URL prefix provision and disabled flag cleanly
     assert client.put("/api/station", json={"pdf_qr_url_prefix": "ftp://bad"}).status_code == 422
@@ -977,7 +985,7 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
     qr_off = client.post(f"{base}/ocr-pdf").json()
     assert qr_off["identifier_qr"]["enabled"] is False
     doc_off = pymupdf.open(stream=client.get(f"{base}/output/download/pdf").content, filetype="pdf")
-    assert "ocr-pdf-book" not in doc_off[3].get_text()
+    assert "ocr-pdf-book" not in doc_off[2].get_text()
 
     hocr_gz = client.get(f"{base}/output/download/hocr_gz")
     assert hocr_gz.status_code == 200
