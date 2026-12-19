@@ -692,28 +692,25 @@ function openNewBookModal() {
   const sets = cfg.collection_sets.map(c => c.name);
   const el = document.createElement('div');
   el.className = 'modal-back';
-  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book">
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book" style="max-width:560px">
     <div class="modal-head"><h2>New book</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <form class="grid" id="new">
       <label class="f">Identifier<input name="identifier" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" placeholder="rkas.1265.religiouslifeofi0000jnfa" autocomplete="off"></label>
-      <label class="f">Title<input name="title" required></label>
-      <label class="f">Creator<input name="creator"></label>
-      <div class="two"><label class="f">Language<input name="language" value="${esc(d.language)}"></label>
-        <label class="f">Page progression<select name="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
+      <div class="two"><label class="f">Title<input name="title" required></label>
+        <label class="f">Creator<input name="creator"></label></div>
+      <div class="two"><label class="f">Publisher<input name="publisher" placeholder="Optional"></label>
+        <label class="f">Date<input name="date" placeholder="e.g. 1921"></label></div>
+      <div class="two"><label class="f">ISBN or ISSN<input name="isbn" placeholder="Optional"></label>
+        <label class="f">Language<input name="language" value="${esc(d.language)}"></label></div>
       <div class="two"><label class="f">Collection set<select name="collection_set">${options(sets, d.collection_set)}</select></label>
-        <label class="f">Scanning type<select name="scan_mode"><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label></div>
-      <p class="small" style="margin:0">Operator: <b class="ident">${esc(me.name)}</b> (${esc(me.username)}), the signed-in agent.</p>
-      <details class="more"><summary>More details (optional)</summary><div class="grid" style="display:grid;gap:12px">
-        <div class="two"><label class="f">Publisher<input name="publisher"></label><label class="f">Date<input name="date" placeholder="1921"></label></div>
-        <div class="two"><label class="f">Volume<input name="volume"></label><label class="f">ISBN or ISSN<input name="isbn"></label></div>
-        <label class="f">PPI<input name="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"><span class="hint">Station default ${esc(d.ppi)}. Change only if this book is shot differently.</span></label>
-        <label class="f">Notes<textarea name="notes" rows="2"></textarea></label></div></details>
+        <label class="f">Page progression<select name="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
+      <label class="f">Scanning type<select name="scan_mode"><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+      <p class="small muted" style="margin:0">Operator: <b class="ident">${esc(me.name)}</b> (${esc(me.username)}) · Station PPI: <b class="num">${esc(d.ppi)}</b>${me.role === 'admin' ? ' (<a href="#/station/settings">station defaults</a>)' : ''}.</p>
       <div id="newmsg" class="msg" role="status"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end">
         <button type="button" id="m-cancel">Cancel</button>
         <button class="primary" type="submit">Start capturing</button>
       </div>
-      <p class="small muted" style="margin:0">Defaults come from the station${me.role === 'admin' ? ' (<a href="#/station/defaults">change</a>)' : ''}.</p>
     </form>
   </div>`;
   document.body.appendChild(el); modalEl = el;
@@ -724,7 +721,6 @@ function openNewBookModal() {
   $('#new', el).onsubmit = async e => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
-    body.ppi = body.ppi ? +body.ppi : null;
     try { const made = await api('POST', '/api/items', body); closeModal(); location.hash = '#/book/' + encodeURIComponent(made.identifier); }
     catch (err) { const m = $('#newmsg', el); if (m) { m.textContent = err.message; m.className = 'msg err'; } }
   };
