@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS items (
     rot_left INTEGER,
     rot_right INTEGER,
     rot_insert INTEGER,
+    laser_crops TEXT NOT NULL DEFAULT '{}',
     state TEXT NOT NULL,
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
@@ -129,6 +130,7 @@ ITEM_MIGRATIONS = {
     "rot_left": "INTEGER",
     "rot_right": "INTEGER",
     "rot_insert": "INTEGER",
+    "laser_crops": "TEXT NOT NULL DEFAULT '{}'",
 }
 LEAF_MIGRATIONS = {
     "captured_by": "TEXT NOT NULL DEFAULT ''",
@@ -285,6 +287,11 @@ class Store:
         with self.conn() as c:
             c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
 
+    def set_laser_crops(self, item_id: str, laser_crops_json: str) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE items SET laser_crops = ?, updated_at = ? WHERE id = ?",
+                      (laser_crops_json, time.time(), item_id))
+
     # leaves
     def next_leaf_number(self, item_id: str) -> int:
         with self.conn() as c:
@@ -363,7 +370,7 @@ class Store:
             "state", "title", "creator", "language", "collection_set", "page_progression",
             "publisher", "date", "volume", "isbn", "operator", "ppi", "notes", "scan_mode",
             "rot_left", "rot_right", "rot_insert", "scale_ppi", "scale_unit", "scale_source",
-            "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves", "metadata_suggestion", "pending_online",
+            "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves", "metadata_suggestion", "pending_online", "laser_crops",
             "rights_status", "rights_noindex", "rights_printdisabled", "rights_note", "license_url", "rights_statement", "rights_decided_by", "rights_decided_at",
         }
         clean_item = {k: v for k, v in item_fields.items() if k in allowed_item_cols}

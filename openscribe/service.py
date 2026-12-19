@@ -74,6 +74,7 @@ class Station:
         self.collection_sets = settings.collection_sets()
         self.camera_token = self._load_camera_token()
         self._jobs: dict[tuple[str, int], Future] = {}
+        self._proc_jobs: dict[tuple[str, int], Future] = {}
         self._ocr_jobs: dict[tuple[str, int], Future] = {}
         self._page_jobs: dict[tuple[str, int], Future] = {}
         self._meta_jobs: dict[str, Future] = {}
@@ -232,45 +233,70 @@ class Station:
             im.thumbnail((SMALL_SIZE, SMALL_SIZE))
             im.save(folder / "small" / f"{leaf_number:04d}.jpg", quality=75)
 
-    def _process_on_capture(self, jpeg: bytes, rotate_degree: int, page_type: str) -> tuple[bytes, list[str]]:
-        """Optionally straighten & trim unwanted edges on the fly while preserving raw bytes."""
-        if page_type == "Color Card" or not (self.s.auto_deskew_on_capture or self.s.auto_crop_on_capture):
-            return jpeg, []
+    def _process_on_capture(
+        self,
+        jpeg: bytes,
+        rotate_degree: int,
+        page_type: str,
+        *,
+        fixed_box: list[float] | None = None,
+    ) -> tuple[bytes, list[str], list[float] | None]:
+        """Optionally straighten & trim unwanted edges on the fly while preserving raw bytes.
+        Returns (processed_jpeg, auto_action_notes, detected_normalized_crop_box)."""
+        if page_type == "Color Card" or not (self.s.auto_deskew_on_capture or self.s.auto_crop_on_capture or fixed_box):
+            return jpeg, [], None
         import numpy as np
         cv2 = processor.cv2
         arr = np.frombuffer(jpeg, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None:
-            return jpeg, []
+            return jpeg, [], None
         rot = int(rotate_degree) % 360
         fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
         inv = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_CLOCKWISE}
         work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
         before_h, before_w = work.shape[:2]
         changed = False
-        notes = []
+        notes: list[str] = []
+        detected_norm: list[float] | None = None
         if self.s.auto_deskew_on_capture:
             deg = self._detect_skew(work)
             if abs(deg) > 0.15:
                 work = processor.rotate_image(work, deg)
                 changed = True
                 notes.append(f"straightened {deg:+.2f}°")
-        if self.s.auto_crop_on_capture:
-            lg = self.s.laser_guide or {}
-            box = self._detect_laser_box(work, color=lg.get("color", "red")) if (lg.get("enabled") and lg.get("auto_crop")) else None
+        if self.s.auto_crop_on_capture or fixed_box:
+            box = None
+            from_locked = False
+            if fixed_box and len(fixed_box) == 4:
+                x0, y0, x1, y1 = [float(v) for v in fixed_box]
+                if 0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0:
+                    box = [int(round(x0 * before_w)), int(round(y0 * before_h)),
+                           int(round(x1 * before_w)), int(round(y1 * before_h))]
+                    detected_norm = [round(x0, 4), round(y0, 4), round(x1, 4), round(y1, 4)]
+                    from_locked = True
             if box is None:
-                box = self._detect_crop(work)
+                lg = self.s.laser_guide or {}
+                box = self._detect_laser_box(work, color=lg.get("color", "red")) if (lg.get("enabled") and lg.get("auto_crop")) else None
+                if box is None:
+                    box = self._detect_crop(work)
+                if box is not None and before_w > 0 and before_h > 0:
+                    detected_norm = [
+                        round(box[0] / before_w, 4), round(box[1] / before_h, 4),
+                        round(box[2] / before_w, 4), round(box[3] / before_h, 4),
+                    ]
             if box is not None:
                 cropped = processor.crop_image(work, box)
                 if cropped.shape[:2] != work.shape[:2]:
                     work = cropped
                     changed = True
-                    notes.append(f"cropped {before_w}×{before_h} → {cropped.shape[1]}×{cropped.shape[0]}")
+                    prefix = "laser-cropped" if from_locked else "cropped"
+                    notes.append(f"{prefix} {before_w}×{before_h} → {cropped.shape[1]}×{cropped.shape[0]}")
         if not changed:
-            return jpeg, []
+            return jpeg, [], detected_norm
         out_raw = cv2.rotate(work, inv[rot]) if rot in inv else work
         ok, buf = cv2.imencode(".jpg", out_raw, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
-        return (buf.tobytes(), notes) if ok else (jpeg, [])
+        return (buf.tobytes(), notes, detected_norm) if ok else (jpeg, [], detected_norm)
 
     @staticmethod
     def _detect_color_card(bgr) -> tuple[bool, dict]:
@@ -405,10 +431,14 @@ class Station:
 
     def _save_shot(self, identifier: str, leaf_number: int, jpeg: bytes, rotate_degree: int,
                    page_type: str = "Normal", *, is_raw: bool = True,
-                   existing_notes: list[dict] | None = None) -> tuple[float, int, int, float, float, list[dict]]:
+                   existing_notes: list[dict] | None = None,
+                   fixed_box: list[float] | None = None,
+                   side: str = "left",
+                   defer_process: bool = False) -> tuple[float, int, int, float, float, list[dict]]:
         path = self._capture_path(identifier, leaf_number)
         path.parent.mkdir(parents=True, exist_ok=True)
         auto_actions: list[str] = []
+        detected_norm: list[float] | None = None
         proc_jpeg = jpeg
         if is_raw:
             raw_path = self._raw_path(identifier, leaf_number)
@@ -416,23 +446,186 @@ class Station:
             rtmp = raw_path.with_suffix(".part")
             rtmp.write_bytes(jpeg)
             rtmp.replace(raw_path)
-            proc_jpeg, auto_actions = self._process_on_capture(jpeg, rotate_degree, page_type)
+            if not defer_process:
+                proc_jpeg, auto_actions, detected_norm = self._process_on_capture(
+                    jpeg, rotate_degree, page_type, fixed_box=fixed_box
+                )
+                if auto_actions:
+                    orig = self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg"
+                    orig.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(raw_path, orig)
+        elif fixed_box is not None:
+            proc_jpeg, auto_actions, detected_norm = self._process_on_capture(
+                jpeg, rotate_degree, page_type, fixed_box=fixed_box
+            )
             if auto_actions:
+                raw_path = self._raw_path(identifier, leaf_number)
                 orig = self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg"
                 orig.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(raw_path, orig)
+                if raw_path.exists() and not orig.exists():
+                    shutil.copy2(raw_path, orig)
         tmp = path.with_suffix(".part")
         tmp.write_bytes(proc_jpeg)
         tmp.replace(path)
+        for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
+            uf.unlink(missing_ok=True)
         self._write_thumbs(identifier, leaf_number, rotate_degree)
+        w, h = self._upright_dims(path, rotate_degree)
+        op_notes = [n for n in (existing_notes or []) if n.get("source") == "operator"]
+        if defer_process:
+            proc_note = {"code": "processing", "severity": "info", "source": "system",
+                         "note": "Auto-deskew & crop running in background…", "ts": round(time.time(), 2)}
+            return -1.0, w, h, -1.0, 0.0, [proc_note] + op_notes
+        self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
         self._queue_jp2(identifier, leaf_number)
         if page_type != "Color Card":
             self._queue_ocr(identifier, leaf_number, rotate_degree, force=(page_type in ("Title", "Technical", "Index")))
-        w, h = self._upright_dims(path, rotate_degree)
         blur = self.compute_blur_score(path)
         sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(path, rotate_degree, page_type, blur, auto_actions=auto_actions)
-        op_notes = [n for n in (existing_notes or []) if n.get("source") == "operator"]
         return blur, w, h, mean_luma, skew_angle, sys_notes + op_notes
+
+    def _record_draft_laser_box(self, identifier: str, leaf_number: int, side: str,
+                                page_type: str, detected_norm: list[float] | None) -> None:
+        """Seed per-book laser crop outline on the first inside spread (Spread 1) before operator locks it."""
+        if page_type in ("Color Card", "Cover"):
+            return
+        with self._jobs_lock:
+            cur_item = self.store.get_item(identifier)
+            if not cur_item:
+                return
+            lc = self._decode_json_field(cur_item.get("laser_crops"), {})
+            if not isinstance(lc, dict):
+                lc = {}
+            if lc.get("locked"):
+                return
+            lg = self.s.laser_guide or {}
+            fallback = [
+                round(float(lg.get("left_x", 0.08)), 4),
+                round(float(lg.get("top_y", 0.06)), 4),
+                round(float(lg.get("right_x", 0.92)), 4),
+                round(float(lg.get("bottom_y", 0.94)), 4),
+            ]
+            box = detected_norm if (detected_norm and len(detected_norm) == 4) else fallback
+            spread1 = list(lc.get("spread1_leaves") or [])
+            if not spread1 or leaf_number in spread1 or len(spread1) < 2:
+                lc[side] = box
+                if leaf_number not in spread1 and len(spread1) < 2:
+                    spread1.append(leaf_number)
+                    spread1.sort()
+                lc["spread1_leaves"] = spread1
+                lc.setdefault("color", lg.get("color", "red"))
+                self.store.set_laser_crops(cur_item["id"], json.dumps(lc))
+
+    def _fixed_crop_for_side(self, item: dict, side: str) -> list[float] | None:
+        lc = self._decode_json_field(item.get("laser_crops"), {})
+        if isinstance(lc, dict) and lc.get("locked"):
+            box = lc.get(side)
+            if isinstance(box, list) and len(box) == 4:
+                return [float(v) for v in box]
+        return None
+
+    def _finish_leaf_background(self, identifier: str, leaf_number: int, side: str, page_type: str,
+                                rotation: int, jpeg: bytes, existing_notes: list[dict] | None = None,
+                                fixed_box: list[float] | None = None, actor: dict | None = None) -> None:
+        """Worker job: deskew, laser/contour crop, update thumbs & QA notes, then chain JP2/OCR/pagination."""
+        try:
+            cur_item = self.store.get_item(identifier)
+            if not cur_item:
+                return
+            use_fixed = fixed_box or self._fixed_crop_for_side(cur_item, side)
+            proc_jpeg, auto_actions, detected_norm = self._process_on_capture(
+                jpeg, rotation, page_type, fixed_box=use_fixed
+            )
+            cur_leaf = self.store.get_leaf(cur_item["id"], leaf_number)
+            if not cur_leaf:
+                return
+            path = self._capture_path(identifier, leaf_number)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if auto_actions:
+                raw_path = self._raw_path(identifier, leaf_number)
+                orig = self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg"
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                if raw_path.exists():
+                    shutil.copy2(raw_path, orig)
+            tmp = path.with_suffix(".part")
+            tmp.write_bytes(proc_jpeg)
+            tmp.replace(path)
+            for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
+                uf.unlink(missing_ok=True)
+            self._write_thumbs(identifier, leaf_number, rotation)
+            w, h = self._upright_dims(path, rotation)
+            blur = self.compute_blur_score(path)
+            sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(
+                path, rotation, page_type, blur, auto_actions=auto_actions
+            )
+            # Re-read latest operator notes in case operator added a note while background job ran
+            latest_leaf = self.store.get_leaf(cur_item["id"], leaf_number) or cur_leaf
+            cur_notes = self._decode_json_field(latest_leaf.get("qa_notes"), [])
+            op_notes = [n for n in (cur_notes or existing_notes or []) if n.get("source") == "operator"]
+            self.store.update_leaf(
+                cur_item["id"], leaf_number,
+                blur_score=blur, mean_luma=mean_luma, skew_angle=skew_angle,
+                qa_notes=json.dumps(sys_notes + op_notes), width=w, height=h,
+            )
+            self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
+            self._queue_jp2(identifier, leaf_number)
+            if page_type != "Color Card":
+                self._queue_ocr(identifier, leaf_number, rotation, force=(page_type in ("Title", "Technical", "Index")))
+            self._queue_pagination_check(identifier, leaf_number, rotation, page_type)
+            if side in SPREAD_SIDES and page_type not in ("Color Card", "Cover"):
+                leaves_now = self.store.list_leaves(cur_item["id"])
+                pair = self._spread_numbers(leaves_now, leaf_number)
+                if len(pair) == 2:
+                    l_a = next((x for x in leaves_now if x["leaf_number"] == pair[0]), None)
+                    l_b = next((x for x in leaves_now if x["leaf_number"] == pair[1]), None)
+                    if l_a and l_b and l_a.get("mean_luma", -1) >= 0 and l_b.get("mean_luma", -1) >= 0:
+                        l_a["qa_notes"] = self._decode_json_field(l_a.get("qa_notes"), [])
+                        l_b["qa_notes"] = self._decode_json_field(l_b.get("qa_notes"), [])
+                        self._check_spread_lamp_balance(cur_item, l_a, l_b)
+            if page_type != "Color Card":
+                self._maybe_auto_size(identifier, actor=actor, _wait_proc=False)
+        except Exception as exc:
+            logging.getLogger("openscribe.service").warning(
+                "Background leaf processing failed for %s leaf %s: %s", identifier, leaf_number, exc
+            )
+            try:
+                cur_item = self.store.get_item(identifier)
+                if cur_item:
+                    cur_leaf = self.store.get_leaf(cur_item["id"], leaf_number)
+                    if cur_leaf:
+                        notes = [n for n in self._decode_json_field(cur_leaf.get("qa_notes"), []) if n.get("code") != "processing"]
+                        self.store.update_leaf(cur_item["id"], leaf_number, qa_notes=json.dumps(notes))
+            except Exception:
+                pass
+
+    def _queue_capture_proc(self, identifier: str, leaf_number: int, side: str, page_type: str,
+                            rotation: int, jpeg: bytes, existing_notes: list[dict] | None = None,
+                            fixed_box: list[float] | None = None, actor: dict | None = None) -> None:
+        with self._jobs_lock:
+            self._proc_jobs[(identifier, leaf_number)] = self._pool.submit(
+                self._finish_leaf_background, identifier, leaf_number, side, page_type,
+                rotation, jpeg, existing_notes, fixed_box, actor,
+            )
+
+    def _wait_processing(self, identifier: str) -> None:
+        with self._jobs_lock:
+            pending = [f for (ident, _), f in self._proc_jobs.items() if ident == identifier]
+        for future in pending:
+            try:
+                future.result()
+            except Exception:
+                pass
+        with self._jobs_lock:
+            for key in [k for k in self._proc_jobs if k[0] == identifier]:
+                del self._proc_jobs[key]
+
+    def proc_progress(self, identifier: str) -> dict:
+        item = self._item(identifier)
+        leaves = self.store.list_leaves(item["id"])
+        with self._jobs_lock:
+            pending = sum(1 for (ident, _), fut in self._proc_jobs.items() if ident == identifier and not fut.done())
+        total = len(leaves)
+        return {"pending": pending, "ready": max(0, total - pending), "total": total, "background": bool(self.s.background_process)}
 
     @staticmethod
     def _upright_dims(path: Path, rotate_degree: int) -> tuple[int, int]:
@@ -486,8 +679,11 @@ class Station:
 
     def _add_leaf(self, item: dict, number: int, side: str, shot, page_type: str, actor: dict | None = None) -> dict:
         rotation = self.book_rotation(item, side)
+        bg = bool(self.s.background_process)
+        fixed_box = None if bg else self._fixed_crop_for_side(item, side)
         blur_score, width, height, mean_luma, skew_angle, qa_notes = self._save_shot(
-            item["identifier"], number, shot.jpeg, rotation, page_type=page_type, is_raw=True
+            item["identifier"], number, shot.jpeg, rotation, page_type=page_type, is_raw=True,
+            fixed_box=fixed_box, side=side, defer_process=bg,
         )
         added = self.store.add_leaf(
             item["id"], leaf_number=number, side=side, page_type=page_type,
@@ -499,7 +695,11 @@ class Station:
         added["qa_notes"] = qa_notes
         if page_type in ("Title", "Technical"):
             self._queue_metadata_extract(item["identifier"])
-        self._queue_pagination_check(item["identifier"], number, rotation, page_type)
+        if bg:
+            added["processing"] = True
+            self._queue_capture_proc(item["identifier"], number, side, page_type, rotation, shot.jpeg, actor=actor)
+        else:
+            self._queue_pagination_check(item["identifier"], number, rotation, page_type)
         return self._attach_raw_info(item["identifier"], added)
 
     # ---- background JP2 conversion ----------------------------------------
@@ -517,6 +717,7 @@ class Station:
             self._jobs[(identifier, leaf_number)] = self._pool.submit(job)
 
     def _wait_jp2(self, identifier: str) -> None:
+        self._wait_processing(identifier)
         with self._jobs_lock:
             pending = [f for (ident, _), f in self._jobs.items() if ident == identifier]
         for future in pending:
@@ -575,6 +776,7 @@ class Station:
             self._meta_jobs[identifier] = self._pool.submit(job)
 
     def _wait_ocr(self, identifier: str) -> None:
+        self._wait_processing(identifier)
         with self._jobs_lock:
             pending = [f for (ident, _), f in self._ocr_jobs.items() if ident == identifier]
         for future in pending:
@@ -912,6 +1114,7 @@ class Station:
         meta = json.loads((step_dir / "meta.json").read_text())
         label = str(meta.get("label") or "last action")
 
+        self._wait_processing(identifier)
         self._wait_jp2(identifier)
         self._wait_ocr(identifier)
         self._wait_meta(identifier)
@@ -954,16 +1157,20 @@ class Station:
         orig_dir = self.item_dir(identifier) / "originals"
         leaves = self.store.list_leaves(item["id"])
         threshold = float(self.s.blur_threshold or 0)
+        with self._jobs_lock:
+            proc_pending = {n for (ident, n), fut in self._proc_jobs.items() if ident == identifier and not fut.done()}
         for leaf in leaves:
             n = leaf["leaf_number"]
             cap = self._capture_path(identifier, n)
             updates = {}
-            if leaf.get("blur_score", -1) < 0 and cap.exists():
+            is_proc = n in proc_pending
+            leaf["processing"] = is_proc
+            if not is_proc and leaf.get("blur_score", -1) < 0 and cap.exists():
                 score = self.compute_blur_score(cap)
                 if score >= 0:
                     updates["blur_score"] = score
                     leaf["blur_score"] = score
-            if (not leaf.get("width") or not leaf.get("height")) and cap.exists():
+            if not is_proc and (not leaf.get("width") or not leaf.get("height")) and cap.exists():
                 uw, uh = self._upright_dims(cap, leaf["rotate_degree"])
                 updates["width"] = uw
                 updates["height"] = uh
@@ -981,6 +1188,10 @@ class Station:
             item.get("book_width_mm", 0), item.get("book_height_mm", 0), item.get("book_size_source", "")
         )
         item["jp2"] = self.jp2_progress(identifier)
+        item["proc"] = self.proc_progress(identifier)
+        lc = self._decode_json_field(item.get("laser_crops"), {})
+        item["laser_crops"] = lc if isinstance(lc, dict) else {}
+        item["laser_workflow"] = self._laser_workflow_info(item, leaves)
         item["qc"] = self.qc(identifier) if item["leaves"] else {"errors": [], "warnings": [], "pagination_check": analyze_page_sequence([], item.get("page_progression") or "lr"), "alignment": self._alignment_summary([])}
         item["alignment"] = item["qc"].get("alignment") or self._alignment_summary(leaves)
         item["pagination_check"] = item["qc"].get("pagination_check") or analyze_page_sequence(leaves, item.get("page_progression") or "lr")
@@ -1167,6 +1378,7 @@ class Station:
         inserting = insert_at < next_num
         first = (not inserting) and insert_at == 0
         if inserting:
+            self._wait_processing(identifier)
             self._wait_jp2(identifier)
             self._wait_ocr(identifier)
         shots = self.rig.shoot(list(SPREAD_SIDES), {"left": "color_card", "right": "cover"} if first else None)
@@ -1180,9 +1392,10 @@ class Station:
                  for i, role in enumerate(SPREAD_SIDES)]
         if inserting:
             self._event(item, f"spread_inserted_at_{insert_at}", actor)
-        if len(added) == 2 and not first:
-            self._check_spread_lamp_balance(item, added[0], added[1])
-        self._maybe_auto_size(identifier, actor=actor)
+        if not self.s.background_process:
+            if len(added) == 2 and not first:
+                self._check_spread_lamp_balance(item, added[0], added[1])
+            self._maybe_auto_size(identifier, actor=actor)
         return added
 
     def shoot_insert(self, identifier: str, actor: dict | None = None, *, after_leaf: int | None = None) -> dict:
@@ -1207,6 +1420,7 @@ class Station:
         inserting = insert_at < next_num
         first_card = (not inserting) and mode == "folio" and insert_at == 0 and self.s.auto_assert_first
         if inserting:
+            self._wait_processing(identifier)
             self._wait_jp2(identifier)
             self._wait_ocr(identifier)
         shot = self.rig.shoot(["insert"], {"insert": "color_card"} if first_card else None)["insert"]
@@ -1218,7 +1432,7 @@ class Station:
         added = self._add_leaf(item, insert_at, "insert", shot, "Color Card" if first_card else "Normal", actor)
         if inserting:
             self._event(item, f"insert_inserted_at_{insert_at}", actor)
-        if added.get("page_type") != "Color Card":
+        if not self.s.background_process and added.get("page_type") != "Color Card":
             self._maybe_auto_size(identifier, actor=actor)
         return added
 
@@ -1267,7 +1481,8 @@ class Station:
             self._begin_scribing(item, actor)
             added = [self._add_leaf(item, insert_at + i, role, shots[role], pt, actor)
                      for i, role in enumerate(SPREAD_SIDES)]
-            self._check_spread_lamp_balance(item, added[0], added[1])
+            if not self.s.background_process:
+                self._check_spread_lamp_balance(item, added[0], added[1])
             self._event(item, f"spread_inserted_at_{insert_at}", actor)
             return added
 
@@ -1317,9 +1532,12 @@ class Station:
         self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
         for ext in ("pdf", "hocr", "txt"):
             (folder / "ocr" / f"{leaf_number:04d}.{ext}").unlink(missing_ok=True)
+        bg = bool(self.s.background_process)
+        fixed_box = None if bg else self._fixed_crop_for_side(item, leaf["side"])
         blur_score, width, height, mean_luma, skew_angle, qa_notes = self._save_shot(
             identifier, leaf_number, shot.jpeg, leaf["rotate_degree"],
             page_type=leaf["page_type"], is_raw=True,
+            fixed_box=fixed_box, side=leaf["side"], defer_process=bg,
         )
         updated = self.store.update_leaf(item["id"], leaf_number, camera_time=shot.camera_time,
                                          camera_file=shot.camera_file, retakes=leaf["retakes"] + 1,
@@ -1334,12 +1552,17 @@ class Station:
             self.store.set_repub_status(item["id"], corrected_leaves=json.dumps(corrected))
         if leaf["page_type"] in ("Title", "Technical"):
             self._queue_metadata_extract(identifier)
-        self._queue_pagination_check(identifier, leaf_number, leaf["rotate_degree"], leaf["page_type"])
+        if bg:
+            updated["processing"] = True
+            self._queue_capture_proc(identifier, leaf_number, leaf["side"], leaf["page_type"], leaf["rotate_degree"], shot.jpeg, actor=actor)
+        else:
+            self._queue_pagination_check(identifier, leaf_number, leaf["rotate_degree"], leaf["page_type"])
         return updated
 
     def retake(self, identifier: str, leaf_number: int, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, LEAF_EDITABLE, "retake")
+        self._wait_processing(identifier)
         leaf = self.store.get_leaf(item["id"], leaf_number)
         if not leaf:
             raise WorkflowError(f"No leaf {leaf_number}", 404)
@@ -1352,6 +1575,7 @@ class Station:
         """Recapture an entire spread (or standalone leaf/folio) in place."""
         item = self._item(identifier)
         self._require_state(item, LEAF_EDITABLE, "retake spread")
+        self._wait_processing(identifier)
         leaves = self.store.list_leaves(item["id"])
         if not any(l["leaf_number"] == leaf_number for l in leaves):
             raise WorkflowError(f"No leaf {leaf_number}", 404)
@@ -1362,7 +1586,7 @@ class Station:
         shots = self.rig.shoot(roles, scenes or None)
         self._push_undo(item, f"Retake spread {pair_nums[0]}–{pair_nums[-1]}")
         out = [self._retake_one_leaf(item, t, shots[t["side"]], actor) for t in targets]
-        if len(out) == 2 and out[0]["leaf_number"] > 0:
+        if not self.s.background_process and len(out) == 2 and out[0]["leaf_number"] > 0:
             self._check_spread_lamp_balance(item, out[0], out[1])
         self._event(item, f"spread_retaken_{pair_nums[0]}", actor)
         return out
@@ -1385,6 +1609,7 @@ class Station:
         if rotate_degree is not None:
             if rotate_degree not in ROTATIONS:
                 raise WorkflowError(f"Rotation must be one of {ROTATIONS}", 422)
+            self._wait_processing(identifier)
             fields["rotate_degree"] = rotate_degree
             cap = self._capture_path(identifier, leaf_number)
             if cap.exists():
@@ -1452,6 +1677,7 @@ class Station:
         identifier = item["identifier"]
         remove_nums = sorted({int(n) for n in remove_nums})
         self._push_undo(item, "Delete spread" if len(remove_nums) == 2 and event_name == "spread_deleted" else (f"Delete {len(remove_nums)} leaves" if len(remove_nums) > 1 else f"Delete leaf {remove_nums[0]}"))
+        self._wait_processing(identifier)
         self._wait_jp2(identifier)
         self._wait_ocr(identifier)
         self._wait_meta(identifier)
@@ -1567,6 +1793,7 @@ class Station:
         """Apply straighten (deskew), crop, skew, dewarp, or reset to original on a leaf."""
         item = self._item(identifier)
         self._require_state(item, LEAF_EDITABLE, "adjust pages")
+        self._wait_processing(identifier)
         leaf = self.store.get_leaf(item["id"], leaf_number)
         src = self._capture_path(identifier, leaf_number)
         if not leaf or not src.exists():
@@ -1751,7 +1978,7 @@ class Station:
 
     def update_capture_pipeline(self, updates: dict) -> dict:
         allowed: dict = {k: bool(v) for k, v in updates.items()
-                         if k in ("auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa") and v is not None}
+                         if k in ("auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "background_process") and v is not None}
         if updates.get("scan_mode") is not None:
             allowed["scan_mode"] = str(updates["scan_mode"]).strip()
         if not allowed:
@@ -1761,7 +1988,117 @@ class Station:
         except SettingsError as exc:
             raise WorkflowError(str(exc), 422) from exc
         self.s.save()
-        return {k: getattr(self.s, k) for k in ("auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "scan_mode")}
+        return {k: getattr(self.s, k) for k in ("auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "background_process", "scan_mode")}
+
+    def _laser_workflow_info(self, item: dict, leaves: list[dict]) -> dict:
+        lc = self._decode_json_field(item.get("laser_crops"), {})
+        if not isinstance(lc, dict):
+            lc = {}
+        mode = self._item_scan_mode(item)
+        inside = [l for l in leaves if l["page_type"] not in ("Color Card", "Cover")]
+        setup_leaves = self._spread_numbers(leaves, inside[0]["leaf_number"]) if inside else []
+        if lc.get("locked"):
+            stage = "locked"
+            message = "Laser crop outline locked — Spread 2+ crops & straightens automatically in the background."
+        elif not leaves:
+            stage = "prep"
+            message = (
+                "Step 1 · Book Prep: Capture Color Card / Cover first, then shoot the first inside page to fix the laser crop outline."
+                if mode == "folio" else
+                "Step 1 · Book Prep: Shoot Spread 0 (Color Card + Cover). You'll fix the laser crop outline on the next spread."
+            )
+        elif not inside:
+            stage = "awaiting_spread1"
+            message = "Book prep captured — open the book to Spread 1 and press Space (`Shoot spread`) to confirm the laser crop outline."
+        else:
+            stage = "setup_spread1"
+            message = "Step 2 · Confirm Laser Outline on Spread 1 — drag red laser lines if needed, then click Apply & Lock. Remaining spreads crop automatically."
+        return {"stage": stage, "locked": bool(lc.get("locked")), "setup_leaves": setup_leaves, "message": message}
+
+    def set_book_laser_crops(self, identifier: str, payload: dict, actor: dict | None = None) -> dict:
+        """Save per-book laser crop bounds (left/right/insert normalized boxes), lock/unlock auto-crop, and apply to target leaves."""
+        item = self._item(identifier)
+        self._require_state(item, LEAF_EDITABLE, "set laser crop outline")
+        self._wait_processing(identifier)
+        cur = self._decode_json_field(item.get("laser_crops"), {})
+        if not isinstance(cur, dict):
+            cur = {}
+
+        boxes_in = payload.get("boxes") if isinstance(payload.get("boxes"), dict) else {}
+        for role in ROLES:
+            raw_box = boxes_in.get(role) or payload.get(role)
+            if raw_box is None:
+                continue
+            if not isinstance(raw_box, (list, tuple)) or len(raw_box) != 4:
+                raise WorkflowError(f"Laser crop for {role} must be [x0, y0, x1, y1]", 422)
+            try:
+                x0, y0, x1, y1 = [round(float(v), 4) for v in raw_box]
+            except (TypeError, ValueError):
+                raise WorkflowError(f"Invalid coordinates for {role}", 422) from None
+            if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0) or (x1 - x0) < 0.05 or (y1 - y0) < 0.05:
+                raise WorkflowError(f"Laser crop for {role} must span at least 5% of frame within [0..1]", 422)
+            cur[role] = [x0, y0, x1, y1]
+
+        if payload.get("color") in ("red", "green"):
+            cur["color"] = payload["color"]
+        if payload.get("locked") is not None:
+            cur["locked"] = bool(payload["locked"])
+            if cur["locked"]:
+                cur["locked_at"] = round(time.time(), 2)
+
+        self.store.set_laser_crops(item["id"], json.dumps(cur))
+
+        apply_leaves = payload.get("apply_leaves")
+        if apply_leaves is None and cur.get("locked") and payload.get("apply", True):
+            all_leaves = self.store.list_leaves(item["id"])
+            inside = [l for l in all_leaves if l["page_type"] not in ("Color Card", "Cover")]
+            if inside:
+                apply_leaves = self._spread_numbers(all_leaves, inside[0]["leaf_number"])
+
+        if apply_leaves:
+            all_by_num = {l["leaf_number"]: l for l in self.store.list_leaves(item["id"])}
+            targets = [all_by_num[int(n)] for n in apply_leaves if int(n) in all_by_num]
+            targets = [lf for lf in targets if lf["page_type"] != "Color Card" and cur.get(lf["side"])]
+            if targets:
+                self._push_undo(item, "Apply locked laser crop")
+                bg = bool(self.s.background_process)
+                for lf in targets:
+                    n = lf["leaf_number"]
+                    role = lf["side"]
+                    box = cur[role]
+                    raw_p = self._raw_path(identifier, n)
+                    cap_p = self._capture_path(identifier, n)
+                    src_p = raw_p if raw_p.exists() else cap_p
+                    if not src_p.exists():
+                        continue
+                    src_bytes = src_p.read_bytes()
+                    if not raw_p.exists():
+                        raw_p.parent.mkdir(parents=True, exist_ok=True)
+                        raw_p.write_bytes(src_bytes)
+                    existing_notes = self._decode_json_field(lf.get("qa_notes"), [])
+                    self._jp2_path(identifier, n).unlink(missing_ok=True)
+                    if bg:
+                        op_notes = [x for x in existing_notes if x.get("source") == "operator"]
+                        proc_note = {"code": "processing", "severity": "info", "source": "system",
+                                     "note": "Applying locked laser outline in background…", "ts": round(time.time(), 2)}
+                        self.store.update_leaf(item["id"], n, qa_notes=json.dumps([proc_note] + op_notes))
+                        self._queue_capture_proc(
+                            identifier, n, role, lf["page_type"], lf["rotate_degree"],
+                            src_bytes, existing_notes=existing_notes, fixed_box=box, actor=actor,
+                        )
+                    else:
+                        blur, w, h, mluma, skew_a, notes = self._save_shot(
+                            identifier, n, src_bytes, lf["rotate_degree"],
+                            page_type=lf["page_type"], is_raw=False,
+                            existing_notes=existing_notes, fixed_box=box, side=role,
+                        )
+                        self.store.update_leaf(
+                            item["id"], n, blur_score=blur, mean_luma=mluma, skew_angle=skew_a,
+                            qa_notes=json.dumps(notes), width=w, height=h,
+                        )
+
+        self._event(item, "laser_outline_locked" if cur.get("locked") else "laser_outline_updated", actor)
+        return {"laser_crops": cur, "item": self.get_item(identifier)}
 
     @staticmethod
     def _detect_skew(work) -> float:
@@ -2384,19 +2721,19 @@ class Station:
             self._event(item, "cameras_optimized", actor)
         return res
 
-    def _maybe_auto_size(self, identifier: str, *, actor: dict | None = None) -> None:
+    def _maybe_auto_size(self, identifier: str, *, actor: dict | None = None, _wait_proc: bool = True) -> None:
         """Auto-detect physical book dimensions from captured pages unless manually overridden."""
         try:
             cur = self._item(identifier)
             if cur.get("book_size_source") == "manual":
                 return
-            self.detect_book_size(identifier, _silent=True, min_mm=50.0, actor=actor)
+            self.detect_book_size(identifier, _silent=True, min_mm=50.0, actor=actor, _wait_proc=_wait_proc)
         except Exception:
             pass
 
     def detect_book_size(self, identifier: str, *, width_mm: float | None = None,
                          height_mm: float | None = None, _silent: bool = False,
-                         min_mm: float = 0.0, actor: dict | None = None) -> dict:
+                         min_mm: float = 0.0, actor: dict | None = None, _wait_proc: bool = True) -> dict:
         """Detect physical book dimensions (mm / cm / in) using calibrated PPI and page edges, or save manual override."""
         item = self._item(identifier)
         if width_mm is not None or height_mm is not None:
@@ -2415,6 +2752,8 @@ class Station:
         ]
         if not candidates:
             raise WorkflowError("Capture at least one page before detecting book size", 422)
+        if _wait_proc:
+            self._wait_processing(identifier)
 
         eff_ppi = float(item.get("scale_ppi") or 0) or float(item.get("ppi") or self.s.ppi)
         px_per_mm = eff_ppi / 25.4
@@ -2558,6 +2897,7 @@ class Station:
     def finish(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, ("scribing",), "finish capture")
+        self._wait_processing(identifier)
         leaves = self.store.list_leaves(item["id"])
         mode = self._item_scan_mode(item)
         spreads = [l for l in leaves if l["side"] in SPREAD_SIDES]
@@ -2587,6 +2927,7 @@ class Station:
         A package built earlier is discarded because it no longer matches the book."""
         item = self._item(identifier)
         self._require_state(item, REOPENABLE, "reopen")
+        self._wait_processing(identifier)
         shutil.rmtree(self.item_dir(identifier) / "package", ignore_errors=True)
         self.store.set_state(item["id"], "scribing")
         self._event(item, "capture_resumed", actor)
@@ -2599,6 +2940,7 @@ class Station:
     def package(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, ("ready_for_packaging",), "package")
+        self._wait_processing(identifier)
         report = self.qc(identifier)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
@@ -2644,6 +2986,7 @@ class Station:
         leaves = self.store.list_leaves(item["id"])
         if not leaves:
             raise WorkflowError("Shoot at least one page before generating PDF & OCR.")
+        self._wait_processing(identifier)
         self._wait_ocr(identifier)
         pkg_dir, staged_dir = self._package_locations(identifier)
         dest_dirs = [pkg_dir]

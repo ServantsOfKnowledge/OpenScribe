@@ -9,7 +9,9 @@ ADMIN = {"username": "om@servantsofknowledge.in", "name": "Om", "password": "adm
 
 def signed_in_client(tmp_path, **settings):
     """A client for a fresh station with its first admin signed in."""
-    settings = {"sim_size": (300, 200), "jp2_ratio": 10.0, "jp2_workers": 2, **settings}
+    settings = {"sim_size": (300, 200), "jp2_ratio": 10.0, "jp2_workers": 2,
+                "background_process": False, "auto_crop_on_capture": False,
+                "auto_deskew_on_capture": False, **settings}
     client = TestClient(create_app(Settings(data_dir=tmp_path, **settings)), headers={"X-OpenScribe": "1"})
     assert client.post("/api/auth/setup", json=ADMIN).status_code == 200
     return client

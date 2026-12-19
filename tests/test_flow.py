@@ -1523,6 +1523,124 @@ def test_alignment_hud_torn_page_scan_log_and_pagination_sequence(tmp_path):
     assert [g["kind"] for g in bad_seq["gaps"]] == ["duplicate_page", "out_of_order"]
 
 
+def test_default_capture_pipeline_background_and_laser_crop_workflow(tmp_path):
+    """Production defaults enable background crop/deskew/laser, guiding Prep -> Spread 1 Laser Lock -> Auto Spread 2+."""
+    import io, time
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Camera, Shot
+    from openscribe.cameras.simulated import SimulatedCamera
+
+    # 1. Production Settings() has auto-crop, auto-deskew, background processing & laser ON by default
+    prod = Settings(data_dir=tmp_path / "prod_cfg")
+    assert prod.auto_crop_on_capture is True
+    assert prod.auto_deskew_on_capture is True
+    assert prod.background_process is True
+    assert prod.laser_guide["enabled"] is True and prod.laser_guide["auto_crop"] is True
+
+    # Build simulated bordered pages (900x1200 upright with dark platen border around 620x940 page)
+    def framed_page(tilt_deg=0.0):
+        im = Image.new("RGB", (900, 1200), (22, 22, 26))
+        d = ImageDraw.Draw(im)
+        d.rectangle([140, 130, 760, 1070], fill=(242, 238, 228))
+        for y in range(220, 960, 60):
+            d.rectangle([200, y, 700, y + 14], fill=(40, 40, 40))
+        if abs(tilt_deg) > 0.01:
+            im = im.rotate(tilt_deg, expand=False, fillcolor=(22, 22, 26))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=92)
+        return buf.getvalue()
+
+    class PlatenCam(Camera):
+        def __init__(self, role):
+            super().__init__(role)
+            self.tilt = 0.0
+
+        def status(self):
+            return {"role": self.role, "model": "PlatenCam", "port": self.role, "ok": True, "detail": ""}
+
+        def capture(self, scene=None):
+            if scene == "color_card":
+                return SimulatedCamera(self.role).capture("color_card")
+            return Shot(self.role, framed_page(self.tilt), 0.01, f"{self.role}_01.jpg")
+
+    client = signed_in_client(
+        tmp_path,
+        background_process=True,
+        auto_crop_on_capture=True,
+        auto_deskew_on_capture=True,
+    )
+    svc = client.app.state.station
+    svc.rig.cameras["left"] = PlatenCam("left")
+    svc.rig.cameras["right"] = PlatenCam("right")
+
+    def wait_proc(base_url, timeout=15.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = client.get(base_url).json()
+            if st["proc"]["pending"] == 0 and all(not l.get("processing") for l in st["leaves"]):
+                return st
+            time.sleep(0.05)
+        raise AssertionError("Background crop/deskew did not finish")
+
+    assert client.post("/api/items", json={"identifier": "laser-bg-book", "title": "Laser Bg"}).status_code == 201
+    base = "/api/items/laser-bg-book"
+    svc.store.set_book_rotations(svc._item("laser-bg-book")["id"], rot_left=0, rot_right=0, rot_insert=0)
+
+    # Before shots: Stage is Book Prep
+    assert client.get(base).json()["laser_workflow"]["stage"] == "prep"
+
+    # Spread 0: Color Card + Cover
+    assert client.post(f"{base}/shoot").status_code == 200
+    after_s0 = wait_proc(base)
+    assert after_s0["laser_workflow"]["stage"] == "awaiting_spread1"
+    assert after_s0["leaves"][0]["has_original"] is False  # Color Card untouched
+    assert after_s0["leaves"][1]["has_original"] is True   # Cover cropped in background
+
+    # Spread 1: Slightly tilted book -> background deskews, crops & seeds Spread 1 laser outline draft
+    svc.rig.cameras["left"].tilt = 3.0
+    assert client.post(f"{base}/shoot").status_code == 200
+    after_s1 = wait_proc(base)
+    assert after_s1["laser_workflow"]["stage"] == "setup_spread1"
+    assert after_s1["laser_workflow"]["setup_leaves"] == [2, 3]
+    lc = after_s1["laser_crops"]
+    assert lc.get("locked") is not True
+    assert len(lc.get("left", [])) == 4 and len(lc.get("right", [])) == 4
+    assert abs(after_s1["leaves"][2]["skew_angle"]) <= 1.2  # background deskew ran
+
+    # Operator confirms / fixes asymmetric laser outline for Left [0.12, 0.10, 0.88, 0.90] & Right [0.15, 0.12, 0.85, 0.88]
+    lock_res = client.post(f"{base}/laser-crop", json={
+        "boxes": {
+            "left": [0.12, 0.10, 0.88, 0.90],
+            "right": [0.15, 0.12, 0.85, 0.88],
+        },
+        "locked": True,
+        "apply": True,
+    })
+    assert lock_res.status_code == 200, lock_res.text
+    after_lock = wait_proc(base)
+    assert after_lock["laser_workflow"]["stage"] == "locked"
+    assert after_lock["leaves"][2]["width"] == round(900 * 0.76)
+    assert after_lock["leaves"][2]["height"] == round(1200 * 0.80)
+    assert after_lock["leaves"][3]["width"] == round(900 * 0.70)
+    assert after_lock["leaves"][3]["height"] == round(1200 * 0.76)
+
+    # Spread 2: Captured -> automatically deskews & crops in background to exact locked L/R boxes
+    assert client.post(f"{base}/shoot").status_code == 200
+    after_s2 = wait_proc(base)
+    assert after_s2["leaves"][4]["width"] == round(900 * 0.76)
+    assert after_s2["leaves"][4]["height"] == round(1200 * 0.80)
+    assert after_s2["leaves"][5]["width"] == round(900 * 0.70)
+    assert after_s2["leaves"][5]["height"] == round(1200 * 0.76)
+    assert any("laser-cropped" in n["note"] for n in after_s2["leaves"][4]["qa_notes"])
+
+    # Finish & package wait cleanly on background work and produce complete archive
+    assert client.post(f"{base}/finish").status_code == 200
+    pkg = client.post(f"{base}/package")
+    assert pkg.status_code == 200, pkg.text
+    assert (tmp_path / "items" / "laser-bg-book" / "raw" / "0004.jpg").exists()
+
+
+
 
 
 

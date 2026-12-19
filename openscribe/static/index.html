@@ -478,7 +478,7 @@ const BACKEND = {simulated:'Simulated (no hardware)', gphoto2:'gphoto2 over USB'
 const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:port for PTP/IP', http:'http://camera/snapshot.jpg', v4l2:'/dev/video0 or 0 on Mac', mobile:'left, right, or insert'};
 const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];
 let cfg = null, me = null, item = null, busy = false, message = {text:'', err:false};
-let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
+let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, procTimer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
 let selectedLeaves = new Set();
 let mag = localStorage.mag || '0.1';
 let showShots = localStorage.showShots !== '0';
@@ -486,7 +486,7 @@ let showArchScale = localStorage.showArchScale !== '0';
 let showAlignGrid = localStorage.showAlignGrid === '1';
 let tiltChime = localStorage.tiltChime === '1';
 let scanLogOpen = false, scanLogRows = null, lastChimeSig = '', pageTimer = null, activeStep = null;
-let viewRaw = false;
+let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let measureTarget = null; // {leaf, realMm, label, points:[]}
 let outputData = null, outDoc = 'meta', outLoading = false;
 const CARD_24 = [
@@ -852,10 +852,35 @@ const leafBy = n => item.leaves.find(l => l.leaf_number === n);
 const isOpen = () => ['identifier_assigned', 'scribing'].includes(item.state);
 const reviewing = () => isOpen() || item.state === 'ready_for_packaging';
 const canEditLeaves = () => reviewing() || item.state === 'under_correction';
-const ver = l => `v=${l.retakes}-${Math.round(l.captured_at * 100)}-${l.rotate_degree}`;
-const previewUrl = l => viewRaw && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?${ver(l)}` : `${base()}/leaves/${l.leaf_number}/thumb?${ver(l)}`;
+const ver = l => `v=${l.retakes}-${Math.round(l.captured_at * 100)}-${l.rotate_degree}-${l.width || 0}x${l.height || 0}-${l.processing ? 'p' : Math.round((l.blur_score || 0) * 10)}`;
+function isLaserSetupStage() {
+  return !!(item && item.laser_workflow && item.laser_workflow.stage === 'setup_spread1' && canEditLeaves());
+}
+function showingLaserRawFor(l) {
+  if (!l || l.page_type === 'Color Card') return false;
+  if (adjustLaserOpen) return true;
+  if (isLaserSetupStage()) {
+    const sl = item.laser_workflow.setup_leaves || [];
+    return sl.includes(l.leaf_number);
+  }
+  return false;
+}
+function laserBoxForSide(side) {
+  if (laserDraft && Array.isArray(laserDraft[side]) && laserDraft[side].length === 4) return laserDraft[side];
+  const lc = (item && item.laser_crops) || {};
+  if (Array.isArray(lc[side]) && lc[side].length === 4) return lc[side];
+  const lg = (cfg && cfg.laser_guide) || {};
+  return [lg.left_x ?? 0.08, lg.top_y ?? 0.06, lg.right_x ?? 0.92, lg.bottom_y ?? 0.94];
+}
+function showLaserOverlayOnFrame(l) {
+  if (!l || l.page_type === 'Color Card') return false;
+  if (showingLaserRawFor(l) || viewRaw) return true;
+  const lc = (item && item.laser_crops) || {};
+  return !!(cfg && cfg.laser_guide && cfg.laser_guide.enabled && !lc.locked);
+}
+const previewUrl = l => (viewRaw || showingLaserRawFor(l)) && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?${ver(l)}` : `${base()}/leaves/${l.leaf_number}/thumb?${ver(l)}`;
 const smallUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?size=small&${ver(l)}`;
-const fullUrl = l => viewRaw && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?${ver(l)}` : `${base()}/leaves/${l.leaf_number}/image?${ver(l)}`;
+const fullUrl = l => (viewRaw || showingLaserRawFor(l)) && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?${ver(l)}` : `${base()}/leaves/${l.leaf_number}/image?${ver(l)}`;
 const leafQaWarns = l => (l.qa_notes || []).filter(n => n.severity === 'warn' || n.severity === 'error');
 function leafCropInfo(l) {
   if (!l) return {cropped: false, trimPct: 0, noteText: ''};
@@ -922,7 +947,7 @@ async function openBook(id, which) {
   item = await api('GET', '/api/items/' + encodeURIComponent(id));
   tab = ['capture', 'pages', 'details', 'output'].includes(which) ? which : 'capture';
   if (switching) {
-    sel = null; pageFilter = 'all'; skewDraft = 0; cropDraft = null; selectedLeaves.clear(); outputData = null; message = {text:'', err:false};
+    sel = null; pageFilter = 'all'; skewDraft = 0; cropDraft = null; adjustLaserOpen = false; laserDraft = {}; selectedLeaves.clear(); outputData = null; message = {text:'', err:false};
     scanLogOpen = false; scanLogRows = null; lastChimeSig = ''; clearTimeout(pageTimer); activeStep = null;
     shown = defaultShownForMode();
   } else if (bookMode() === 'folio' && shown.length > 1) {
@@ -952,6 +977,28 @@ async function loadOutput() {
 }
 function watchJp2() {
   clearInterval(jp2Timer);
+  clearInterval(procTimer);
+  if (item && item.proc && item.proc.pending > 0) {
+    const curId = item.identifier;
+    let lastPending = item.proc.pending;
+    procTimer = setInterval(async () => {
+      if (!item || item.identifier !== curId) return clearInterval(procTimer);
+      try {
+        const fresh = await api('GET', base());
+        if (!item || item.identifier !== curId) return clearInterval(procTimer);
+        const nowPending = (fresh.proc && fresh.proc.pending) || 0;
+        item = fresh;
+        const el = $('#jp2');
+        if (el) el.innerHTML = jp2Text();
+        if (nowPending !== lastPending || nowPending === 0) {
+          lastPending = nowPending;
+          if (nowPending === 0) clearInterval(procTimer);
+          render();
+          watchJp2();
+        }
+      } catch (e) { clearInterval(procTimer); }
+    }, 450);
+  }
   if (item && item.jp2.background && item.jp2.ready < item.jp2.total && canEditLeaves()) {
     jp2Timer = setInterval(async () => {
       if (!item) return clearInterval(jp2Timer);
@@ -1001,9 +1048,14 @@ function watchMetaExtract() {
     } catch (e) { clearInterval(metaTimer); }
   }, 900);
 }
-const jp2Text = () => item.jp2.background
-  ? (item.jp2.ready >= item.jp2.total ? `All ${item.jp2.total} leaves converted to JP2` : `Converting to JP2 in the background: <b class="num">${item.jp2.ready}</b> of <span class="num">${item.jp2.total}</span>`)
-  : 'JP2 conversion runs at packaging (background conversion is off on the Station page)';
+const jp2Text = () => {
+  const procTxt = (item && item.proc && item.proc.pending > 0)
+    ? `Background crop/deskew: <b class="num">${item.proc.ready}</b>/${item.proc.total} · ` : '';
+  const jp2Txt = item.jp2.background
+    ? (item.jp2.ready >= item.jp2.total ? `All ${item.jp2.total} leaves converted to JP2` : `Converting to JP2 in the background: <b class="num">${item.jp2.ready}</b> of <span class="num">${item.jp2.total}</span>`)
+    : 'JP2 conversion runs at packaging (background conversion is off on the Station page)';
+  return procTxt + jp2Txt;
+};
 
 function steps() {
   const i = BOOK_STATES.indexOf(item.state);
@@ -1112,14 +1164,14 @@ function frame(l, opts = {}) {
   const measuring = measureTarget && measureTarget.leaf === l.leaf_number;
   const imgStyle = opts.skew ? `style="transform:rotate(${skewDraft}deg)"` : '';
   const u = scaleUnit();
-  return `<div class="frame ${mag === 'off' || interactive || measuring ? 'nomag' : ''} ${showArchScale ? '' : 'norulers'}" data-full="${fullUrl(l)}" data-n="${l.leaf_number}" data-pw="${l.width || 0}" data-ph="${l.height || 0}">
+  return `<div class="frame ${mag === 'off' || interactive || measuring ? 'nomag' : ''} ${showArchScale ? '' : 'norulers'}" data-full="${fullUrl(l)}" data-n="${l.leaf_number}" data-side="${esc(l.side)}" data-pw="${l.width || 0}" data-ph="${l.height || 0}">
     ${showArchScale ? `<button type="button" class="frame-corner" data-calib-open="${l.leaf_number}" title="Dual archival scales: inches (outer band) &amp; cm/mm (inner edge) — click to calibrate" aria-label="Calibrate scales">in<br>cm</button>
     <canvas class="scale-x" aria-hidden="true"></canvas>
     <canvas class="scale-y" aria-hidden="true"></canvas>` : ''}
     <div class="frame-stage">
       <img alt="Leaf ${l.leaf_number}, ${esc(l.side)} camera" src="${previewUrl(l)}" draggable="false" ${imgStyle}>
       ${showAlignGrid ? `<div class="align-overlay" aria-hidden="true"><div class="al-h" style="top:25%"></div><div class="al-h mid" style="top:50%"></div><div class="al-h" style="top:75%"></div><div class="al-v" style="left:50%"></div></div>` : ''}
-      ${cfg.laser_guide && cfg.laser_guide.enabled ? `<div class="laser-overlay ${cfg.laser_guide.color === 'green' ? 'green' : ''}" aria-label="Laser edge beams"><div class="laser-line v" data-edge="left_x" title="Left book edge laser"></div><div class="laser-line v" data-edge="right_x" title="Right book edge laser"></div><div class="laser-line h" data-edge="top_y" title="Top book edge laser"></div><div class="laser-line h" data-edge="bottom_y" title="Bottom book edge laser"></div></div>` : ''}
+      ${showLaserOverlayOnFrame(l) ? `<div class="laser-overlay ${(item?.laser_crops?.color || cfg.laser_guide?.color) === 'green' ? 'green' : ''}" aria-label="Laser crop outline"><div class="laser-line v" data-edge="left_x" title="Drag Left laser edge"></div><div class="laser-line v" data-edge="right_x" title="Drag Right laser edge"></div><div class="laser-line h" data-edge="top_y" title="Drag Top laser edge"></div><div class="laser-line h" data-edge="bottom_y" title="Drag Bottom laser edge"></div></div>` : ''}
       ${interactive ? '<div class="crop-overlay"><div class="crop-rect"><span class="crop-h" data-h="nw"></span><span class="crop-h" data-h="ne"></span><span class="crop-h" data-h="sw"></span><span class="crop-h" data-h="se"></span></div></div>' : ''}
       ${measuring ? `<div class="measure-overlay" title="Click two points spanning ${esc(measureTarget.label)}"><svg class="measure-svg"></svg><span class="measure-tag" hidden></span><div class="measure-banner"><span>Click ${measureTarget.points.length === 0 ? '1st' : '2nd'} point (${esc(measureTarget.label)})</span><button type="button" id="measureCancel">Cancel</button></div></div>` : ''}
     </div>
@@ -1297,6 +1349,32 @@ function tile(l) {
     <span class="patch ${card ? 'card' : ''}" ${card ? '' : `style="--c:var(${PT_VAR[l.page_type] || '--t-normal'})"`}>${l.printed_page ? `<i class="pgnum" title="Observed printed p. ${l.printed_page}">${l.printed_page}</i>` : ''}${ci.cropped ? '<i class="cropdot" title="Cropped / processed (raw preserved)"></i>' : ''}${issues.length && !fixed ? `<i class="attndot" title="Needs operator attention">!</i>` : ''}${l.retakes ? '<i class="redo" title="Retaken"></i>' : ''}${l.side === 'insert' ? '<i class="ins">I</i>' : ''}</span><span class="n num">${l.leaf_number}</span></button>`;
 }
 const magSeg = () => `<span class="seg" role="group" aria-label="Magnifier">${[['off','Off'],['0.1','10%'],['0.25','25%'],['0.5','50%'],['1','100%'],['2','200%']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span>`;
+function laserWorkflowBannerHtml() {
+  if (!item || !canEditLeaves()) return '';
+  const lw = item.laser_workflow || {};
+  const stage = lw.stage || 'prep';
+  if (stage === 'setup_spread1' || adjustLaserOpen) {
+    return `<div class="calib-banner" style="background:#eef4ff;border-color:#bfd2f2">
+      <div><strong>${adjustLaserOpen ? 'Adjust Locked Laser Outline' : 'Step 2 · Fix Laser Crop Outline (Spread 1)'}</strong> <span class="small">Drag the red laser lines on the full frames below to hug the page borders, then lock it — all subsequent spreads crop &amp; deskew automatically in the background.</span></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${adjustLaserOpen ? `<button type="button" class="sm" id="cancelLaserAdjustBtn" ${busy ? 'disabled' : ''}>Cancel</button>` : ''}
+        <button type="button" class="sm primary" id="lockLaserBtn" ${busy ? 'disabled' : ''}>Apply &amp; Lock Laser Outline</button>
+      </div>
+    </div>`;
+  }
+  if (stage === 'prep' || stage === 'awaiting_spread1') {
+    return `<div class="calib-banner" style="background:var(--soft)">
+      <div><strong>${stage === 'prep' ? 'Step 1 · Book Prep' : 'Book Prep Done'}</strong> <span class="small">${esc(lw.message || '')}</span></div>
+    </div>`;
+  }
+  if (stage === 'locked') {
+    return `<div class="calib-banner" style="padding:6px 12px">
+      <div><span class="qa-pill ok">Laser outline locked</span> <span class="small">Spreads auto-crop &amp; deskew in the background using this book&apos;s locked Left/Right outline.</span></div>
+      <button type="button" class="sm" id="adjustLaserBtn" ${busy ? 'disabled' : ''}>Adjust laser</button>
+    </div>`;
+  }
+  return '';
+}
 function captureTab() {
   const l = sel !== null ? leafBy(sel) : null;
   const leaves = shown.map(leafBy).filter(Boolean);
@@ -1307,9 +1385,13 @@ function captureTab() {
   if (showShots) viewers = displayLeaves.length
     ? `<div class="viewers ${mode === 'folio' || displayLeaves.length === 1 ? 'one' : ''}">${displayLeaves.map(x => {
       const ci = leafCropInfo(x);
-      const cropPill = ci.cropped
-        ? ` · <button type="button" class="qa-pill ${viewRaw ? 'warn' : 'ok'}" data-toggle-raw title="${esc((ci.noteText ? ci.noteText + ' · ' : '') + 'Click to switch between Cropped and untouched Raw')}">${viewRaw ? 'Showing Raw' : `Cropped${ci.trimPct > 0 ? ` −${ci.trimPct}%` : ''}`}</button>`
-        : (cfg.auto_crop_on_capture ? ` · <span class="qa-pill" title="Auto-crop ran on capture; ${x.page_type === 'Color Card' ? 'Color Card is always kept full frame' : 'no outer dark border needed trimming'}">${x.page_type === 'Color Card' ? 'Full card' : 'Uncropped'}</span>` : '');
+      const cropPill = x.processing
+        ? ` · <span class="qa-pill info">Auto-cropping…</span>`
+        : showingLaserRawFor(x)
+          ? ` · <span class="qa-pill warn">Full raw frame (drag laser lines)</span>`
+          : ci.cropped
+            ? ` · <button type="button" class="qa-pill ${viewRaw ? 'warn' : 'ok'}" data-toggle-raw title="${esc((ci.noteText ? ci.noteText + ' · ' : '') + 'Click to switch between Cropped and untouched Raw')}">${viewRaw ? 'Showing Raw' : `Cropped${ci.trimPct > 0 ? ` −${ci.trimPct}%` : ''}`}</button>`
+            : (cfg.auto_crop_on_capture ? ` · <span class="qa-pill" title="Auto-crop ran on capture; ${x.page_type === 'Color Card' ? 'Color Card is always kept full frame' : 'no outer dark border needed trimming'}">${x.page_type === 'Color Card' ? 'Full card' : 'Uncropped'}</span>` : '');
       const isSkewed = (x.qa_notes || []).some(n => n.code === 'skewed');
       const isActive = x.leaf_number === (sel !== null ? sel : displayLeaves[0].leaf_number);
       const hasAttn = leafIssues(x).length > 0;
@@ -1372,6 +1454,7 @@ function captureTab() {
       <span style="margin-left:auto" class="small muted">${esc(camSummary)}${parBadge}${me.role === 'admin' ? ' · <a href="#/station/cameras">Cameras</a>' : ''}</span>
     </div>
     ${captureStatusBarHtml()}
+    ${laserWorkflowBannerHtml()}
     ${actHtml}
     ${viewers}
     <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (leaves.length ? inspector(leaves[0], {quick: true}) : '')}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
@@ -1857,6 +1940,12 @@ function bindBook() {
   $$('[data-pick-leaf]').forEach(b => b.onclick = e => { e.stopPropagation(); sel = +b.dataset.pickLeaf; skewDraft = 0; cropDraft = null; render(); });
   bind('toggleShots', () => { showShots = !showShots; localStorage.showShots = showShots ? '1' : '0'; render(); });
   if ($('#laserToggle')) $('#laserToggle').onclick = async () => {
+    if (item && item.laser_crops && item.laser_crops.locked && canEditLeaves()) {
+      adjustLaserOpen = !adjustLaserOpen;
+      laserDraft = {};
+      render();
+      return;
+    }
     try { const res = await api('POST', '/api/station/laser', {enabled: !(cfg.laser_guide && cfg.laser_guide.enabled)}); cfg.laser_guide = res.laser_guide; render(); }
     catch (err) { say(err.message, true); }
   };
@@ -2098,6 +2187,36 @@ function bindBook() {
       render();
     } catch (err) { say(err.message, true); }
   };
+  if ($('#lockLaserBtn')) $('#lockLaserBtn').onclick = async () => {
+    if (!item || busy) return;
+    const mode = bookMode();
+    const roles = activeRoles(mode);
+    const boxes = {};
+    roles.forEach(r => { boxes[r] = laserBoxForSide(r); });
+    const applyLeaves = adjustLaserOpen
+      ? shown.filter(n => { const lf = leafBy(n); return lf && lf.page_type !== 'Color Card'; })
+      : (item.laser_workflow && item.laser_workflow.setup_leaves) || [];
+    busy = true; say('Applying & locking laser crop outline…'); render();
+    try {
+      const res = await api('POST', `${base()}/laser-crop`, {boxes, locked: true, apply: true, apply_leaves: applyLeaves});
+      adjustLaserOpen = false;
+      laserDraft = {};
+      item = res.item;
+      say('Laser outline locked — Spread 1 & all following spreads crop automatically in the background.');
+    } catch (err) { say(err.message, true); }
+    busy = false; render(); watchJp2();
+  };
+  if ($('#adjustLaserBtn')) $('#adjustLaserBtn').onclick = () => {
+    adjustLaserOpen = true;
+    laserDraft = {};
+    if (item && item.laser_workflow && Array.isArray(item.laser_workflow.setup_leaves) && item.laser_workflow.setup_leaves.length && !shown.some(n => item.laser_workflow.setup_leaves.includes(n))) {
+      shown = [...item.laser_workflow.setup_leaves];
+    }
+    render();
+  };
+  if ($('#cancelLaserAdjustBtn')) $('#cancelLaserAdjustBtn').onclick = () => {
+    adjustLaserOpen = false; laserDraft = {}; render();
+  };
   $$('.frame[data-full]').forEach(el => {
     attachScales(el);
     attachLaser(el);
@@ -2247,6 +2366,7 @@ async function runProcess(action, extra = {}, leafOverride = null, onDone = null
 
 function shotCropSummary(shotLeaves) {
   const list = Array.isArray(shotLeaves) ? shotLeaves : [shotLeaves];
+  if (list.some(x => x.processing)) return ' · Auto-crop & deskew running in background (raw saved).';
   const parts = [];
   for (const x of list) {
     const ci = leafCropInfo(x);
@@ -3914,14 +4034,22 @@ function attachCropOverlay(frameEl) {
 
 function attachLaser(frameEl) {
   const ov = frameEl.querySelector('.laser-overlay'), img = frameEl.querySelector('img');
-  if (!ov || !img || !cfg.laser_guide || !cfg.laser_guide.enabled) return;
+  if (!ov || !img) return;
+  const side = frameEl.dataset.side || 'left';
+  const readEdgeBox = () => {
+    if (item) return [...laserBoxForSide(side)];
+    const lg = (cfg && cfg.laser_guide) || {};
+    return [lg.left_x ?? 0.08, lg.top_y ?? 0.06, lg.right_x ?? 0.92, lg.bottom_y ?? 0.94];
+  };
   const place = () => {
-    const m = imageMetrics(img), sr = ov.getBoundingClientRect(), lg = cfg.laser_guide;
+    const m = imageMetrics(img), sr = ov.getBoundingClientRect();
     if (!m || !sr.width) return;
+    const b = readEdgeBox();
+    const mapEdge = {left_x: b[0], top_y: b[1], right_x: b[2], bottom_y: b[3]};
     ov.querySelectorAll('.laser-line').forEach(ln => {
       const k = ln.dataset.edge;
-      if (k === 'left_x' || k === 'right_x') ln.style.left = (m.ox - sr.left + lg[k] * m.dw) + 'px';
-      else ln.style.top = (m.oy - sr.top + lg[k] * m.dh) + 'px';
+      if (k === 'left_x' || k === 'right_x') ln.style.left = (m.ox - sr.left + mapEdge[k] * m.dw) + 'px';
+      else ln.style.top = (m.oy - sr.top + mapEdge[k] * m.dh) + 'px';
     });
   };
   img.addEventListener('load', place);
@@ -3934,19 +4062,34 @@ function attachLaser(frameEl) {
   ov.addEventListener('pointermove', e => {
     if (!active) return;
     const m = imageMetrics(img); if (!m) return;
-    const lg = cfg.laser_guide;
+    const b = readEdgeBox();
     if (active === 'left_x' || active === 'right_x') {
       const v = Math.max(0, Math.min(1, (e.clientX - m.ox) / m.dw));
-      lg[active] = active === 'left_x' ? Math.min(lg.right_x - 0.05, v) : Math.max(lg.left_x + 0.05, v);
+      if (active === 'left_x') b[0] = Math.min(b[2] - 0.05, v);
+      else b[2] = Math.max(b[0] + 0.05, v);
     } else {
       const v = Math.max(0, Math.min(1, (e.clientY - m.oy) / m.dh));
-      lg[active] = active === 'top_y' ? Math.min(lg.bottom_y - 0.05, v) : Math.max(lg.top_y + 0.05, v);
+      if (active === 'top_y') b[1] = Math.min(b[3] - 0.05, v);
+      else b[3] = Math.max(b[1] + 0.05, v);
+    }
+    if (item) {
+      laserDraft[side] = b.map(x => Math.round(x * 10000) / 10000);
+    } else if (cfg && cfg.laser_guide) {
+      cfg.laser_guide.left_x = b[0]; cfg.laser_guide.top_y = b[1]; cfg.laser_guide.right_x = b[2]; cfg.laser_guide.bottom_y = b[3];
     }
     place();
   });
   ov.addEventListener('pointerup', async () => {
     if (!active) return;
     active = null;
+    if (item) {
+      const b = laserBoxForSide(side);
+      try {
+        const res = await api('POST', `${base()}/laser-crop`, {boxes: {[side]: b}, apply: false});
+        if (res.laser_crops) item.laser_crops = res.laser_crops;
+      } catch (err) { say(err.message, true); }
+      return;
+    }
     const lg = cfg.laser_guide;
     try {
       const res = await api('POST', '/api/station/laser', {left_x: lg.left_x, right_x: lg.right_x, top_y: lg.top_y, bottom_y: lg.bottom_y});
@@ -4384,6 +4527,7 @@ function renderStation(res) {
           <div style="display:flex;gap:16px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--line)">
             <label class="check"><input type="checkbox" data-k="auto_crop_on_capture" ${st.auto_crop_on_capture ? 'checked' : ''}><span>Crop unwanted edges on the fly (preserves raw captures)</span></label>
             <label class="check"><input type="checkbox" data-k="auto_deskew_on_capture" ${st.auto_deskew_on_capture ? 'checked' : ''}><span>Auto-straighten (deskew) pages on capture</span></label>
+            <label class="check"><input type="checkbox" data-k="background_process" ${st.background_process ? 'checked' : ''}><span>Process auto-crop &amp; deskew in the background (non-blocking capture)</span></label>
             <label class="check"><input type="checkbox" data-k="auto_qa" ${st.auto_qa ? 'checked' : ''}><span>Automated on-the-fly QA &amp; system notes</span></label>
           </div>
         </div>

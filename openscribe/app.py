@@ -340,6 +340,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "auto_crop_on_capture": s.auto_crop_on_capture,
             "auto_deskew_on_capture": s.auto_deskew_on_capture,
             "auto_qa": s.auto_qa,
+            "background_process": s.background_process,
             "require_same_camera_config": s.require_same_camera_config,
             "laser_guide": s.laser_guide,
             "calibration": s.calibration,
@@ -728,6 +729,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             dismiss=body.dismiss,
             actor=op,
         )
+
+    @app.post("/api/items/{identifier}/laser-crop")
+    def set_book_laser_crop(identifier: str, body: dict, op: dict = Depends(current_agent)):
+        return station.set_book_laser_crops(identifier, body, actor=op)
 
     @app.get("/api/items/{identifier}/output/download/{kind}")
     def download_output(identifier: str, kind: str, op: dict = Depends(current_agent)):

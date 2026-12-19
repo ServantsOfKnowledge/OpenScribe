@@ -103,8 +103,8 @@ def _default_book() -> dict:
 
 
 def _default_laser() -> dict:
-    return {"enabled": False, "color": "red", "left_x": 0.08, "right_x": 0.92,
-            "top_y": 0.06, "bottom_y": 0.94, "auto_crop": False, "hardware_cmd": ""}
+    return {"enabled": True, "color": "red", "left_x": 0.08, "right_x": 0.92,
+            "top_y": 0.06, "bottom_y": 0.94, "auto_crop": True, "hardware_cmd": ""}
 
 
 @dataclass
@@ -122,6 +122,7 @@ class Settings:
     jp2_ratio: float = 30.0             # JPEG 2000 compression ratio; 30 gives about 2.4 MB per 24 MP page
     jp2_workers: int = 0                # 0 = number of CPUs minus one
     background_jp2: bool = True         # convert each leaf to JP2 right after it is shot
+    background_process: bool = True     # run auto-deskew, crop & QA in a background thread after shot
     generate_pdf_ocr: bool = False      # optionally generate searchable <id>.pdf, _hocr.html[.gz], and _djvu.txt
     background_ocr: bool = False        # run per-leaf OCR on a background thread while capturing
     ocr_language: str = "eng"           # tesseract language spec (e.g. 'eng' or 'eng+kan')
@@ -133,8 +134,8 @@ class Settings:
     auto_assert_last: bool = True       # last spread: Cover (left), Color Card (right)
     # quality, on-the-fly processing & rig alignment
     blur_threshold: float = 60.0        # Laplacian variance floor (0 disables blur warnings)
-    auto_crop_on_capture: bool = False  # crop unwanted borders on the fly while preserving raw captures
-    auto_deskew_on_capture: bool = False # auto-straighten skewed pages on the fly
+    auto_crop_on_capture: bool = True   # crop unwanted borders on the fly while preserving raw captures
+    auto_deskew_on_capture: bool = True # auto-straighten skewed pages on the fly
     auto_qa: bool = True                # run automated QA checks on capture and record system notes
     require_same_camera_config: bool = True
     laser_guide: dict = field(default_factory=_default_laser)
@@ -155,7 +156,7 @@ class Settings:
     portal_sync_seconds: int = 30       # 0 turns the background sync off (tests)
 
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
-                "background_jp2", "generate_pdf_ocr", "background_ocr", "ocr_language",
+                "background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "ocr_language",
                 "pdf_identifier_qr", "pdf_qr_url_prefix",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",
@@ -323,7 +324,7 @@ class Settings:
                     value = float(value)
                 elif key in ("jp2_workers", "session_hours"):
                     value = int(value)
-                elif key in ("background_jp2", "generate_pdf_ocr", "background_ocr", "pdf_identifier_qr",
+                elif key in ("background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "pdf_identifier_qr",
                              "auto_assert_first", "auto_assert_last", "auto_crop_on_capture",
                              "auto_deskew_on_capture", "auto_qa", "require_same_camera_config"):
                     value = bool(value)
