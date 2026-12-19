@@ -1,0 +1,244 @@
+"""Printed page-number extraction (fast header/footer OCR) and sequence gap analysis.
+
+Designed to run continuously in the background after spreads are captured so operators
+are warned immediately (without interrupting capture flow) if in-between pages are missed.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from PIL import Image
+
+from . import ocr_pdf
+
+_BODY_PAGE_TYPES = {"Normal", "Index"}
+_YEAR_MIN, _YEAR_MAX = 1800, 2099
+_MAX_PAGE_NUM = 4000
+
+_EXPLICIT_PAGE_RE = re.compile(r"\b(?:page|p\.?|folio)\s*[:#-]?\s*(\d{1,4})\b", re.IGNORECASE)
+_BRACKET_NUM_RE = re.compile(r"^[\[\(\-–—•·\s]*([1-9]\d{0,3})[\]\)\-–—•·\s]*$")
+_EDGE_NUM_RE = re.compile(r"(?:^([1-9]\d{0,3})(?:\s{1,}.*)?$|^.*?\s{1,}([1-9]\d{0,3})$)")
+
+
+def parse_page_number_lines(lines: list[str]) -> list[tuple[int, int]]:
+    """Return scored `(candidate_number, score)` pairs from header/footer lines."""
+    scored: list[tuple[int, int]] = []
+    for raw in lines:
+        line = " ".join(str(raw or "").strip().split())
+        if not line:
+            continue
+        m_br = _BRACKET_NUM_RE.match(line)
+        if m_br:
+            n = int(m_br.group(1))
+            if 1 <= n <= _MAX_PAGE_NUM:
+                scored.append((n, 95 if not (_YEAR_MIN <= n <= _YEAR_MAX) else 35))
+            continue
+        m_exp = _EXPLICIT_PAGE_RE.search(line)
+        if m_exp:
+            n = int(m_exp.group(1))
+            if 1 <= n <= _MAX_PAGE_NUM:
+                scored.append((n, 90))
+            continue
+        m_edge = _EDGE_NUM_RE.match(line)
+        if m_edge:
+            grp = m_edge.group(1) or m_edge.group(2)
+            if grp:
+                n = int(grp)
+                # Reject standalone years in running footers/titles unless very small or explicitly formatted
+                if 1 <= n <= _MAX_PAGE_NUM and not (_YEAR_MIN <= n <= _YEAR_MAX):
+                    scored.append((n, 70))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    return scored
+
+
+def parse_printed_page_from_text(text: str) -> tuple[int | None, list[int]]:
+    """Inspect top & bottom 3 non-empty lines of full OCR text for printed page number."""
+    lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    if not lines:
+        return None, []
+    margin_lines = lines[:3] + (lines[-3:] if len(lines) > 3 else [])
+    scored = parse_page_number_lines(margin_lines)
+    if not scored:
+        return None, []
+    seen = []
+    for n, _ in scored:
+        if n not in seen:
+            seen.append(n)
+    return scored[0][0], seen
+
+
+def _ocr_margin_band(band: Image.Image, lang: str = "eng") -> str:
+    tess = shutil.which("tesseract")
+    if not tess:
+        return ""
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+        tmp = Path(tf.name)
+    try:
+        band.save(tmp, format="PNG")
+        res = subprocess.run(
+            [tess, str(tmp), "stdout", "-l", lang or "eng", "--psm", "6"],
+            capture_output=True, text=True, timeout=15,
+        )
+        return res.stdout or ""
+    except Exception:
+        return ""
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def extract_printed_page_number(
+    image_path: Path,
+    rotate_degree: int = 0,
+    ocr_txt_path: Path | None = None,
+    *,
+    lang: str = "eng",
+    custom_reader=None,
+) -> dict:
+    """Fast margin OCR on top/bottom 18% bands (or cached OCR txt) to observe printed page number."""
+    if custom_reader is not None:
+        raw_txt = str(custom_reader(image_path, rotate_degree) or "")
+        num, cands = parse_printed_page_from_text(raw_txt)
+        return {"printed_page": num, "candidates": cands, "source": "custom_reader", "text": raw_txt[:300]}
+
+    if ocr_txt_path and ocr_txt_path.exists():
+        try:
+            txt = ocr_txt_path.read_text(encoding="utf-8", errors="replace")
+            num, cands = parse_printed_page_from_text(txt)
+            if num is not None:
+                return {"printed_page": num, "candidates": cands, "source": "cached_ocr", "text": txt[:300]}
+        except OSError:
+            pass
+
+    if not image_path.exists() or not ocr_pdf.ocr_capabilities().get("tesseract_available"):
+        return {"printed_page": None, "candidates": [], "source": "unavailable", "text": ""}
+
+    try:
+        with Image.open(image_path) as im:
+            rot = int(rotate_degree) % 360
+            work = im.rotate(-rot, expand=True) if rot in (90, 180, 270) else im
+            w, h = work.size
+            if max(w, h) > 1600:
+                scale = 1600.0 / max(w, h)
+                work = work.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.BILINEAR)
+                w, h = work.size
+            gray = work.convert("L")
+            band_h = max(24, int(h * 0.18))
+            top_band = gray.crop((0, 0, w, band_h))
+            bot_band = gray.crop((0, max(0, h - band_h), w, h))
+            top_txt = _ocr_margin_band(top_band, lang=lang)
+            bot_txt = _ocr_margin_band(bot_band, lang=lang)
+            combined_lines = [ln for ln in (top_txt.splitlines() + bot_txt.splitlines()) if ln.strip()]
+            scored = parse_page_number_lines(combined_lines)
+            cands = []
+            for n, _ in scored:
+                if n not in cands:
+                    cands.append(n)
+            return {
+                "printed_page": scored[0][0] if scored else None,
+                "candidates": cands,
+                "source": "ocr_margin",
+                "text": "\n".join(combined_lines)[:300],
+            }
+    except Exception:
+        return {"printed_page": None, "candidates": [], "source": "error", "text": ""}
+
+
+def analyze_page_sequence(leaves: list[dict], page_progression: str = "lr") -> dict:
+    """Analyze observed printed page numbers across Normal/Index leaves for gaps or out-of-order pages."""
+    body_leaves = [
+        l for l in leaves
+        if l.get("page_type") in _BODY_PAGE_TYPES
+    ]
+    observed_all: list[dict] = []
+    for idx, leaf in enumerate(body_leaves):
+        raw_pn = leaf.get("printed_page")
+        try:
+            pn = int(raw_pn) if raw_pn is not None and str(raw_pn).strip() != "" else None
+        except (TypeError, ValueError):
+            pn = None
+        if pn is not None and pn > 0:
+            observed_all.append({
+                "body_idx": idx,
+                "leaf_number": int(leaf["leaf_number"]),
+                "side": leaf.get("side", ""),
+                "page_type": leaf.get("page_type", "Normal"),
+                "printed_page": pn,
+            })
+
+    # Suppress isolated single-leaf OCR spikes when bracketed closely by consistent neighbors
+    # e.g. [14 (idx 4), 942 (idx 5), 16 (idx 6)] -> 16 - 14 == 6 - 4 == 2, so 942 was noisy OCR.
+    filtered: list[dict] = []
+    outliers: list[dict] = []
+    for k, cur in enumerate(observed_all):
+        if 0 < k < len(observed_all) - 1:
+            prev, nxt = observed_all[k - 1], observed_all[k + 1]
+            span = nxt["body_idx"] - prev["body_idx"]
+            diff = nxt["printed_page"] - prev["printed_page"]
+            if 1 <= diff <= span + 1 and (cur["printed_page"] < prev["printed_page"] or cur["printed_page"] > nxt["printed_page"]):
+                outliers.append(cur)
+                continue
+        filtered.append(cur)
+
+    gaps: list[dict] = []
+    for k in range(len(filtered) - 1):
+        a, b = filtered[k], filtered[k + 1]
+        leaf_step = b["body_idx"] - a["body_idx"]
+        page_diff = b["printed_page"] - a["printed_page"]
+        if page_diff > leaf_step:
+            missing_n = page_diff - leaf_step
+            first_miss = a["printed_page"] + 1
+            last_miss = b["printed_page"] - 1
+            if leaf_step == 1 and first_miss <= last_miss:
+                hint = f"{first_miss}" if first_miss == last_miss else f"{first_miss}–{last_miss}"
+                msg = (
+                    f"Missing ~{missing_n} in-between page{'s' if missing_n != 1 else ''} "
+                    f"(p. {hint}) between Leaf {a['leaf_number']} (p. {a['printed_page']}) "
+                    f"and Leaf {b['leaf_number']} (p. {b['printed_page']})"
+                )
+            else:
+                msg = (
+                    f"Missing ~{missing_n} page{'s' if missing_n != 1 else ''} between "
+                    f"Leaf {a['leaf_number']} (p. {a['printed_page']}) and Leaf {b['leaf_number']} (p. {b['printed_page']})"
+                )
+            gaps.append({
+                "kind": "missing_pages",
+                "after_leaf": a["leaf_number"],
+                "before_leaf": b["leaf_number"],
+                "from_page": a["printed_page"],
+                "to_page": b["printed_page"],
+                "missing_count": missing_n,
+                "missing_hint": f"{first_miss}–{last_miss}" if leaf_step == 1 and first_miss < last_miss else str(first_miss),
+                "message": msg,
+            })
+        elif page_diff <= 0:
+            kind = "duplicate_page" if page_diff == 0 else "out_of_order"
+            msg = (
+                f"Page number {b['printed_page']} on Leaf {b['leaf_number']} "
+                f"{'repeats' if page_diff == 0 else 'precedes'} p. {a['printed_page']} on Leaf {a['leaf_number']}"
+            )
+            gaps.append({
+                "kind": kind,
+                "after_leaf": a["leaf_number"],
+                "before_leaf": b["leaf_number"],
+                "from_page": a["printed_page"],
+                "to_page": b["printed_page"],
+                "missing_count": 0,
+                "missing_hint": "",
+                "message": msg,
+            })
+
+    status = "gap" if gaps else ("ok" if filtered else "unobserved")
+    return {
+        "status": status,
+        "page_progression": page_progression,
+        "observed_count": len(filtered),
+        "total_body_leaves": len(body_leaves),
+        "observed": filtered,
+        "outliers": outliers,
+        "gaps": gaps,
+        "last_observed": filtered[-1] if filtered else None,
+    }

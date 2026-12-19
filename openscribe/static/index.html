@@ -399,6 +399,28 @@ tr.inactive td{color:#9a9a98}
 .calib-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid var(--line2);background:#fff;color:var(--ink);cursor:pointer;white-space:nowrap}
 .calib-pill.ok{background:var(--ok-soft);border-color:#bcd6ce;color:var(--ok)}
 .calib-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid var(--line2);border-radius:8px;padding:9px 12px;font-size:13px}
+/* continuous alignment HUD, page sequence HUD, condition notes & scan log */
+.align-overlay{position:absolute;inset:0;z-index:2;pointer-events:none}
+.align-overlay .al-h{position:absolute;left:0;right:0;border-top:1px dashed rgba(37,99,235,.48)}
+.align-overlay .al-h.mid{border-top:1.5px solid rgba(37,99,235,.68)}
+.align-overlay .al-v{position:absolute;top:0;bottom:0;border-left:1px dashed rgba(37,99,235,.42)}
+.hud-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hud-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line2);background:#fff;color:var(--ink)}
+.hud-pill.ok{background:var(--ok-soft);border-color:#bcd6ce;color:var(--ok)}
+.hud-pill.warn{background:var(--warn-soft);border-color:#e3cf74;color:#5c4a00;font-weight:600}
+.hud-pill.bad{background:var(--bad-soft);border-color:#efc4bf;color:var(--bad);font-weight:600}
+.hud-pill.idle{color:var(--text)}
+.tilt-bar,.gap-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 10px;border-radius:6px;font-size:12px}
+.tilt-bar{background:var(--warn-soft);border:1px solid #e3cf74;color:#5c4a00}
+.gap-bar{background:var(--bad-soft);border:1px solid #efc4bf;color:#7d2219}
+.cond-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 9px;border-radius:8px;background:var(--soft);border:1px solid var(--line);font-size:12px}
+.cond-row .gap{flex:1}
+.pnum-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:11px;border:1px solid var(--line2);background:#fff;color:var(--text);cursor:pointer}
+.pnum-chip.ok{background:var(--ok-soft);border-color:#bcd6ce;color:var(--ok);font-weight:600}
+.tile .pgnum{position:absolute;left:2px;top:2px;padding:0 3px;border-radius:3px;background:rgba(23,23,23,.72);color:#fff;font-size:8.5px;line-height:11px}
+.scan-log-drawer{border:1px solid var(--line);border-radius:8px;background:#fff;padding:8px 12px;max-height:190px;overflow:auto;font-size:12px}
+.scan-log-drawer h4{margin:0 0 6px;font-size:12.5px;color:var(--ink)}
+.scan-log-drawer ol{margin:0;padding-left:18px;display:grid;gap:3px}
 </style>
 </head>
 <body>
@@ -443,6 +465,9 @@ let selectedLeaves = new Set();
 let mag = localStorage.mag || '0.1';
 let showShots = localStorage.showShots !== '0';
 let showArchScale = localStorage.showArchScale !== '0';
+let showAlignGrid = localStorage.showAlignGrid === '1';
+let tiltChime = localStorage.tiltChime === '1';
+let scanLogOpen = false, scanLogRows = null, lastChimeSig = '', pageTimer = null;
 let viewRaw = false;
 let measureTarget = null; // {leaf, realMm, label, points:[]}
 let outputData = null, outDoc = 'meta', outLoading = false;
@@ -490,7 +515,9 @@ const ICONS = {
   prev:'<polyline points="15 18 9 12 15 6"/>',
   next:'<polyline points="9 18 15 12 9 6"/>',
   close:'<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
-  plus:'<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'
+  plus:'<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  grid:'<line x1="3" y1="8" x2="21" y2="8"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="16" x2="21" y2="16"/><line x1="12" y1="3" x2="12" y2="21"/>',
+  note:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>'
 };
 const ico = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -612,6 +639,7 @@ function openShortcuts() {
       <dt><kbd>F</kbd></dt><dd>Open full-resolution view</dd>
       <dt><kbd>W</kbd></dt><dd>Auto straighten (deskew) leaf (Capture / Pages / Full view)</dd>
       <dt><kbd>K</kbd></dt><dd>Auto crop leaf (Capture / Pages)</dd>
+      <dt><kbd>T</kbd></dt><dd>Flag torn page &amp; log note to Scan Log</dd>
       <dt><kbd>X</kbd></dt><dd>Toggle crop box on Pages</dd>
       <dt><kbd>L</kbd></dt><dd>Toggle laser book-edge beams</dd>
       <dt><kbd>Ctrl/⌘+Z</kbd></dt><dd>Undo last capture, retake, crop/skew, delete, or edit</dd>
@@ -839,6 +867,7 @@ async function openBook(id, which) {
   tab = ['capture', 'pages', 'details', 'output'].includes(which) ? which : 'capture';
   if (switching) {
     sel = null; pageFilter = 'all'; skewDraft = 0; cropDraft = null; selectedLeaves.clear(); outputData = null; message = {text:'', err:false};
+    scanLogOpen = false; scanLogRows = null; lastChimeSig = ''; clearTimeout(pageTimer);
     shown = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean).map(l => l.leaf_number);
     if (!shown.length && item.leaves.length) shown = [item.leaves[item.leaves.length - 1].leaf_number];
   }
@@ -1007,6 +1036,7 @@ function frame(l, opts = {}) {
     <canvas class="scale-y" aria-hidden="true"></canvas>
     <div class="frame-stage">
       <img alt="Leaf ${l.leaf_number}, ${esc(l.side)} camera" src="${previewUrl(l)}" draggable="false" ${imgStyle}>
+      ${showAlignGrid ? `<div class="align-overlay" aria-hidden="true"><div class="al-h" style="top:25%"></div><div class="al-h mid" style="top:50%"></div><div class="al-h" style="top:75%"></div><div class="al-v" style="left:50%"></div></div>` : ''}
       ${cfg.laser_guide && cfg.laser_guide.enabled ? `<div class="laser-overlay ${cfg.laser_guide.color === 'green' ? 'green' : ''}" aria-label="Laser edge beams"><div class="laser-line v" data-edge="left_x" title="Left book edge laser"></div><div class="laser-line v" data-edge="right_x" title="Right book edge laser"></div><div class="laser-line h" data-edge="top_y" title="Top book edge laser"></div><div class="laser-line h" data-edge="bottom_y" title="Bottom book edge laser"></div></div>` : ''}
       ${interactive ? '<div class="crop-overlay"><div class="crop-rect"><span class="crop-h" data-h="nw"></span><span class="crop-h" data-h="ne"></span><span class="crop-h" data-h="sw"></span><span class="crop-h" data-h="se"></span></div></div>' : ''}
       ${measuring ? `<div class="measure-overlay" title="Click two points spanning ${esc(measureTarget.label)}"><svg class="measure-svg"></svg><span class="measure-tag" hidden></span><div class="measure-banner"><span>Click ${measureTarget.points.length === 0 ? '1st' : '2nd'} point (${esc(measureTarget.label)})</span><button type="button" id="measureCancel">Cancel</button></div></div>` : ''}
@@ -1100,6 +1130,80 @@ function bookAttentionStrip() {
   </div>` : '';
   return metaHtml + attnHtml;
 }
+function playTiltChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx(), t = ctx.currentTime;
+    [[523.25, 0], [415.3, 0.09]].forEach(([freq, dt]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.05, t + dt);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.14);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(t + dt); o.stop(t + dt + 0.15);
+    });
+  } catch (e) {}
+}
+const COND_PRESETS = [
+  ['torn_page', 'Torn page — taped / condition noted in Scan Log', '+ Torn page (T)'],
+  ['tight_gutter', 'Tight gutter — partial text shadow near spine', '+ Tight gutter'],
+  ['foxing_stain', 'Foxing / ink stain on original leaf', '+ Ink/Stain'],
+  ['damaged_page', 'Damaged / brittle corner or crease', '+ Damaged'],
+];
+function conditionPillsHtml(targetLeaf, {showLogBtn = false} = {}) {
+  const n = targetLeaf ? targetLeaf.leaf_number : null;
+  const noteCount = item.leaves.reduce((acc, x) => acc + (x.qa_notes || []).filter(q => q.source === 'operator').length, 0);
+  return `<div class="cond-row" role="region" aria-label="Condition notes &amp; Scan Log">
+    <span class="small" style="font-weight:600;color:var(--ink)">${n !== null ? `Condition note (L${n}):` : 'Condition notes:'}</span>
+    ${COND_PRESETS.map(([code, msg, label]) => `<button type="button" class="sm" data-cond-code="${code}" data-cond-msg="${esc(msg)}" data-n="${n !== null ? n : ''}" ${n === null || busy ? 'disabled' : ''}>${esc(label)}</button>`).join('')}
+    <button type="button" class="sm" id="customScanNoteBtn" ${!item.leaves.length || busy ? 'disabled' : ''}>+ Scan note…</button>
+    <span class="gap"></span>
+    ${showLogBtn ? `<button type="button" class="sm ico" id="toggleScanLogBtn" aria-pressed="${scanLogOpen}">${ico('note')}<span>Scan Log${noteCount ? ` (${noteCount})` : ''}</span></button>` : ''}
+  </div>`;
+}
+function alignmentSeqHudHtml() {
+  if (!item || !item.leaves.length) return '';
+  const al = item.alignment || {status: 'idle', max_abs_skew: 0, streak: 0, tilted_leaves: [], hint: 'Waiting for first spread'};
+  const pc = item.pagination_check || {status: 'unobserved', observed_count: 0, gaps: [], last_observed: null};
+  const alCls = al.status === 'tilted' ? 'warn' : al.status === 'straight' ? 'ok' : 'idle';
+  const alLabel = al.status === 'tilted'
+    ? `Book tilted · ${Math.abs(al.latest_skew || al.max_abs_skew).toFixed(1)}°${al.streak >= 2 ? ` (${al.streak} in a row)` : ''}`
+    : al.status === 'straight' ? `Aligned · max ${al.max_abs_skew.toFixed(1)}°` : 'Alignment: ready';
+  const gaps = pc.gaps || [];
+  let pcCls = 'idle', pcLabel = 'Page #s: observing…';
+  if (gaps.length) {
+    pcCls = 'bad';
+    pcLabel = `Missing/out-of-order: ${gaps[0].missing_hint ? `p. ${gaps[0].missing_hint}` : gaps[0].kind.replace(/_/g, ' ')}`;
+  } else if (pc.observed_count > 0) {
+    const obs = pc.observed || [];
+    const tail = obs.slice(-2).map(o => `p. ${o.printed_page}`).join(' → ');
+    pcCls = 'ok';
+    pcLabel = `Pages: ${tail} (${pc.observed_count} observed)`;
+  }
+  const hud = `<div class="hud-row">
+    <span id="alignHud" class="hud-pill ${alCls}" title="${esc(al.hint || '')}">${esc(alLabel)}</span>
+    ${al.status === 'tilted' && canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Deskew L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
+    <span id="pageSeqHud" class="hud-pill ${pcCls}" title="Observed printed page sequence from top/bottom page margins">${esc(pcLabel)}</span>
+    ${item.leaves.length ? `<button type="button" class="sm" id="checkPageBtn" ${busy ? 'disabled' : ''} title="Scan header/footer margins to verify printed page sequence">Check page #s</button>` : ''}
+  </div>`;
+  const tiltBar = al.status === 'tilted' ? `<div class="tilt-bar" role="status">
+    <span><b>Straightness hint (uninterrupted):</b> ${esc(al.hint)}</span>
+    ${canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Auto straighten L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
+  </div>` : '';
+  const mode = bookMode();
+  const gapBar = gaps.length ? `<div class="gap-bar" role="status">
+    <div style="display:grid;gap:4px">
+      <b>Page sequence alert — check for skipped turn:</b>
+      ${gaps.map(g => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span>${esc(g.message)}</span>
+        ${isOpen() && g.after_leaf !== undefined ? `<button type="button" class="sm primary" data-insert-gap="${g.after_leaf}" ${busy ? 'disabled' : ''}>${mode === 'folio' ? `Insert page after L${g.after_leaf}` : `Insert spread after L${g.after_leaf}`}</button>` : ''}
+        <button type="button" class="sm" data-set-pnum="${g.before_leaf}" ${busy ? 'disabled' : ''}>Fix L${g.before_leaf} #</button>
+      </div>`).join('')}
+    </div>
+  </div>` : '';
+  return hud + tiltBar + gapBar;
+}
 function tile(l) {
   const card = l.page_type === 'Color Card';
   const flagged = item.state === 'under_correction' && (item.correction_notes || {})[String(l.leaf_number)];
@@ -1109,9 +1213,10 @@ function tile(l) {
   const cls = 'tile' + (fixed ? ' fixed' : flagged || l.blurry || issues.length ? ' blurry flagged' : '');
   const sharpHint = l.blur_score >= 0 ? ` · sharpness ${l.blur_score}${l.blurry ? ' (BLURRY)' : ''}` : '';
   const cropHint = ci.cropped ? ` · ${ci.noteText || 'Cropped on the fly'} (raw saved)` : '';
+  const pHint = l.printed_page ? ` · printed p.${l.printed_page}` : '';
   const qaHint = issues.length ? ' · Attention: ' + issues.map(n => n.note).join('; ') : '';
-  return `<button class="${cls}" data-n="${l.leaf_number}" aria-pressed="${sel === l.leaf_number}" title="${esc(leafPlaceLabel(l))}, ${esc(l.page_type)}${sharpHint}${cropHint}${qaHint}">
-    <span class="patch ${card ? 'card' : ''}" ${card ? '' : `style="--c:var(${PT_VAR[l.page_type] || '--t-normal'})"`}>${ci.cropped ? '<i class="cropdot" title="Cropped / processed (raw preserved)"></i>' : ''}${issues.length && !fixed ? `<i class="attndot" title="Needs operator attention">!</i>` : ''}${l.retakes ? '<i class="redo" title="Retaken"></i>' : ''}${l.side === 'insert' ? '<i class="ins">I</i>' : ''}</span><span class="n num">${l.leaf_number}</span></button>`;
+  return `<button class="${cls}" data-n="${l.leaf_number}" aria-pressed="${sel === l.leaf_number}" title="${esc(leafPlaceLabel(l))}, ${esc(l.page_type)}${pHint}${sharpHint}${cropHint}${qaHint}">
+    <span class="patch ${card ? 'card' : ''}" ${card ? '' : `style="--c:var(${PT_VAR[l.page_type] || '--t-normal'})"`}>${l.printed_page ? `<i class="pgnum" title="Observed printed p. ${l.printed_page}">${l.printed_page}</i>` : ''}${ci.cropped ? '<i class="cropdot" title="Cropped / processed (raw preserved)"></i>' : ''}${issues.length && !fixed ? `<i class="attndot" title="Needs operator attention">!</i>` : ''}${l.retakes ? '<i class="redo" title="Retaken"></i>' : ''}${l.side === 'insert' ? '<i class="ins">I</i>' : ''}</span><span class="n num">${l.leaf_number}</span></button>`;
 }
 const magSeg = () => `<span class="seg" role="group" aria-label="Magnifier">${[['off','Off'],['0.1','10%'],['0.25','25%'],['0.5','50%'],['1','100%'],['2','200%']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span>`;
 function captureTab() {
@@ -1131,7 +1236,7 @@ function captureTab() {
       const hasAttn = leafIssues(x).length > 0;
       const m = smap.get(x.leaf_number) || {spread: null};
       const spreadTag = m.spread ? `Spread ${m.spread} · ${SIDE[x.side]}` : SIDE[x.side];
-      return `<figure class="${hasAttn ? 'attn' : ''}">${frame(x, {skew: isActive, crop: x.leaf_number === sel})}${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="Select leaf ${x.leaf_number} for skew/crop adjustments" style="${sel === x.leaf_number ? 'color:var(--ink);font-weight:600;text-decoration:underline' : ''}">leaf ${x.leaf_number}, ${esc(x.page_type)}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption>${leafAttentionBanner(x)}</figure>`;
+      return `<figure class="${hasAttn ? 'attn' : ''}">${frame(x, {skew: isActive, crop: x.leaf_number === sel})}${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${['Normal', 'Index'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to correct or clear">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number}">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="Select leaf ${x.leaf_number} for skew/crop adjustments" style="${sel === x.leaf_number ? 'color:var(--ink);font-weight:600;text-decoration:underline' : ''}">leaf ${x.leaf_number}, ${esc(x.page_type)}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption>${leafAttentionBanner(x)}</figure>`;
     }).join('')}</div>`
     : `<div class="viewers"><p class="none">${mode === 'folio' ? 'Nothing shot yet. Shoot the first folio / Color Card with the Folio camera.' : 'Nothing shot yet. The first spread is the color card on the left and the cover on the right; they are typed automatically.'}</p></div>`;
   const curTail = leaves.length ? Math.max(...leaves.map(x => x.leaf_number)) : -1;
@@ -1178,6 +1283,8 @@ function captureTab() {
       <button class="icon" id="archScaleToggle" aria-pressed="${showArchScale}" title="Toggle archival scale &amp; Color Card bar" aria-label="Toggle archival scale" style="${showArchScale ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('ruler')}</button>
       <button class="sm ico" id="autoCropOnShot" aria-pressed="${autoCropOn}" title="Automatically crop unwanted edges on the fly while preserving raw camera JPEGs" style="${autoCropOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('autoCrop')}<span>Auto-crop</span></button>
       <button class="sm ico" id="autoDeskewOnShot" aria-pressed="${autoDeskewOn}" title="Automatically straighten skewed pages on the fly during capture" style="${autoDeskewOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('straighten')}<span>Auto-deskew</span></button>
+      <button class="sm ico" id="alignGridToggle" aria-pressed="${showAlignGrid}" title="Show horizontal alignment baseline rules on capture previews" style="${showAlignGrid ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('grid')}<span>Align grid</span></button>
+      <button class="sm" id="tiltChimeToggle" aria-pressed="${tiltChime}" title="Soft audio chime when book is tilted after capture" style="${tiltChime ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">Tone</button>
       <button class="sm ico" id="rawViewToggle" aria-pressed="${viewRaw}" title="Switch preview between processed image and untouched raw camera capture" style="${viewRaw ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('eye')}<span>${viewRaw ? 'Raw' : 'Processed'}</span></button>
       <button class="sm ico" id="bookCalibBtn" title="Quick book orientation &amp; scale calibration (Left / Right / Insert)">${ico('sliders')}<span>Calibrate</span></button>
       <span style="display:inline-flex;align-items:center;gap:6px">${ico('zoom')}${magSeg()}</span>
@@ -1185,11 +1292,14 @@ function captureTab() {
       <span style="margin-left:auto" class="small muted">${esc(camSummary)}${parBadge}${me.role === 'admin' ? ' · <a href="#/station/cameras">Cameras</a>' : ''}</span>
     </div>
     ${bookAttentionStrip()}
+    ${alignmentSeqHudHtml()}
     ${actHtml}
     ${viewers}
     <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (leaves.length ? inspector(leaves[0], {quick: true}) : '')}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
+    ${item.leaves.length ? conditionPillsHtml(l || leaves[leaves.length - 1] || item.leaves[item.leaves.length - 1], {showLogBtn: true}) : ''}
+    ${scanLogOpen ? `<div id="scanLogDrawer" class="scan-log-drawer"><h4>Scan Log &amp; Condition Notes</h4>${scanLogRows === null ? '<span class="small muted">Loading log…</span>' : scanLogRows.length ? `<ol>${scanLogRows.slice().reverse().slice(0, 40).map(ev => `<li class="num"><span class="muted">${new Date(ev.ts * 1000).toLocaleTimeString()}</span> <span style="${String(ev.event || '').startsWith('scan_note') ? 'color:#7d2219;font-weight:600' : 'color:var(--ink)'}">${esc(String(ev.event || '').replace(/_/g, ' '))}</span>${ev.operator ? ` <span class="muted">by ${esc(ev.operator)}</span>` : ''}</li>`).join('')}</ol>` : '<span class="small muted">No events logged yet.</span>'}</div>` : ''}
     <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted small" style="padding:10px">No leaves yet.</span>'}</div>
-    <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small muted">Arrows move · R retake · V rotate · Del delete</span></div>
+    <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small muted">Arrows move · R retake · V rotate · T torn note · Del delete</span></div>
   </div>`;
 }
 function inspector(l, opts = {}) {
@@ -1249,6 +1359,8 @@ function pagesTab() {
     const inSelSpread = l && selMeta && selMeta.pair.includes(x.leaf_number) && sel !== x.leaf_number;
     const note = item.state === 'under_correction' ? notes[String(x.leaf_number)] : '';
     const subParts = [`${x.camera_time.toFixed(2)} s`];
+    if (x.printed_page) subParts.push(`<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Edit observed printed page">p. ${x.printed_page}</button>`);
+    else if (['Normal', 'Index'].includes(x.page_type)) subParts.push(`<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number">p.?</button>`);
     if (x.blur_score >= 0) subParts.push(x.blurry ? `<span class="badge-blur">Blurry ${x.blur_score}</span>` : `sharp ${x.blur_score}`);
     const qaW = leafQaWarns(x);
     if (qaW.length) subParts.push(`<span class="qa-pill warn" title="${esc(qaW.map(n => n.note).join('; '))}">QA: ${qaW.length}</span>`);
@@ -1343,7 +1455,8 @@ function pagesTab() {
             <span class="small muted">${(l.qa_notes || []).length ? `${(l.qa_notes || []).length} note${(l.qa_notes || []).length === 1 ? '' : 's'}` : 'Clean — no issues detected'}</span>
           </div>
           ${(l.qa_notes || []).length ? `<ul class="qa-list">${(l.qa_notes || []).map(n => `<li class="qa-item"><span><span class="qa-pill ${esc(n.severity || 'info')}">${esc(n.source === 'operator' ? (n.author || 'Operator') : 'System QA')}</span> ${esc(n.note)}</span><button type="button" class="sm" data-qadel="${esc(n.code)}" title="Dismiss note" style="padding:1px 6px">×</button></li>`).join('')}</ul>` : ''}
-          <form id="qaAddForm" style="display:flex;gap:6px"><input id="qaNoteInput" placeholder="Add operator QA note…" style="flex:1;padding:4px 8px;font-size:12.5px"><button type="submit" class="sm ico">${ico('plus')}<span>Add</span></button></form>
+          ${conditionPillsHtml(l)}
+          <form id="qaAddForm" style="display:flex;gap:6px"><input id="qaNoteInput" placeholder="Add operator QA / condition note…" style="flex:1;padding:4px 8px;font-size:12.5px"><button type="submit" class="sm ico">${ico('plus')}<span>Add</span></button></form>
         </div>`
         : '<p class="empty">Select a page to preview it here.</p>'}</aside>
     </div>`;
@@ -1655,12 +1768,50 @@ function bindBook() {
       render();
     } catch (err) { say(err.message, true); }
   };
+  if ($('#alignGridToggle')) $('#alignGridToggle').onclick = () => { showAlignGrid = !showAlignGrid; localStorage.showAlignGrid = showAlignGrid ? '1' : '0'; render(); };
+  if ($('#tiltChimeToggle')) $('#tiltChimeToggle').onclick = () => { tiltChime = !tiltChime; localStorage.tiltChime = tiltChime ? '1' : '0'; if (tiltChime) playTiltChime(); render(); };
+  if ($('#checkPageBtn')) $('#checkPageBtn').onclick = async () => {
+    try {
+      const res = await api('POST', `${base()}/check-pagination`, {});
+      item = res.item;
+      const pc = res.pagination_check || {};
+      const gCount = (pc.gaps || []).length;
+      say(gCount ? `Pagination alert: ${pc.gaps[0].message}` : `Pagination checked: ${pc.observed_count || 0} page numbers sequential.`, gCount > 0);
+      render();
+    } catch (err) { say(err.message, true); }
+  };
+  $$('[data-insert-gap]').forEach(b => b.onclick = () => {
+    const afterLeaf = +b.dataset.insertGap;
+    const kind = bookMode() === 'folio' ? 'page' : 'spread';
+    run('customInsert', 'insert', kind === 'spread' ? 'Inserting missing spread' : 'Inserting missing page', {kind, after_leaf: afterLeaf});
+  });
+  $$('[data-set-pnum]').forEach(b => b.onclick = e => { e.stopPropagation(); openPrintedPageModal(+b.dataset.setPnum); });
+  $$('[data-cond-code]').forEach(b => b.onclick = async () => {
+    const targetN = b.dataset.n !== '' ? +b.dataset.n : (sel !== null ? sel : shown[shown.length - 1]);
+    if (targetN === undefined || targetN === null || isNaN(targetN)) return;
+    await logConditionNote(targetN, b.dataset.condCode, b.dataset.condMsg);
+  });
+  if ($('#customScanNoteBtn')) $('#customScanNoteBtn').onclick = () => {
+    const targetN = sel !== null ? sel : (shown.length ? shown[shown.length - 1] : (item.leaves.length ? item.leaves[item.leaves.length - 1].leaf_number : null));
+    if (targetN !== null && targetN !== undefined) openCustomScanNoteModal(targetN);
+  };
+  if ($('#toggleScanLogBtn')) $('#toggleScanLogBtn').onclick = async () => {
+    scanLogOpen = !scanLogOpen;
+    render();
+    if (scanLogOpen) {
+      try { scanLogRows = await api('GET', `${base()}/history`); if (scanLogOpen) render(); }
+      catch (err) { say(err.message, true); }
+    }
+  };
   if ($('#qaAddForm')) $('#qaAddForm').onsubmit = async e => {
     e.preventDefault();
     const txt = ($('#qaNoteInput')?.value || '').trim();
     if (!txt || sel === null) return;
-    try { item = await api('POST', `${base()}/leaves/${sel}/qa-notes`, {note: txt, severity: 'warn'}); render(); }
-    catch (err) { say(err.message, true); }
+    try {
+      item = await api('POST', `${base()}/leaves/${sel}/qa-notes`, {note: txt, severity: 'warn', code: 'manual'});
+      if (scanLogOpen) scanLogRows = await api('GET', `${base()}/history`).catch(() => scanLogRows);
+      render();
+    } catch (err) { say(err.message, true); }
   };
   $$('[data-qadel]').forEach(b => b.onclick = async () => {
     try { item = await api('DELETE', `${base()}/leaves/${sel}/qa-notes?code=${encodeURIComponent(b.dataset.qadel)}`); render(); }
@@ -2464,6 +2615,120 @@ async function run(kind, path, working, body = undefined) {
   busy = false;
   if (kind === 'reopen' && tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; }
   await reload();
+  if (['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && item) {
+    const al = item.alignment || {};
+    const chimeSig = `${item.leaves.length}:${al.latest_skew || 0}`;
+    if (tiltChime && al.status === 'tilted' && chimeSig !== lastChimeSig) {
+      lastChimeSig = chimeSig;
+      playTiltChime();
+    }
+    const curId = item.identifier;
+    clearTimeout(pageTimer);
+    pageTimer = setTimeout(async () => {
+      if (!item || item.identifier !== curId || busy) return;
+      try {
+        const fresh = await api('GET', base());
+        if (!item || item.identifier !== curId || busy) return;
+        const oldObs = (item.pagination_check && item.pagination_check.observed_count) || 0;
+        const newObs = (fresh.pagination_check && fresh.pagination_check.observed_count) || 0;
+        const oldGaps = (item.pagination_check && (item.pagination_check.gaps || []).length) || 0;
+        const newGaps = (fresh.pagination_check && (fresh.pagination_check.gaps || []).length) || 0;
+        if (newObs !== oldObs || newGaps !== oldGaps) { item = fresh; render(); }
+      } catch (e) {}
+    }, 1100);
+  }
+}
+
+async function logConditionNote(leafNum, code, note, severity = 'info') {
+  if (!item || busy) return;
+  try {
+    item = await api('POST', `${base()}/leaves/${leafNum}/qa-notes`, {note, severity, code});
+    if (scanLogOpen) scanLogRows = await api('GET', `${base()}/history`).catch(() => scanLogRows);
+    say(`Logged to Leaf ${leafNum} & Scan Log: ${note}`);
+    render();
+  } catch (err) { say(err.message, true); }
+}
+
+function openCustomScanNoteModal(defaultLeaf) {
+  closeModal();
+  const el = document.createElement('div');
+  el.className = 'modal-back';
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Log condition note to Scan Log" style="max-width:460px">
+    <div class="modal-head"><h2>Log Scan Note &amp; Condition</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+    <form id="condModalForm" style="display:grid;gap:10px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label class="f">Leaf<select id="cn-leaf">${item.leaves.map(l => `<option value="${l.leaf_number}" ${l.leaf_number === defaultLeaf ? 'selected' : ''}>Leaf ${l.leaf_number} (${esc(SIDE[l.side])})</option>`).join('')}</select></label>
+        <label class="f">Condition<select id="cn-code">
+          <option value="torn_page">Torn page</option>
+          <option value="damaged_page">Damaged / creased page</option>
+          <option value="missing_page">Physically missing page</option>
+          <option value="tight_gutter">Tight gutter / partial loss</option>
+          <option value="foxing_stain">Foxing / stain</option>
+          <option value="manual">General scan note</option>
+        </select></label>
+      </div>
+      <label class="f">Note for Scan Log &amp; Scandata<input id="cn-note" placeholder="e.g. Lower corner torn — missing 2 words; mended" required></label>
+      <label class="f">Severity<select id="cn-sev"><option value="info">Archival condition note (info)</option><option value="warn">Needs review (warn)</option></select></label>
+      <p class="err" id="cn-err" hidden style="color:var(--bad);margin:0;font-size:12.5px"></p>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" id="cn-cancel">Cancel</button>
+        <button type="submit" class="primary">Save to Leaf &amp; Scan Log</button>
+      </div>
+    </form>
+  </div>`;
+  document.body.appendChild(el); modalEl = el;
+  $('#m-close', el).onclick = closeModal;
+  $('#cn-cancel', el).onclick = closeModal;
+  el.onclick = e => { if (e.target === el) closeModal(); };
+  $('#cn-note', el).focus();
+  $('#condModalForm', el).onsubmit = async e => {
+    e.preventDefault();
+    const ln = +$('#cn-leaf', el).value;
+    const code = $('#cn-code', el).value;
+    const note = ($('#cn-note', el).value || '').trim();
+    const sev = $('#cn-sev', el).value;
+    if (!note) return;
+    closeModal();
+    await logConditionNote(ln, code, note, sev);
+  };
+}
+
+function openPrintedPageModal(leafNum) {
+  const leaf = leafBy(leafNum);
+  if (!leaf) return;
+  closeModal();
+  const el = document.createElement('div');
+  el.className = 'modal-back';
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Printed page number" style="max-width:380px">
+    <div class="modal-head"><h2>Printed Page Number · Leaf ${leafNum}</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+    <form id="pnumForm" style="display:grid;gap:10px">
+      <label class="f">Observed / Printed Page #<input id="pn-val" type="number" min="1" max="9999" value="${leaf.printed_page ? esc(leaf.printed_page) : ''}" placeholder="e.g. 14"></label>
+      <p class="small muted" style="margin:0">Used to spot skipped turns or missing in-between pages and recorded as <code>pageNumber</code> in <code>scandata.json</code>.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        ${leaf.printed_page ? `<button type="button" class="danger" id="pn-clear">Clear</button>` : ''}
+        <button type="button" id="pn-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </div>`;
+  document.body.appendChild(el); modalEl = el;
+  $('#m-close', el).onclick = closeModal;
+  $('#pn-cancel', el).onclick = closeModal;
+  el.onclick = e => { if (e.target === el) closeModal(); };
+  $('#pn-val', el).focus();
+  if ($('#pn-clear', el)) $('#pn-clear', el).onclick = async () => {
+    closeModal();
+    try { await api('PATCH', `${base()}/leaves/${leafNum}`, {clear_printed_page: true}); await reload(); say(`Cleared printed page on Leaf ${leafNum}.`); }
+    catch (err) { say(err.message, true); }
+  };
+  $('#pnumForm', el).onsubmit = async e => {
+    e.preventDefault();
+    const raw = $('#pn-val', el).value.trim();
+    if (!raw) return;
+    closeModal();
+    try { await api('PATCH', `${base()}/leaves/${leafNum}`, {printed_page: +raw}); await reload(); say(`Set Leaf ${leafNum} printed page to p. ${+raw}.`); }
+    catch (err) { say(err.message, true); }
+  };
 }
 
 /* horizontal (top) & vertical (left) artifact-calibrated scales + adjacent archival bar */
@@ -3416,6 +3681,10 @@ document.addEventListener('keydown', e => {
   else if (key === 's' || key === 'S') { showShots = !showShots; localStorage.showShots = showShots ? '1' : '0'; render(); }
   else if ((key === 'w' || key === 'W') && ['capture', 'pages'].includes(tab) && (sel !== null || shown.length) && canEditLeaves()) runProcess('auto_deskew');
   else if ((key === 'k' || key === 'K') && ['capture', 'pages'].includes(tab) && (sel !== null || shown.length) && canEditLeaves()) runProcess('auto_crop');
+  else if ((key === 't' || key === 'T') && ['capture', 'pages'].includes(tab) && (sel !== null || shown.length)) {
+    const targetN = sel !== null ? sel : shown[shown.length - 1];
+    if (targetN !== undefined && targetN !== null) logConditionNote(targetN, 'torn_page', 'Torn page — taped / condition noted in Scan Log');
+  }
   else if ((key === 'x' || key === 'X') && tab === 'pages' && sel !== null && canEditLeaves()) { cropDraft = cropDraft ? null : [0.05, 0.05, 0.95, 0.95]; render(); }
   else if ((key === 'l' || key === 'L') && tab !== 'details') { $('#laserToggle')?.click(); }
   else if ((key === 'm' || key === 'M') && tab !== 'details' && reviewing()) { runMetadataExtract({openModal: true}); }

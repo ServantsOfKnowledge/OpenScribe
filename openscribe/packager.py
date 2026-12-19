@@ -80,13 +80,42 @@ def classify_book_size(width_mm: float, height_mm: float, source: str = "") -> d
 
 
 def build_scandata(leaves: list[dict], ppi: int, omit_first_name: bool, *, item: dict | None = None) -> dict:
-    """Preimage scandata: bookData.ppi (plus calibrated physical book dimensions when known) and pageData."""
+    """Preimage scandata: bookData.ppi (plus calibrated dimensions / scan condition notes) and pageData."""
     page_data = {}
+    condition_notes: list[dict] = []
     for leaf in leaves:
         entry = {"pageType": leaf["page_type"], "ppi": ppi, "rotateDegree": leaf["rotate_degree"]}
         if leaf["orig_file_name"] and not (omit_first_name and leaf["leaf_number"] == 0):
             entry["origFileName"] = leaf["orig_file_name"]
         entry["cameraTime"] = leaf["camera_time"]
+        if leaf.get("printed_page") is not None:
+            entry["pageNumber"] = str(leaf["printed_page"])
+        if leaf.get("skew_angle") is not None and abs(float(leaf["skew_angle"])) > 0.15:
+            entry["skewAngle"] = round(float(leaf["skew_angle"]), 2)
+        raw_notes = leaf.get("qa_notes")
+        if isinstance(raw_notes, str):
+            try:
+                raw_notes = json.loads(raw_notes)
+            except ValueError:
+                raw_notes = []
+        if isinstance(raw_notes, list) and raw_notes:
+            op_or_cond = [
+                n for n in raw_notes
+                if isinstance(n, dict) and (
+                    n.get("source") == "operator"
+                    or n.get("code") in ("torn_page", "damaged_page", "missing_page", "tight_gutter", "foxing_stain")
+                )
+            ]
+            if op_or_cond:
+                entry["qaNotes"] = op_or_cond
+                for n in op_or_cond:
+                    condition_notes.append({
+                        "leaf": leaf["leaf_number"],
+                        "side": leaf.get("side", ""),
+                        "code": n.get("code", "manual"),
+                        "note": n.get("note", ""),
+                        "author": n.get("author", ""),
+                    })
         page_data[str(leaf["leaf_number"])] = entry
     book_data: dict = {"ppi": ppi}
     if item:
@@ -106,6 +135,8 @@ def build_scandata(leaves: list[dict], ppi: int, omit_first_name: bool, *, item:
             book_data["bookHeightIn"] = bsize["height_in"]
             if float(item.get("scale_ppi") or 0) > 0:
                 book_data["calibratedPpi"] = round(float(item["scale_ppi"]), 2)
+    if condition_notes:
+        book_data["conditionNotes"] = condition_notes
     return {"bookData": book_data, "pageData": page_data}
 
 

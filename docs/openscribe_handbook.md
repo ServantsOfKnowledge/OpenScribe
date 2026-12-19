@@ -400,8 +400,11 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 ![Confirm Extracted Book Metadata](../openscribe/static/assets/handbook/04-metadata-confirm.png)
 *Figure 6: Confirm Extracted Book Metadata modal reconciling local Title/Technical OCR with Open Library & Google Books ISBN lookups and one-click alternative selection.*
 
-4. **Mid-Book Edits, Review & 10-Step Undo**:
-   - Pressing **`Space`** while viewing an earlier spread opens a confirmation prompt: **Recapture in place**, **Insert new spread after Spread X**, or **Append at end**. Press **`I`** to insert a standalone **Page**, **Spread**, or **Color Card** anywhere.
+4. **Mid-Book Edits, Real-Time Scanning Assistance & 10-Step Undo**:
+   - **Uninterrupted Book Straightness Hint**: Capture displays a non-blocking **Alignment HUD** showing current spread `skew_angle` (e.g. `Aligned · max 0.4°` vs `Book tilted · +3.4°`) and tilt streaks across spreads, plus an **Align grid** baseline overlay and optional **Tone** chime — never interrupting `Space` shutter flow.
+   - **Torn-Page & Physical Condition Notes to Scan Log (`T`)**: Press **`T`** (or click **`+ Torn page`**, **`+ Tight gutter`**, **`+ Ink/Stain`**, **`+ Damaged`**, or **`+ Scan note…`**) to flag physical damage without blocking packaging. Notes append directly to the book's **Scan Log** drawer (`status_history`), leaf `qa_notes`, and `scandata.json` (`bookData.conditionNotes` and per-leaf `qaNotes`).
+   - **Continuous Page-Number & Missing-Page Guard**: Top/bottom margin OCR continuously observes printed page numbers (`p. N` chips on leaves and tiles), smooths single-leaf OCR noise, alerts immediately on **missing in-between pages**, duplicate numbers, or out-of-order turns, and offers 1-click **Insert spread after Leaf X**.
+   - **Mid-Book Capture & 10-Step Undo**: Pressing **`Space`** while viewing an earlier spread opens a confirmation prompt: **Recapture in place**, **Insert new spread after Spread X**, or **Append at end**. Press **`I`** to insert a standalone **Page**, **Spread**, or **Color Card** anywhere.
    - In **Pages** (or Capture), use **`10%–200%` zoom** / Full View (`F`), Auto-Deskew (`W`), Auto-Crop (`K`), Manual Crop (`X`), **Restore Raw**, single/spread/batch Delete (`Del`), or **`Ctrl/⌘+Z`** (10-step per-book Undo).
 
 ![Pages Review Workspace](../openscribe/static/assets/handbook/05-pages-review.png)
@@ -419,7 +422,7 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 | **Book** | `Space` | Shoot spread or folio (mid-book prompts) | **Capture/Pages** | `Z` / `F` | Cycle zoom (10–200% / Off) / Full View |
 | **Book** | `I` | Insert Page / Spread / Color Card | **Capture/Pages** | `L` / `S` | Toggle Laser edges / Show-hide preview |
 | **Book** | `1`–`9` | Set type (`3` Title, `4` Tech, `5` Index, `6` Color Card) | **Book** | `Del` / `⇧Del` | Delete page options / Delete spread |
-| **Book** | `R` / `V` | Retake leaf / Rotate +90° | **Book** | `Ctrl/⌘+Z` | 10-step per-book Undo |
+| **Book** | `R` / `V` | Retake leaf / Rotate +90° | **Book** | `T` / `Ctrl/⌘+Z` | Torn-page Scan Log note / 10-step Undo |
 | **Book** | `M` | Extract & confirm OCR + ISBN metadata | **Workflow** | `⇧Enter` / `O` | Finish, Package, Send / Reopen capture |
 
 ---

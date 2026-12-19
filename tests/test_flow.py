@@ -1347,6 +1347,154 @@ def test_technical_page_review_and_copyright_rights_decision(tmp_path, monkeypat
     assert "<rights>Digitized with publisher CC-BY 4.0 permission</rights>" in meta_perm
 
 
+def test_alignment_hud_torn_page_scan_log_and_pagination_sequence(tmp_path):
+    import io
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Camera, Shot
+    from openscribe.cameras.simulated import SimulatedCamera
+    from openscribe.pagination import analyze_page_sequence
+
+    def tilted_text_jpeg(tilt_deg: float, label: str = "Page body text lines") -> bytes:
+        im = Image.new("RGB", (900, 1200), (242, 238, 228))
+        d = ImageDraw.Draw(im)
+        for y in range(180, 980, 48):
+            d.rectangle((140, y, 760, y + 14), fill=(35, 35, 35))
+        d.text((150, 90), label, fill=(25, 25, 25))
+        if abs(tilt_deg) > 0.01:
+            im = im.rotate(tilt_deg, expand=False, fillcolor=(242, 238, 228))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=92)
+        return buf.getvalue()
+
+    class GuidedCam(Camera):
+        def __init__(self, role: str):
+            super().__init__(role)
+            self.tilt = 0.0
+            self.tag = "straight"
+
+        def status(self):
+            return {"role": self.role, "model": "GuidedCam", "port": self.role, "ok": True, "detail": ""}
+
+        def capture(self, scene=None):
+            if scene == "color_card":
+                return SimulatedCamera(self.role).capture("color_card")
+            return Shot(self.role, tilted_text_jpeg(self.tilt, self.tag), 0.01, f"{self.role}_{self.tag}.jpg")
+
+    client = signed_in_client(tmp_path)
+    svc = client.app.state.station
+    svc.rig.cameras["left"] = GuidedCam("left")
+    svc.rig.cameras["right"] = GuidedCam("right")
+
+    assert client.post("/api/items", json={"identifier": "assist-book-1", "title": "Assist Test"}).status_code == 201
+    base = "/api/items/assist-book-1"
+    svc.store.set_book_rotations(svc._item("assist-book-1")["id"], rot_left=0, rot_right=0, rot_insert=0)
+
+    # Spread 0: Color Card + Cover
+    assert client.post(f"{base}/shoot").status_code == 200
+
+    # Spread 1 (leaves 2, 3): Book placed tilted (+4.2 deg on left) -> triggers non-blocking tilt summary
+    svc.rig.cameras["left"].tilt = 4.2
+    svc.rig.cameras["left"].tag = "p12"
+    svc.rig.cameras["right"].tilt = 0.0
+    svc.rig.cameras["right"].tag = "p13"
+    sp1 = client.post(f"{base}/shoot").json()
+    assert abs(sp1[0]["skew_angle"]) > 2.0
+
+    item_tilted = client.get(base).json()
+    assert item_tilted["alignment"]["status"] == "tilted"
+    assert item_tilted["alignment"]["streak"] == 1
+    assert any(tl["leaf_number"] == 2 for tl in item_tilted["alignment"]["tilted_leaves"])
+
+    # Spread 2 (leaves 4, 5): Straightened cradle -> streak resets to 0 and status returns to straight
+    svc.rig.cameras["left"].tilt = 0.0
+    svc.rig.cameras["left"].tag = "p16"
+    svc.rig.cameras["right"].tag = "p17"
+    assert client.post(f"{base}/shoot").status_code == 200
+
+    # Spread 3 (leaves 6, 7): Simulate noisy OCR on Leaf 6 ("942") bracketed by 17 and 19
+    svc.rig.cameras["left"].tag = "p942"
+    svc.rig.cameras["right"].tag = "p19"
+    assert client.post(f"{base}/shoot").status_code == 200
+
+    item_ok_align = client.get(base).json()
+    assert item_ok_align["alignment"]["status"] == "straight"
+    assert item_ok_align["alignment"]["streak"] == 0
+
+    # Auto-deskew leaf 2 reduces its skew_angle cleanly
+    deskewed = client.post(f"{base}/leaves/2/process", json={"action": "auto_deskew"}).json()
+    assert deskewed["changed"] is True
+    l2_after = next(l for l in deskewed["item"]["leaves"] if l["leaf_number"] == 2)
+    assert abs(l2_after["skew_angle"]) <= 2.0
+
+    # 2. Torn page condition note -> recorded on leaf, logged to Scan Log (/history), and does not block packaging
+    note_res = client.post(
+        f"{base}/leaves/3/qa-notes",
+        json={"code": "torn_page", "severity": "info", "note": "Torn lower margin — taped neatly"},
+    )
+    assert note_res.status_code == 200
+    l3_notes = next(l for l in note_res.json()["leaves"] if l["leaf_number"] == 3)["qa_notes"]
+    assert any(n["code"] == "torn_page" and n["severity"] == "info" for n in l3_notes)
+
+    hist = client.get(f"{base}/history").json()
+    assert any("scan_note (leaf 3: torn_page" in ev["event"] for ev in hist)
+
+    # 3. Continuous page number observation via custom margin reader stub
+    page_labels = {
+        2: "12\nBody text",
+        3: "Body text\n— 13 —",
+        4: "Chapter II\np. 16",
+        5: "17\nContinuing lines",
+        6: "Year 942\nNoisy margin",
+        7: "19\nEnd of chapter",
+    }
+    svc._page_num_reader = lambda path, rot: page_labels.get(int(path.stem), "")
+    chk = client.post(f"{base}/check-pagination", json={"leaves": [2, 3, 4, 5, 6, 7]}).json()
+    seq = chk["pagination_check"]
+    assert seq["status"] == "gap"
+    assert [o["printed_page"] for o in seq["observed"]] == [12, 13, 16, 17, 19]
+    assert [o["printed_page"] for o in seq["outliers"]] == [942]
+    assert len(seq["gaps"]) == 1
+    assert seq["gaps"][0]["kind"] == "missing_pages"
+    assert seq["gaps"][0]["after_leaf"] == 3
+    assert seq["gaps"][0]["before_leaf"] == 4
+    assert seq["gaps"][0]["missing_hint"] == "14–15"
+    assert any("Missing ~2 in-between pages (p. 14–15)" in w for w in chk["item"]["qc"]["warnings"])
+
+    # Manual printed_page correction on leaf 6 and inserting missed spread (14, 15) after leaf 3 clears gap!
+    assert client.patch(f"{base}/leaves/6", json={"printed_page": 18}).status_code == 200
+    ins = client.post(f"{base}/insert", json={"kind": "spread", "after_leaf": 3}).json()
+    assert [l["leaf_number"] for l in ins] == [4, 5]
+    assert client.patch(f"{base}/leaves/4", json={"printed_page": 14}).status_code == 200
+    assert client.patch(f"{base}/leaves/5", json={"printed_page": 15}).status_code == 200
+
+    chk2 = client.post(f"{base}/check-pagination").json()
+    assert chk2["pagination_check"]["status"] == "ok"
+    assert chk2["pagination_check"]["gaps"] == []
+
+    # Final spread for Cover + Color Card, then finish + package -> verify scandata.json has pageNumber + conditionNotes
+    assert client.post(f"{base}/shoot").status_code == 200
+    fin = client.post(f"{base}/finish")
+    assert fin.status_code == 200, fin.text
+    pkg = client.post(f"{base}/package")
+    assert pkg.status_code == 200, pkg.text
+
+    with zipfile.ZipFile(pkg.json()["zip"]) as zf:
+        sc = json.loads(zf.read("scandata.json"))
+    assert sc["pageData"]["2"]["pageNumber"] == "12"
+    assert sc["pageData"]["4"]["pageNumber"] == "14"
+    assert any(cn["code"] == "torn_page" and cn["leaf"] == 3 for cn in sc["bookData"]["conditionNotes"])
+    assert any(n["code"] == "torn_page" for n in sc["pageData"]["3"]["qaNotes"])
+
+    # Verify duplicate & out-of-order page detection directly
+    bad_seq = analyze_page_sequence([
+        {"leaf_number": 2, "side": "left", "page_type": "Normal", "printed_page": 10},
+        {"leaf_number": 3, "side": "right", "page_type": "Normal", "printed_page": 10},
+        {"leaf_number": 4, "side": "left", "page_type": "Normal", "printed_page": 8},
+    ])
+    assert [g["kind"] for g in bad_seq["gaps"]] == ["duplicate_page", "out_of_order"]
+
+
+
 
 
 

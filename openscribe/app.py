@@ -58,6 +58,8 @@ class NewItem(BaseModel):
 class LeafEdit(BaseModel):
     page_type: str | None = None
     rotate_degree: int | None = None
+    printed_page: int | None = None
+    clear_printed_page: bool = False
 
 
 class LeafProcess(BaseModel):
@@ -713,7 +715,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.patch("/api/items/{identifier}/leaves/{leaf}")
     def edit_leaf(identifier: str, leaf: int, body: LeafEdit, op: dict = Depends(current_agent)):
-        return station.update_leaf(identifier, leaf, body.page_type, body.rotate_degree)
+        return station.update_leaf(
+            identifier, leaf, body.page_type, body.rotate_degree,
+            printed_page=body.printed_page, clear_printed_page=body.clear_printed_page,
+        )
 
     @app.delete("/api/items/{identifier}/leaves/{leaf}")
     def delete_leaf(identifier: str, leaf: int, spread: bool = True, op: dict = Depends(current_agent)):
@@ -750,9 +755,18 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return FileResponse(station.raw_image(identifier, leaf), media_type="image/jpeg",
                             headers={"Cache-Control": "no-cache"})
 
+    @app.post("/api/items/{identifier}/check-pagination")
+    def check_pagination(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        leaves = body.get("leaves") if isinstance(body, dict) else None
+        seq = station.check_pagination(identifier, leaf_numbers=leaves, quiet=False, actor=op)
+        return {"pagination_check": seq, "item": station.get_item(identifier)}
+
     @app.post("/api/items/{identifier}/leaves/{leaf}/qa-notes")
     def add_qa_note(identifier: str, leaf: int, body: dict, op: dict = Depends(current_agent)):
-        return station.add_qa_note(identifier, leaf, body.get("note", ""), body.get("severity", "warn"), actor=op)
+        return station.add_qa_note(
+            identifier, leaf, body.get("note", ""), body.get("severity", "warn"),
+            code=body.get("code", "manual"), actor=op,
+        )
 
     @app.delete("/api/items/{identifier}/leaves/{leaf}/qa-notes")
     def clear_qa_notes(identifier: str, leaf: int, code: str | None = None, op: dict = Depends(current_agent)):

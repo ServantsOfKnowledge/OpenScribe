@@ -406,6 +406,7 @@ python -m openscribe install-desktop</pre>
         <img src="/assets/handbook/04-metadata-confirm.png" alt="Confirm Extracted Book Metadata Dialog">
         <figcaption><b>Figure 6:</b> Staff metadata confirmation modal comparing OCR extractions against Open Library &amp; Google Books catalog records before saving.</figcaption>
       </figure>
+      <p><b>Real-Time Alignment HUD, Condition Scan Log &amp; Page Sequence Guard:</b> Capture shows a non-blocking <b>Alignment HUD</b> (plus toggleable <b>Align grid</b> and gentle tilt <b>Tone</b>) so operators notice a tilted cradle immediately without interrupting shooting; <b><code>T</code> / Condition notes</b> (<code>+ Torn page</code>, <code>+ Tight gutter</code>, <code>+ Ink/Stain</code>, <code>+ Scan note…</code>) log physical damage straight into the <b>Scan Log</b> and <code>scandata.json</code>; and continuous margin OCR tracks printed <code>p. N</code> numbers to catch missing in-between pages with 1-click <b>Insert spread after Leaf X</b>.</p>
       <p><b>Review, Mid-Book Inserts &amp; 10-Step Undo:</b> Review pages with <code>10%–200%</code> zoom, Full View (<code>F</code>), Auto-Deskew (<code>W</code>), Auto-Crop (<code>K</code>), single/spread Delete (<code>Del</code>), and 10-step Undo (<code>Ctrl/⌘+Z</code>), then click <b>Finish &amp; Package (<code>⇧↵</code>)</b>.</p>
       <figure class="shot">
         <img src="/assets/handbook/05-pages-review.png" alt="Pages Review Workspace">
@@ -416,7 +417,7 @@ python -m openscribe install-desktop</pre>
         <tbody>
           <tr><td><code>Space</code> / <code>I</code></td><td>Shoot (mid-book confirm) / Insert modal</td><td><code>1</code>–<code>9</code></td><td>Set page type (<code>3</code> Title, <code>4</code> Tech, <code>5</code> Index, <code>6</code> Color Card)</td></tr>
           <tr><td><code>W</code> / <code>K</code> / <code>X</code></td><td>Auto-deskew / Auto-crop / Crop box</td><td><code>M</code> / <code>⇧↵</code></td><td>Extract/confirm metadata / Finish, Package, Send</td></tr>
-          <tr><td><code>Z</code> / <code>F</code> / <code>R</code> / <code>V</code></td><td>Zoom / Full View / Retake / Rotate</td><td><code>Ctrl/⌘+Z</code> / <code>Del</code></td><td>10-step Undo / Delete single or spread</td></tr>
+          <tr><td><code>Z</code> / <code>F</code> / <code>R</code> / <code>V</code></td><td>Zoom / Full View / Retake / Rotate</td><td><code>T</code> / <code>Ctrl/⌘+Z</code> / <code>Del</code></td><td>Torn-page Scan Log / Undo / Delete</td></tr>
         </tbody>
       </table>
     </section>

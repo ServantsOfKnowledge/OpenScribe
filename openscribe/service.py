@@ -38,6 +38,7 @@ from .auth import AuthError
 from .diagnostics import StationLogBuffer
 from .metadata_extract import build_metadata_suggestion, suggestion_signature
 from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
+from .pagination import analyze_page_sequence, extract_printed_page_number
 from .portal_link import PortalError, PortalLink
 from .repub import RepubApiClient, RepubClient, RepubError, build_repub_client
 from .store import BOOK_FIELDS, Store
@@ -74,8 +75,10 @@ class Station:
         self.camera_token = self._load_camera_token()
         self._jobs: dict[tuple[str, int], Future] = {}
         self._ocr_jobs: dict[tuple[str, int], Future] = {}
+        self._page_jobs: dict[tuple[str, int], Future] = {}
         self._meta_jobs: dict[str, Future] = {}
         self._isbn_fetcher = isbn_fetcher
+        self._page_num_reader = None
         self._jobs_lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=settings.worker_count(), thread_name_prefix="jp2")
         self.throttle = auth.LoginThrottle()
@@ -276,13 +279,13 @@ class Station:
         return (active_bins >= 4), {"hue_bins": active_bins, "sat_frac": round(sat_frac, 4)}
 
     def _evaluate_leaf_qa(self, path: Path, rotate_degree: int, page_type: str, blur_score: float,
-                          auto_actions: list[str] | None = None) -> tuple[list[dict], float]:
-        """Run automated on-the-fly QA checks on an upright leaf and return structured system notes."""
+                          auto_actions: list[str] | None = None) -> tuple[list[dict], float, float]:
+        """Run automated on-the-fly QA checks on an upright leaf and return notes, mean luma, and skew°."""
         import numpy as np
         cv2 = processor.cv2
         img = cv2.imread(str(path))
         if img is None:
-            return [], -1.0
+            return [], -1.0, 0.0
         rot = int(rotate_degree) % 360
         fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
         work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
@@ -292,6 +295,12 @@ class Station:
         small_gray = cv2.resize(gray, (max(1, int(w * scale)), max(1, int(h * scale)))) if scale < 1 else gray
         mean_luma = round(float(np.mean(small_gray)), 1)
         std_luma = round(float(np.std(small_gray)), 1)
+        skew_angle = 0.0
+        if page_type in ("Normal", "Title", "Technical", "Index", "Cover"):
+            try:
+                skew_angle = round(float(self._detect_skew(work)), 2)
+            except Exception:
+                skew_angle = 0.0
         notes: list[dict] = []
         now = round(time.time(), 2)
         if auto_actions:
@@ -308,7 +317,7 @@ class Station:
                     "ts": now,
                 })
         if not self.s.auto_qa:
-            return notes, mean_luma
+            return notes, mean_luma, skew_angle
         if page_type != "Color Card" and std_luma < 8.0:
             notes.append({"code": "blank_frame", "severity": "warn", "source": "system",
                           "note": f"Low contrast / possible blank frame (σ={std_luma:.1f}) — verify page", "ts": now})
@@ -351,10 +360,9 @@ class Station:
             notes.append({"code": "blurry", "severity": "warn", "source": "system",
                           "note": f"Blurry image (sharpness {blur_score} < {int(self.s.blur_threshold)}) — retake recommended", "ts": now})
         if page_type in ("Normal", "Title", "Technical", "Index", "Cover"):
-            skew = self._detect_skew(work)
-            if abs(skew) > 2.0:
+            if abs(skew_angle) > 2.0:
                 notes.append({"code": "skewed", "severity": "warn", "source": "system",
-                              "note": f"Page skewed {skew:+.1f}° — straighten recommended", "ts": now})
+                              "note": f"Page skewed {skew_angle:+.1f}° — straighten recommended", "ts": now})
         if page_type != "Color Card" and not any("cropped" in a for a in (auto_actions or [])):
             box = self._detect_crop(work)
             if box is not None:
@@ -363,11 +371,11 @@ class Station:
                 if trimmed_pct >= 6:
                     notes.append({"code": "unwanted_border", "severity": "info", "source": "system",
                                   "note": f"Unwanted outer margin (~{trimmed_pct}% border) — Auto crop available", "ts": now})
-        return notes, mean_luma
+        return notes, mean_luma, skew_angle
 
     def _save_shot(self, identifier: str, leaf_number: int, jpeg: bytes, rotate_degree: int,
                    page_type: str = "Normal", *, is_raw: bool = True,
-                   existing_notes: list[dict] | None = None) -> tuple[float, int, int, float, list[dict]]:
+                   existing_notes: list[dict] | None = None) -> tuple[float, int, int, float, float, list[dict]]:
         path = self._capture_path(identifier, leaf_number)
         path.parent.mkdir(parents=True, exist_ok=True)
         auto_actions: list[str] = []
@@ -391,9 +399,9 @@ class Station:
         self._queue_ocr(identifier, leaf_number, rotate_degree, force=(page_type in ("Title", "Technical", "Index")))
         w, h = self._upright_dims(path, rotate_degree)
         blur = self.compute_blur_score(path)
-        sys_notes, mean_luma = self._evaluate_leaf_qa(path, rotate_degree, page_type, blur, auto_actions=auto_actions)
+        sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(path, rotate_degree, page_type, blur, auto_actions=auto_actions)
         op_notes = [n for n in (existing_notes or []) if n.get("source") == "operator"]
-        return blur, w, h, mean_luma, sys_notes + op_notes
+        return blur, w, h, mean_luma, skew_angle, sys_notes + op_notes
 
     @staticmethod
     def _upright_dims(path: Path, rotate_degree: int) -> tuple[int, int]:
@@ -447,7 +455,7 @@ class Station:
 
     def _add_leaf(self, item: dict, number: int, side: str, shot, page_type: str, actor: dict | None = None) -> dict:
         rotation = self.book_rotation(item, side)
-        blur_score, width, height, mean_luma, qa_notes = self._save_shot(
+        blur_score, width, height, mean_luma, skew_angle, qa_notes = self._save_shot(
             item["identifier"], number, shot.jpeg, rotation, page_type=page_type, is_raw=True
         )
         added = self.store.add_leaf(
@@ -455,11 +463,12 @@ class Station:
             rotate_degree=rotation, camera_time=shot.camera_time,
             orig_file_name=f"{number:04d}.jpg", camera_file=shot.camera_file,
             captured_by=actor["username"] if actor else "", blur_score=blur_score,
-            mean_luma=mean_luma, qa_notes=json.dumps(qa_notes),
+            mean_luma=mean_luma, skew_angle=skew_angle, qa_notes=json.dumps(qa_notes),
             width=width, height=height)
         added["qa_notes"] = qa_notes
         if page_type in ("Title", "Technical"):
             self._queue_metadata_extract(item["identifier"])
+        self._queue_pagination_check(item["identifier"], number, rotation, page_type)
         return self._attach_raw_info(item["identifier"], added)
 
     # ---- background JP2 conversion ----------------------------------------
@@ -545,6 +554,180 @@ class Station:
         with self._jobs_lock:
             for key in [k for k in self._ocr_jobs if k[0] == identifier]:
                 del self._ocr_jobs[key]
+        self._wait_page_jobs(identifier)
+
+    def _wait_page_jobs(self, identifier: str) -> None:
+        with self._jobs_lock:
+            pending = [f for (ident, _), f in self._page_jobs.items() if ident == identifier]
+        for future in pending:
+            try:
+                future.result()
+            except Exception:
+                pass
+        with self._jobs_lock:
+            for key in [k for k in self._page_jobs if k[0] == identifier]:
+                del self._page_jobs[key]
+
+    def _queue_pagination_check(self, identifier: str, leaf_number: int, rotate_degree: int = 0, page_type: str = "Normal") -> None:
+        if page_type not in ("Normal", "Index") or not self.s.auto_qa:
+            return
+        from .ocr_pdf import ocr_capabilities
+        ocr_txt = self.item_dir(identifier) / "ocr" / f"{leaf_number:04d}.txt"
+        if self._page_num_reader is None and not ocr_txt.exists() and not ocr_capabilities().get("tesseract_available"):
+            return
+        src = self._capture_path(identifier, leaf_number)
+        lang = self.s.ocr_language or "eng"
+        reader = self._page_num_reader
+
+        def job() -> None:
+            try:
+                res = extract_printed_page_number(
+                    src, rotate_degree, ocr_txt_path=ocr_txt, lang=lang, custom_reader=reader,
+                )
+                pn = res.get("printed_page")
+                if pn is None:
+                    return
+                item = self.store.get_item(identifier)
+                if not item:
+                    return
+                leaf = self.store.get_leaf(item["id"], leaf_number)
+                if leaf and leaf.get("printed_page") is None:
+                    self.store.update_leaf(item["id"], leaf_number, printed_page=int(pn))
+            except Exception as exc:
+                logging.getLogger("openscribe.service").debug("Background page-number check failed for %s leaf %s: %s", identifier, leaf_number, exc)
+
+        with self._jobs_lock:
+            self._page_jobs[(identifier, leaf_number)] = self._pool.submit(job)
+
+    def check_pagination(
+        self,
+        identifier: str,
+        leaf_numbers: list[int] | None = None,
+        *,
+        quiet: bool = False,
+        actor: dict | None = None,
+    ) -> dict:
+        """Observe printed page numbers across Normal/Index leaves and detect missing in-between pages."""
+        item = self._item(identifier)
+        self._wait_page_jobs(identifier)
+        leaves = self.store.list_leaves(item["id"])
+        target_set = set(leaf_numbers) if leaf_numbers is not None else None
+        lang = self.s.ocr_language or "eng"
+        ocr_dir = self.item_dir(identifier) / "ocr"
+        for leaf in leaves:
+            if leaf.get("page_type") not in ("Normal", "Index"):
+                continue
+            n = int(leaf["leaf_number"])
+            if target_set is not None and n not in target_set:
+                continue
+            if leaf.get("printed_page") is not None and target_set is None:
+                continue
+            src = self._capture_path(identifier, n)
+            if not src.exists():
+                continue
+            res = extract_printed_page_number(
+                src,
+                leaf.get("rotate_degree", 0),
+                ocr_txt_path=ocr_dir / f"{n:04d}.txt",
+                lang=lang,
+                custom_reader=self._page_num_reader,
+            )
+            pn = res.get("printed_page")
+            if pn is not None:
+                self.store.update_leaf(item["id"], n, printed_page=int(pn))
+                leaf["printed_page"] = int(pn)
+        seq = analyze_page_sequence(leaves, item.get("page_progression") or "lr")
+        if not quiet:
+            self._event(item, f"pagination_checked ({seq['status']}, {len(seq['gaps'])} gap(s))", actor)
+        return seq
+
+    @staticmethod
+    def _alignment_summary(leaves: list[dict], threshold: float = 2.0) -> dict:
+        """Summarize book alignment/straightness from leaf skew angles without blocking capture."""
+        doc_types = ("Normal", "Title", "Technical", "Index", "Cover")
+        doc_leaves = [l for l in leaves if l.get("page_type") in doc_types]
+        if not doc_leaves:
+            return {
+                "status": "idle",
+                "threshold": threshold,
+                "max_abs_skew": 0.0,
+                "latest_skew": 0.0,
+                "latest_by_side": {},
+                "tilted_leaves": [],
+                "tilted_count": 0,
+                "streak": 0,
+                "direction": "straight",
+                "hint": "No document spreads captured yet",
+            }
+        # Group recent captures into spreads (pair L+R, or standalone leaf/insert/folio)
+        spreads: list[list[dict]] = []
+        i = 0
+        while i < len(leaves):
+            cur = leaves[i]
+            if cur.get("side") == "left" and i + 1 < len(leaves) and leaves[i + 1].get("side") == "right":
+                spreads.append([cur, leaves[i + 1]])
+                i += 2
+            else:
+                spreads.append([cur])
+                i += 1
+        latest_group = [l for l in spreads[-1] if l.get("page_type") in doc_types] or [doc_leaves[-1]]
+        latest_by_side: dict[str, float] = {}
+        tilted_latest: list[dict] = []
+        worst_leaf = latest_group[0]
+        worst_abs = -1.0
+        for leaf in latest_group:
+            sk = round(float(leaf.get("skew_angle") or 0.0), 2)
+            latest_by_side[str(leaf.get("side") or "page")] = sk
+            if abs(sk) > worst_abs:
+                worst_abs = abs(sk)
+                worst_leaf = leaf
+            if abs(sk) > threshold:
+                tilted_latest.append({
+                    "leaf_number": leaf["leaf_number"],
+                    "side": leaf["side"],
+                    "skew_angle": sk,
+                })
+        streak = 0
+        for grp in reversed(spreads):
+            grp_docs = [l for l in grp if l.get("page_type") in doc_types]
+            if not grp_docs:
+                continue
+            if any(abs(float(l.get("skew_angle") or 0.0)) > threshold for l in grp_docs):
+                streak += 1
+            else:
+                break
+        all_tilted = [
+            {"leaf_number": l["leaf_number"], "side": l["side"], "skew_angle": round(float(l.get("skew_angle") or 0.0), 2)}
+            for l in doc_leaves
+            if abs(float(l.get("skew_angle") or 0.0)) > threshold
+        ]
+        worst_skew = round(float(worst_leaf.get("skew_angle") or 0.0), 2)
+        if tilted_latest:
+            nudge = "counter-clockwise" if worst_skew > 0 else "clockwise"
+            hint = (
+                f"Book tilted: Leaf {worst_leaf['leaf_number']} ({worst_leaf['side']}) "
+                f"{worst_skew:+.1f}° — nudge slightly {nudge}"
+            )
+            if streak >= 2:
+                hint += f" ({streak} spreads in a row)"
+            status = "tilted"
+            direction = "clockwise" if worst_skew > 0 else "counter-clockwise"
+        else:
+            status = "straight"
+            direction = "straight"
+            hint = f"Book aligned (max {abs(worst_skew):.1f}°)"
+        return {
+            "status": status,
+            "threshold": threshold,
+            "max_abs_skew": round(max(0.0, worst_abs), 2),
+            "latest_skew": worst_skew,
+            "latest_by_side": latest_by_side,
+            "tilted_leaves": tilted_latest,
+            "tilted_count": len(all_tilted),
+            "streak": streak,
+            "direction": direction,
+            "hint": hint,
+        }
 
     # ---- books -----------------------------------------------------------
     def _check_book_fields(self, fields: dict, *, actor: dict | None = None) -> dict:
@@ -763,7 +946,9 @@ class Station:
             item.get("book_width_mm", 0), item.get("book_height_mm", 0), item.get("book_size_source", "")
         )
         item["jp2"] = self.jp2_progress(identifier)
-        item["qc"] = self.qc(identifier) if item["leaves"] else {"errors": [], "warnings": []}
+        item["qc"] = self.qc(identifier) if item["leaves"] else {"errors": [], "warnings": [], "pagination_check": analyze_page_sequence([], item.get("page_progression") or "lr"), "alignment": self._alignment_summary([])}
+        item["alignment"] = item["qc"].get("alignment") or self._alignment_summary(leaves)
+        item["pagination_check"] = item["qc"].get("pagination_check") or analyze_page_sequence(leaves, item.get("page_progression") or "lr")
         item["undo_label"] = self._peek_undo(identifier) if item["state"] in LEAF_EDITABLE else ""
         ms = self._decode_json_field(item.get("metadata_suggestion"), {})
         item["metadata_suggestion"] = ms
@@ -1094,14 +1279,15 @@ class Station:
         self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
         for ext in ("pdf", "hocr", "txt"):
             (folder / "ocr" / f"{leaf_number:04d}.{ext}").unlink(missing_ok=True)
-        blur_score, width, height, mean_luma, qa_notes = self._save_shot(
+        blur_score, width, height, mean_luma, skew_angle, qa_notes = self._save_shot(
             identifier, leaf_number, shot.jpeg, leaf["rotate_degree"],
             page_type=leaf["page_type"], is_raw=True,
         )
         updated = self.store.update_leaf(item["id"], leaf_number, camera_time=shot.camera_time,
                                          camera_file=shot.camera_file, retakes=leaf["retakes"] + 1,
                                          captured_at=time.time(), captured_by=actor["username"] if actor else "",
-                                         blur_score=blur_score, mean_luma=mean_luma,
+                                         blur_score=blur_score, mean_luma=mean_luma, skew_angle=skew_angle,
+                                         printed_page=None,
                                          qa_notes=json.dumps(qa_notes), width=width, height=height)
         updated["qa_notes"] = qa_notes
         self._attach_raw_info(identifier, updated)
@@ -1110,6 +1296,7 @@ class Station:
             self.store.set_repub_status(item["id"], corrected_leaves=json.dumps(corrected))
         if leaf["page_type"] in ("Title", "Technical"):
             self._queue_metadata_extract(identifier)
+        self._queue_pagination_check(identifier, leaf_number, leaf["rotate_degree"], leaf["page_type"])
         return updated
 
     def retake(self, identifier: str, leaf_number: int, actor: dict | None = None) -> dict:
@@ -1143,7 +1330,8 @@ class Station:
         return out
 
     def update_leaf(self, identifier: str, leaf_number: int, page_type: str | None = None,
-                    rotate_degree: int | None = None) -> dict:
+                    rotate_degree: int | None = None, printed_page: int | None = None,
+                    clear_printed_page: bool = False) -> dict:
         item = self._item(identifier)
         self._require_state(item, LEAF_EDITABLE, "edit leaves")
         leaf = self.store.get_leaf(item["id"], leaf_number)
@@ -1154,6 +1342,8 @@ class Station:
             if page_type not in PAGE_TYPES:
                 raise WorkflowError(f"Unknown page type: {page_type}", 422)
             fields["page_type"] = page_type
+            if page_type not in ("Normal", "Index") and printed_page is None:
+                fields["printed_page"] = None
         if rotate_degree is not None:
             if rotate_degree not in ROTATIONS:
                 raise WorkflowError(f"Rotation must be one of {ROTATIONS}", 422)
@@ -1161,18 +1351,29 @@ class Station:
             cap = self._capture_path(identifier, leaf_number)
             if cap.exists():
                 fields["width"], fields["height"] = self._upright_dims(cap, rotate_degree)
+        if clear_printed_page:
+            fields["printed_page"] = None
+        elif printed_page is not None:
+            try:
+                pn = int(printed_page)
+            except (TypeError, ValueError):
+                raise WorkflowError("printed_page must be an integer", 422) from None
+            if not 1 <= pn <= 9999:
+                raise WorkflowError("printed_page must be between 1 and 9999", 422)
+            fields["printed_page"] = pn
         if not fields:
             raise WorkflowError("Nothing to change", 422)
         self._push_undo(item, f"Edit leaf {leaf_number}")
         cap = self._capture_path(identifier, leaf_number)
-        if cap.exists():
+        if cap.exists() and (page_type is not None or rotate_degree is not None):
             eff_type = fields.get("page_type", leaf["page_type"])
             eff_rot = fields.get("rotate_degree", leaf["rotate_degree"])
             blur = float(leaf.get("blur_score", -1))
             old_notes = self._decode_json_field(leaf.get("qa_notes"), [])
             keep_notes = [n for n in old_notes if n.get("source") == "operator" or n.get("code") == "auto_processed"]
-            sys_notes, mean_luma = self._evaluate_leaf_qa(cap, eff_rot, eff_type, blur)
+            sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(cap, eff_rot, eff_type, blur)
             fields["qa_notes"] = json.dumps(sys_notes + keep_notes)
+            fields["skew_angle"] = skew_angle
             if mean_luma >= 0:
                 fields["mean_luma"] = mean_luma
         updated = self.store.update_leaf(item["id"], leaf_number, **fields)
@@ -1188,6 +1389,8 @@ class Station:
             self._queue_ocr(identifier, leaf_number, eff_rot, force=True)
         if eff_type in ("Title", "Technical"):
             self._queue_metadata_extract(identifier)
+        if eff_type in ("Normal", "Index") and updated.get("printed_page") is None and (page_type is not None or rotate_degree is not None):
+            self._queue_pagination_check(identifier, leaf_number, eff_rot, eff_type)
         return updated
 
     @staticmethod
@@ -1349,10 +1552,10 @@ class Station:
             self._queue_jp2(identifier, leaf_number)
             rw, rh = self._upright_dims(src, leaf["rotate_degree"])
             rblur = self.compute_blur_score(src)
-            sys_notes, mean_luma = self._evaluate_leaf_qa(src, leaf["rotate_degree"], leaf["page_type"], rblur)
+            sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(src, leaf["rotate_degree"], leaf["page_type"], rblur)
             op_notes = [n for n in existing_notes if n.get("source") == "operator"]
             self.store.update_leaf(item["id"], leaf_number, captured_at=time.time(),
-                                   blur_score=rblur, mean_luma=mean_luma,
+                                   blur_score=rblur, mean_luma=mean_luma, skew_angle=skew_angle,
                                    qa_notes=json.dumps(sys_notes + op_notes), width=rw, height=rh)
             self._event(item, "leaf_reset", actor)
             return {"changed": True, "detail": f"Leaf {leaf_number} restored to original capture",
@@ -1456,19 +1659,20 @@ class Station:
         ok, buf = cv2.imencode(".jpg", out_raw, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
         if not ok:
             raise WorkflowError("Failed to encode adjusted image", 500)
-        blur_score, width, height, mean_luma, qa_notes = self._save_shot(
+        blur_score, width, height, mean_luma, skew_angle, qa_notes = self._save_shot(
             identifier, leaf_number, buf.tobytes(), leaf["rotate_degree"],
             page_type=leaf["page_type"], is_raw=False, existing_notes=existing_notes,
         )
         self.store.update_leaf(item["id"], leaf_number, captured_at=time.time(), blur_score=blur_score,
-                               mean_luma=mean_luma, qa_notes=json.dumps(qa_notes), width=width, height=height)
+                               mean_luma=mean_luma, skew_angle=skew_angle,
+                               qa_notes=json.dumps(qa_notes), width=width, height=height)
         self._event(item, f"leaf_{action}", actor)
         return {"changed": True, "angle_applied": applied_angle,
                 "detail": f"Leaf {leaf_number}: " + ", ".join(detail_parts),
                 "item": self.get_item(identifier)}
 
     def add_qa_note(self, identifier: str, leaf_number: int, note: str, severity: str = "warn",
-                    actor: dict | None = None) -> dict:
+                    code: str = "manual", actor: dict | None = None) -> dict:
         item = self._item(identifier)
         leaf = self.store.get_leaf(item["id"], leaf_number)
         if not leaf:
@@ -1478,9 +1682,10 @@ class Station:
             raise WorkflowError("QA note text is required", 422)
         if severity not in ("info", "warn", "error"):
             raise WorkflowError("severity must be info, warn, or error", 422)
+        safe_code = re.sub(r"[^a-z0-9_]+", "_", str(code or "manual").strip().lower()).strip("_") or "manual"
         notes = self._decode_json_field(leaf.get("qa_notes"), [])
         notes.append({
-            "code": "manual",
+            "code": safe_code,
             "severity": severity,
             "source": "operator",
             "author": actor["username"] if actor else "",
@@ -1488,7 +1693,7 @@ class Station:
             "ts": round(time.time(), 2),
         })
         self.store.update_leaf(item["id"], leaf_number, qa_notes=json.dumps(notes))
-        self._event(item, "qa_note_added", actor)
+        self._event(item, f"scan_note (leaf {leaf_number}: {safe_code} - {text[:80]})", actor)
         return self.get_item(identifier)
 
     def clear_qa_notes(self, identifier: str, leaf_number: int, code: str | None = None) -> dict:
@@ -2258,8 +2463,12 @@ class Station:
                     warnings.append(f"Exposure differs between Left ({ll:.0f}) and Right ({rl:.0f}) pages — check lamps")
         if any(l["page_type"] == "Technical" for l in leaves) and not str(item.get("rights_status") or "").strip():
             warnings.append("Technical page captured — review & choose Copyright / Public Domain / Permission status (or mark Not Sure for noindex & printdisabled)")
+        seq = analyze_page_sequence(leaves, item.get("page_progression") or "lr")
+        for gap in seq.get("gaps", []):
+            warnings.append(gap["message"])
         return {"errors": errors, "warnings": warnings,
-                "qa_notes": qa_by_leaf, "qa_flagged_count": qa_warn_count}
+                "qa_notes": qa_by_leaf, "qa_flagged_count": qa_warn_count,
+                "pagination_check": seq, "alignment": self._alignment_summary(leaves)}
 
     def finish(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
