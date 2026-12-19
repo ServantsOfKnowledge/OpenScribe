@@ -4256,7 +4256,7 @@ const GUIDE_QA_ROWS = [
 
 async function showGuide(section) {
   item = null;
-  const secs = ['all', 'diagnosis', 'usage', 'alerts', 'camera', 'shortcuts'];
+  const secs = ['all', 'diagnosis', 'usage', 'alerts', 'camera', 'shortcuts', 'index'];
   guideSec = secs.includes(section) ? section : 'all';
   const showSec = name => guideSec !== 'all' && guideSec !== name ? 'hidden' : '';
   const nav = [
@@ -4266,6 +4266,7 @@ async function showGuide(section) {
     ['alerts', 'QA & error fixes'],
     ['camera', 'Cameras, lighting & phones'],
     ['shortcuts', 'Keyboard shortcuts'],
+    ['index', 'A–Z Guide Index'],
   ];
   $('#view').innerHTML = `<div class="station">
     <nav aria-label="Scribe Guide">
@@ -4393,6 +4394,31 @@ async function showGuide(section) {
               <tr data-gsearch><td><kbd>Z</kbd> / <kbd>F</kbd> / <kbd>L</kbd></td><td>Capture / Pages</td><td>Cycle magnifier zoom 10%–200% (<kbd>Z</kbd>) / Full View (<kbd>F</kbd>) / Laser guides (<kbd>L</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>M</kbd> / <kbd>Ctrl/⌘+Z</kbd></td><td>Book</td><td>Extract &amp; confirm metadata &amp; rights (<kbd>M</kbd>) / 10-step per-book Undo (<kbd>Ctrl/⌘+Z</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>⇧Enter</kbd> / <kbd>H</kbd> / <kbd>?</kbd></td><td>Global / Book</td><td>Next workflow stage (Finish → Package → Send) / Scribe Guide (<kbd>H</kbd>) / Shortcuts pop-up (<kbd>?</kbd>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="g-index" ${showSec('index')}>
+        <h2>A–Z Guide Index</h2>
+        <div class="panel">
+          <table class="guide-tbl">
+            <thead><tr><th>Topic</th><th>Open Section</th><th>What It Covers</th></tr></thead>
+            <tbody>
+              <tr data-gsearch><td><b>Alignment HUD &amp; Align Grid</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Non-blocking straightness hints, tilt streak &amp; audio Tone</td></tr>
+              <tr data-gsearch><td><b>Book Size &amp; Dual Rulers (cm/in)</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Physical calibration from Color Card, optics, or known size</td></tr>
+              <tr data-gsearch><td><b>Cameras, Parity &amp; USB Recovery</b></td><td><a href="#/guide/diagnosis">Live Check</a></td><td><code>Error -53</code>, <code>Error -5</code>, Left/Right sync &amp; mobile <code>/camera</code></td></tr>
+              <tr data-gsearch><td><b>Color Card Verification</b></td><td><a href="#/guide/alerts">QA Playbook</a></td><td>Opening Left Color Card + Right Cover &amp; HSV patch check</td></tr>
+              <tr data-gsearch><td><b>Condition Scan Log (Torn Page)</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Shortcut <code>T</code>, quick condition pills &amp; <code>scandata.json</code> export</td></tr>
+              <tr data-gsearch><td><b>Copyright, <code>noindex</code> &amp; IA Licenses</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Technical page review, Public Domain / Permission / Not Sure</td></tr>
+              <tr data-gsearch><td><b>Handbook, Colophon &amp; Licensing</b></td><td><a href="/handbook#technical" target="_blank" rel="noopener">Handbook ↗</a></td><td>Technical page, CC BY-SA 4.0 docs &amp; MIT code licenses</td></tr>
+              <tr data-gsearch><td><b>Keyboard Shortcuts</b></td><td><a href="#/guide/shortcuts">Shortcuts</a></td><td>All Capture, Pages, Review, Full View &amp; Station keys</td></tr>
+              <tr data-gsearch><td><b>Lighting, Glare &amp; Flicker QA</b></td><td><a href="#/guide/camera">Cameras &amp; Light</a></td><td>45° daylight LEDs, lamp balance &amp; overexposure checks</td></tr>
+              <tr data-gsearch><td><b>Market Comparison Study</b></td><td><a href="/guide#compare" target="_blank" rel="noopener">Docs ↗</a></td><td>Feature comparison vs BookDrive, IA Scribe, ScanTailor &amp; OmniScan</td></tr>
+              <tr data-gsearch><td><b>Metadata OCR &amp; ISBN Lookup</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Title/Technical OCR extraction + Open Library / Google Books</td></tr>
+              <tr data-gsearch><td><b>Offline Mode (<code>scribe_books/</code>)</b></td><td><a href="#/guide/alerts">QA Playbook</a></td><td>Local packaging, cached sign-in &amp; <code>pending_online</code> sync</td></tr>
+              <tr data-gsearch><td><b>Page Sequence &amp; Skipped-Turn Guard</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Margin OCR <code>p. N</code> tracking &amp; 1-click Insert spread</td></tr>
+              <tr data-gsearch><td><b>Undo Stack (10-Step)</b></td><td><a href="#/guide/usage">Workflow</a></td><td><code>Ctrl/⌘+Z</code> recovery across capture, crop, delete &amp; edits</td></tr>
             </tbody>
           </table>
         </div>

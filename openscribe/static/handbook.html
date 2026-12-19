@@ -93,6 +93,7 @@
 <div class="shell">
   <aside class="toc" aria-label="Table of Contents">
     <h3>Table of Contents</h3>
+    <a href="#technical">Technical Page &amp; Licensing</a>
     <a href="#preface">Preface — Why OpenScribe Exists</a>
     <div class="toc-part">Part I · Foundations &amp; Standards</div>
     <a href="#ch1">1. Philosophy &amp; Dual-Service Design</a>
@@ -109,9 +110,10 @@
     <a href="#ch9">9. Scribe Operator Field Guide</a>
     <a href="#ch10">10. Shift Manager Playbook</a>
     <a href="#ch11">11. Administrator &amp; Maintenance</a>
-    <div class="toc-part">Appendices</div>
+    <div class="toc-part">Appendices &amp; Index</div>
     <a href="#appa">A. Station REST API Reference</a>
     <a href="#appb">B. Troubleshooting Matrix</a>
+    <a href="#index">Index</a>
   </aside>
 
   <article class="book">
@@ -120,17 +122,40 @@
       <div class="cover-top">
         <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
         <div>
-          <span class="pill">5.5 &times; 8.5 in Digest Handbook &middot; EPUB &amp; Web Edition &middot; v0.2</span>
+          <span class="pill">Archival Digitization Operations Manual &middot; v0.2</span>
           <h1>The SOK OpenScribe Handbook</h1>
           <p class="sub">Archival Book &amp; Manuscript Digitization — Architecture &amp; System Guide, Archival Standards &amp; Best Practices, Installation, Camera Optics, Light Sources &amp; Fleet Operations</p>
         </div>
       </div>
       <div class="cover-meta">
         <div><b>Publisher &amp; Developed By</b><br><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a></div>
-        <div><b>Architecture &amp; Author</b><br>Omshivaprakash (Lead Maintainer)</div>
-        <div><b>Repositories</b><br><code>OpenScribe</code> &amp; <code>OpenScribe-Portal</code></div>
-        <div><b>Verification</b><br>109 tests verified (89 Station + 20 Portal)</div>
+        <div><b>Architecture &amp; Author</b><br>Omshivaprakash</div>
       </div>
+    </section>
+
+    <!-- TECHNICAL PAGE & LICENSING -->
+    <section class="chapter" id="technical">
+      <div class="part-tag">Colophon &amp; Legal</div>
+      <h2>Technical Page, Edition &amp; Licensing</h2>
+      <table>
+        <thead><tr><th style="width:30%">Field</th><th>Publication &amp; Technical Specification</th></tr></thead>
+        <tbody>
+          <tr><td><b>Title</b></td><td><i>The SOK OpenScribe Handbook</i> — Archival Book &amp; Manuscript Digitization Operations Manual</td></tr>
+          <tr><td><b>Software Edition</b></td><td>OpenScribe Station v0.2 &middot; OpenScribe-Portal v0.2 (December 2026)</td></tr>
+          <tr><td><b>Format &amp; Production</b></td><td>5.5 &times; 8.5 in (139.7 &times; 215.9 mm) Digest Handbook (PDF); Reflowable EPUB 3 (MathML, TOC depth 2); Station Web Edition (<code>/handbook</code>)</td></tr>
+          <tr><td><b>Publisher &amp; Developed By</b></td><td><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge</a> (<code>servantsofknowledge.in</code>)</td></tr>
+          <tr><td><b>Architecture &amp; Author</b></td><td>Omshivaprakash (Lead Architect &amp; Maintainer)</td></tr>
+          <tr><td><b>Source Repositories</b></td><td><code>github.com/ServantsOfKnowledge/OpenScribe</code> &middot; <code>OpenScribe-Portal</code></td></tr>
+          <tr><td><b>Automated Verification</b></td><td>111 automated tests passing (91 OpenScribe Station + 20 OpenScribe-Portal)</td></tr>
+          <tr><td><b>Intended Audience</b></td><td>Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers &amp; System Administrators</td></tr>
+        </tbody>
+      </table>
+      <h3>Licensing &amp; Rights</h3>
+      <ul>
+        <li><b>Handbook &amp; Documentation — CC BY-SA 4.0:</b> Copyright &copy; 2026 Servants of Knowledge (<code>servantsofknowledge.in</code>). Licensed under the <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0)</a>. You may freely share, print, translate, and adapt this documentation with attribution to <b>Servants of Knowledge</b> and <b>Omshivaprakash</b> under the same share-alike terms.</li>
+        <li><b>Source Code — MIT License:</b> Copyright &copy; 2026 ServantsOfKnowledge. All software in <code>OpenScribe</code> and <code>OpenScribe-Portal</code> is licensed under the <a href="https://opensource.org/license/mit" target="_blank" rel="noopener">MIT License</a> (see <code>LICENSE</code> in each repository).</li>
+        <li><b>Archival Ingestion Note:</b> Approved for open digital library preservation (Internet Archive <code>licenseurl</code>: <code>https://creativecommons.org/licenses/by-sa/4.0/</code>).</li>
+      </ul>
     </section>
 
     <!-- PREFACE -->
@@ -490,6 +515,32 @@ python -m openscribe install-desktop</pre>
           <tr><td>Horizontal flicker bands</td><td>PWM-dimmed cheap LEDs vs fast shutter</td><td>Use constant-current CRI 95+ LEDs or set dimmer 100%</td></tr>
           <tr><td>OCR missed ISBN or author</td><td>Skewed page, glare, or regional script</td><td>Run <b>Deskew (<code>W</code>)</b> or enter ISBN in <b>Review &amp; confirm</b> &rarr; pull external catalog</td></tr>
           <tr><td><code>Portal offline</code> indicator</td><td>Portal server temporarily unreachable</td><td>Keep capturing; cached logins work &amp; packages stage in <code>scribe_books/</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- INDEX -->
+    <section class="chapter" id="index">
+      <div class="part-tag">Reference</div>
+      <h2>Index</h2>
+      <table>
+        <thead><tr><th>Term / Capability</th><th>Section</th><th>Term / Capability</th><th>Section</th></tr></thead>
+        <tbody>
+          <tr><td><b>1:1 Lossless Crop &amp; Raw Retention</b></td><td>Ch. 2, 4, 9</td><td><b>Alignment HUD &amp; Align Grid</b></td><td>Ch. 2, 9</td></tr>
+          <tr><td><b>Archival Standards (FADGI / IA / Metamorfoze)</b></td><td>Ch. 2</td><td><b>Auth, RBAC &amp; CLI Password Recovery</b></td><td>Ch. 4, 11</td></tr>
+          <tr><td><b>Backends (gphoto2, PTP, v4l2, HTTP, Mobile)</b></td><td>Ch. 6, 7</td><td><b>Blur &amp; Sharpness Threshold</b></td><td>Ch. 2, 9</td></tr>
+          <tr><td><b>Book Size Classification</b></td><td>Ch. 2, 9</td><td><b>Calibration (Book vs Folio, Optics)</b></td><td>Ch. 6, 9</td></tr>
+          <tr><td><b>Camera Parity &amp; Auto-Optimize</b></td><td>Ch. 7, 10</td><td><b>Colophon, Technical Page &amp; Licensing</b></td><td>Technical</td></tr>
+          <tr><td><b>Color Card HSV Validation</b></td><td>Ch. 2, 9, B</td><td><b>Condition Scan Log (T / Torn page)</b></td><td>Ch. 9</td></tr>
+          <tr><td><b>Copyright, <code>noindex</code> &amp; IA Licenses</b></td><td>Ch. 9</td><td><b>Desktop App &amp; Docker Installers</b></td><td>Ch. 5</td></tr>
+          <tr><td><b>Error -5 / Error -53 USB Recovery</b></td><td>Ch. 7, B</td><td><b>Inbuilt Scribe Guide (<code>#/guide</code>)</b></td><td>Ch. 9, A</td></tr>
+          <tr><td><b>JPEG 2000 &amp; Checksums Manifest</b></td><td>Ch. 1, 2, 4</td><td><b>Keyboard Shortcuts</b></td><td>Ch. 9</td></tr>
+          <tr><td><b>Lighting, 45&deg; LEDs, Flicker &amp; Glare QA</b></td><td>Ch. 2, 8, B</td><td><b>Market Comparison Study</b></td><td>Ch. 1.2</td></tr>
+          <tr><td><b>Metadata OCR &amp; ISBN Lookup</b></td><td>Ch. 9, A</td><td><b>Mid-Book Insert &amp; Spread Recapture</b></td><td>Ch. 9</td></tr>
+          <tr><td><b>Mobile Phone Camera (<code>/camera</code>)</b></td><td>Ch. 6, B</td><td><b>Offline Queue (<code>scribe_books/</code>)</b></td><td>Preface, 1, 10</td></tr>
+          <tr><td><b>OpenScribe-Portal Fleet Sync</b></td><td>Ch. 1, 5, 11</td><td><b>Page Sequence &amp; Missing-Page Guard</b></td><td>Ch. 9</td></tr>
+          <tr><td><b>Preimage ZIP, <code>scandata.json</code> &amp; <code>_meta.xml</code></b></td><td>Ch. 2, 4</td><td><b>Repub &amp; <code>under_correction</code></b></td><td>Ch. 1, 10</td></tr>
+          <tr><td><b>Searchable PDF, hOCR &amp; djvu.txt</b></td><td>Ch. 3, 4, 9</td><td><b>Undo Stack (10-Step <code>.undo/</code>)</b></td><td>Ch. 4, 9</td></tr>
         </tbody>
       </table>
     </section>

@@ -4,15 +4,41 @@
 
 ### *Archival Book & Manuscript Digitization — Architecture & System Guide, Archival Standards & Best Practices, Installation, Camera Optics, Light Sources & Fleet Operations*
 
-**Edition:** OpenScribe Station v0.2 · OpenScribe-Portal v0.2 · 5.5 × 8.5 in Digest Handbook & EPUB Edition  
 **Publisher & Developed By:** [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in)  
-**Architecture & Author:** Omshivaprakash (Lead Architect & Maintainer)  
-**Target Readers:** Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers, and System Administrators  
+**Architecture & Author:** Omshivaprakash
+
+---
+
+## Technical Page, Edition & Licensing
+
+| Attribute | Details |
+| :--- | :--- |
+| **Title** | *The SOK OpenScribe Handbook* — Archival Book & Manuscript Digitization Operations Manual |
+| **Software Edition** | OpenScribe Station v0.2 · OpenScribe-Portal v0.2 |
+| **Publication Date** | December 2026 |
+| **Print & Digital Formats** | 5.5 × 8.5 in (139.7 × 215.9 mm) Digest Handbook (PDF); Reflowable EPUB 3 (MathML, TOC depth 2); Station Web Edition (`/handbook`) |
+| **Publisher & Developed By** | [Servants of Knowledge](https://servantsofknowledge.in) (`servantsofknowledge.in`) |
+| **Architecture & Author** | Omshivaprakash (Lead Architect & Maintainer) |
+| **Source Repositories** | `github.com/ServantsOfKnowledge/OpenScribe` · `github.com/ServantsOfKnowledge/OpenScribe-Portal` |
+| **Automated Verification** | 111 passing automated tests (91 OpenScribe Station + 20 OpenScribe-Portal) |
+| **Target Audience** | Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers, and System Administrators |
+
+### Intellectual Property & Licensing
+
+- **Handbook & Documentation License — CC BY-SA 4.0:**  
+  Copyright © 2026 Servants of Knowledge (`servantsofknowledge.in`).  
+  This handbook and its diagrams are licensed under the **Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0)** (`https://creativecommons.org/licenses/by-sa/4.0/`). You are free to copy, redistribute, translate, print, and adapt this manual for any purpose (including institutional training and commercial support), provided appropriate attribution is given to **Servants of Knowledge** and **Omshivaprakash**, changes are indicated, and derivative manuals are distributed under the same license.
+- **Software Source Code License — MIT License:**  
+  Copyright © 2026 ServantsOfKnowledge (`OpenScribe` & `OpenScribe-Portal` `LICENSE`).  
+  All source code in the OpenScribe repositories is free and open-source software licensed under the **MIT License** (`https://opensource.org/license/mit`), permitting unrestricted use, modification, distribution, and institutional deployment with copyright notice preservation.
+- **Archival Distribution Notice:**  
+  Authorized for open institutional hosting and preservation ingestion (e.g., Internet Archive `licenseurl`: `https://creativecommons.org/licenses/by-sa/4.0/`).
 
 ---
 
 ## Table of Contents
 
+- **Technical Page, Edition & Licensing**
 - **Preface — Why OpenScribe Exists**
 - **Part I — Foundations, Archival Standards & System Architecture**
   - Chapter 1: System Philosophy & Dual-Service Design
@@ -32,6 +58,7 @@
 - **Appendices**
   - Appendix A: Station REST API Reference
   - Appendix B: Quick-Reference Troubleshooting Matrix
+- **Index**
 
 ---
 
@@ -495,3 +522,46 @@ Authenticated endpoints require a session cookie; mutating requests require head
 | **Horizontal flicker bands in captures** | PWM-dimmed shop LEDs or fluorescent lights vs fast shutter | Switch to constant-current CRI 95+ LEDs or run dimmer at 100% |
 | **OCR missed ISBN or author** | Skewed Title/Technical page, glare, or non-English script | Click **Deskew (`W`)** first, or type ISBN directly in **Review & confirm** -> **Pull Open Library & Google Books** |
 | **Header shows `Portal offline`** | Central Portal unreachable temporarily | Continue capturing normally; cached logins work offline and packages stage in `scribe_books/` |
+
+---
+
+# Index
+
+| Term / Topic | Reference Section |
+| :--- | :--- |
+| **1:1 Lossless Crop (`crop_image`)** | Ch. 2.2 · Ch. 4 · Ch. 9.2 · App. B |
+| **Alignment HUD & Align Grid (`skew_angle`)** | Ch. 2.2 · Ch. 9.2 |
+| **Architecture & Dual-Service Tiers** | Ch. 1 · Ch. 4 |
+| **Archival Standards (FADGI / Metamorfoze / IA)** | Ch. 2 |
+| **Authentication, RBAC & CLI Password Recovery** | Ch. 4 · Ch. 11 |
+| **Backends (`gphoto2`, `ptp`, `v4l2`, `http`, `mobile`, `simulated`)** | Ch. 6 · Ch. 7 · App. B |
+| **Blur Threshold & Laplacian Sharpness** | Ch. 2.2 · Ch. 9 |
+| **Book Size Detection (`classify_book_size`)** | Ch. 2.2 · Ch. 9.1 |
+| **Calibration (Book 2-cam vs Folio 1-cam & EXIF Optics)** | Ch. 6 · Ch. 9.1 |
+| **Camera Parity & Auto-Optimization** | Ch. 7 · Ch. 10 |
+| **Colophon, Technical Page & Licensing (CC BY-SA 4.0 / MIT)** | Technical Page |
+| **Color Card Validation (HSV Chromatic Check & Closing Rule)** | Ch. 2.2 · Ch. 9.1 · App. B |
+| **Condition Scan Log (`T`, Torn Page, Tight Gutter, Ink/Stain)** | Ch. 9.2 |
+| **Copyright, `noindex`, `printdisabled` & IA Licenses** | Ch. 9.2 |
+| **Desktop App (`app`, `.app`, `.desktop`, PWA)** | Ch. 5 |
+| **Docker & Caddy Deployment (`install-station.sh`, `install-portal.sh`)** | Ch. 5 |
+| **Error `-5` (Unknown Port) & Error `-53` (USB Claim)** | Ch. 7 · App. B |
+| **Full View (`F`), Zoom Lens (`10%–200%`) & Dual Scales (`cm`/`in`)** | Ch. 9.2 |
+| **Inbuilt Scribe Guide (`#/guide`, shortcut `H`)** | Ch. 9.3 · App. A |
+| **Internet Archive Packaging (`_preimage.zip`, `scandata.json`, `_meta.xml`)** | Ch. 2.1 · Ch. 4 |
+| **JPEG 2000 Background Conversion & Fixity (`_checksums.json`)** | Ch. 1 · Ch. 2.2 · Ch. 4 |
+| **Keyboard Shortcuts Reference** | Ch. 9.3 |
+| **Laser Book-Edge Guides (`L`)** | Ch. 9.2 · App. A |
+| **Light Sources, 45° Cradle Illumination, Flicker & Glare QA** | Ch. 2.2 · Ch. 8 · App. B |
+| **Market Comparison (BookDrive, IA Scribe, ScanTailor, OmniScan, LIMB)** | Ch. 1.2 |
+| **Metadata OCR & Open Library / Google Books ISBN Lookup (`M`)** | Ch. 9.2 · App. A |
+| **Mid-Book Capture, Insert Modal (`I`) & Recapture Spread** | Ch. 9.2 |
+| **Mobile Phone Browser Camera (`/camera`)** | Ch. 6 · App. B |
+| **Offline Mode (`scribe_books/`, `pending_online`, Cached Auth)** | Preface · Ch. 1 · Ch. 10 |
+| **On-Station Searchable PDF, `hOCR` & `djvu.txt`** | Ch. 3 · Ch. 4 · Ch. 9.2 |
+| **OpenScribe-Portal Fleet Management & 30s Sync** | Ch. 1 · Ch. 5 · Ch. 11 |
+| **Page Sequence Guard & Missing In-Between Page Detection** | Ch. 9.2 |
+| **Raw Master Preservation (`raw/`, `originals/`, Restore Raw)** | Ch. 2.2 · Ch. 4 · Ch. 9.2 |
+| **Repub Submission & `under_correction` Round-Trip** | Ch. 1 · Ch. 10 |
+| **REST API Endpoints** | App. A |
+| **Undo Stack (10-Step `.undo/`, `Ctrl/⌘+Z`)** | Ch. 4 · Ch. 9.2 |
