@@ -319,7 +319,22 @@ table.pages td select{padding:4px 7px;font-size:13px}
   .viewers.one{grid-template-columns:minmax(0,720px);justify-content:center}
   .viewers figure{min-height:0;display:flex;flex-direction:column}
   .frame{flex:1 1 auto;min-height:380px;width:100%;aspect-ratio:auto}
+  body.scribe-fs .viewers{min-height:320px;gap:10px}
+  body.scribe-fs .viewers.one{grid-template-columns:minmax(0,960px)}
+  body.scribe-fs .frame{min-height:300px}
+  body.scribe-fs .pages-wrap{grid-template-columns:minmax(340px,0.85fr) minmax(0,1.5fr);gap:14px}
+  body.scribe-fs .pv{padding:8px 10px}
+  body.scribe-fs .pv .frame{flex:1 1 300px;min-height:280px}
 }
+body.scribe-fs header.bar{display:none}
+body.scribe-fs main#view{max-width:none;width:100%;padding:6px 12px}
+body.scribe-fs .book-head{margin-bottom:4px}
+body.scribe-fs .book-top{padding-bottom:2px;gap:8px}
+body.scribe-fs .book-top h1{font-size:1.1rem}
+body.scribe-fs .book-head .tabs a{padding:5px 10px;font-size:13px}
+body.scribe-fs .steps,body.scribe-fs .legend,body.scribe-fs .tools-hint{display:none}
+body.scribe-fs .cap-wrap{gap:4px}
+body.scribe-fs .tools{gap:6px 8px;font-size:12.5px}
 .details{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
 .output-wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:stretch}
 .out-code{margin:0;padding:12px;background:#1b1d21;color:#edf0f5;border-radius:8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;flex:1;min-height:220px;white-space:pre}
@@ -487,6 +502,13 @@ let showAlignGrid = localStorage.showAlignGrid === '1';
 let tiltChime = localStorage.tiltChime === '1';
 let scanLogOpen = false, scanLogRows = null, lastChimeSig = '', pageTimer = null, activeStep = null;
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
+let scribeFullscreen = localStorage.scribeFullscreen !== '0';
+const scribeFsActive = () => !!(scribeFullscreen && item && location.hash.startsWith('#/book/') && ['capture', 'pages'].includes(tab));
+function syncScribeFullscreen(forceOff = false) {
+  const on = !forceOff && scribeFsActive();
+  document.body.classList.toggle('scribe-fs', on);
+  return on;
+}
 let measureTarget = null; // {leaf, realMm, label, points:[]}
 let outputData = null, outDoc = 'meta', outLoading = false;
 const CARD_24 = [
@@ -513,6 +535,7 @@ const ICONS = {
   retake:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   trash:'<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   expand:'<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>',
+  shrink:'<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>',
   eye:'<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff:'<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
   zoom:'<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
@@ -619,8 +642,10 @@ const refreshLiveCams = async () => {
 };
 setInterval(refreshLiveCams, 15000);
 window.addEventListener('focus', refreshLiveCams);
+document.addEventListener('fullscreenchange', () => { if (item && ['capture', 'pages'].includes(tab)) render(); });
 setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
 function setNav(page) {
+  syncScribeFullscreen(true);
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
   if ($('#nav-guide')) { $('#nav-guide').toggleAttribute('aria-current', page === 'guide'); if (page === 'guide') $('#nav-guide').setAttribute('aria-current', 'page'); }
   $('#nav-station').toggleAttribute('aria-current', page === 'station'); if (page === 'station') $('#nav-station').setAttribute('aria-current', 'page');
@@ -677,7 +702,8 @@ function openShortcuts() {
       <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move selected leaf</dd>
       <dt><kbd>S</kbd></dt><dd>Show / hide latest capture preview</dd>
       <dt><kbd>Z</kbd></dt><dd>Cycle magnifier zoom (10%–200% / Off)</dd>
-      <dt><kbd>F</kbd></dt><dd>Open full-resolution view</dd>
+      <dt><kbd>F</kbd></dt><dd>Open full-resolution single-leaf view</dd>
+      <dt><kbd>E</kbd></dt><dd>Toggle full-screen scribing workspace (Capture &amp; Pages)</dd>
       <dt><kbd>W</kbd></dt><dd>Auto straighten (deskew) leaf (Capture / Pages / Full view)</dd>
       <dt><kbd>K</kbd></dt><dd>Auto crop leaf (Capture / Pages)</dd>
       <dt><kbd>T</kbd></dt><dd>Flag torn page &amp; log note to Scan Log</dd>
@@ -1063,6 +1089,15 @@ const jp2Text = () => {
   return procTxt + jp2Txt;
 };
 
+function stageActionHtml() {
+  if (isOpen()) return `<button class="primary ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
+  if (item.state === 'ready_for_packaging') return `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button>`;
+  if (item.state === 'packaging_completed') return `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
+  if (item.state === 'upload_queued') return `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
+  if (item.state === 'under_correction') return `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
+  return '';
+}
+
 function steps() {
   const i = BOOK_STATES.indexOf(item.state);
   const progressAt = item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
@@ -1072,12 +1107,7 @@ function steps() {
     ['Review', 'Check, retype, retake'],
     ['Package', 'JP2, scandata, metadata'],
     ['Send to Repub', item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (item.repub_state || 'Queued') : 'Hand off the package']];
-  let action = '';
-  if (isOpen()) action = `<button class="primary ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
-  else if (item.state === 'ready_for_packaging') action = `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button>`;
-  else if (item.state === 'packaging_completed') action = `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
-  else if (item.state === 'upload_queued') action = `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
-  else if (item.state === 'under_correction') action = `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
+  const action = scribeFsActive() ? '' : stageActionHtml();
   return `<div class="steps" role="list">${list.map(([t, s], k) => {
     const n = k + 1, isNow = n === curStep, isDone = n < progressAt && !isNow;
     return `<button type="button" data-step-btn="${n}" class="step ${isDone ? 'done' : ''} ${isNow ? 'now' : ''}" role="listitem" ${isNow ? 'aria-current="step"' : ''}><b>${n < progressAt ? '✓' : n}</b><span>${t}<small>${s}</small></span></button>`;
@@ -1133,6 +1163,8 @@ function renderEdgeNotices() {
 }
 
 function render() {
+  const fsOn = syncScribeFullscreen();
+  const inScribeTabs = ['capture', 'pages'].includes(tab);
   const pkgReady = ['packaging_completed', 'upload_queued'].includes(item.state);
   const tabs = [['capture', 'Capture'], ['pages', `Pages <span class="num muted">${bookPageCount()}</span>`], ['details', 'Details'], ['output', `Output${pkgReady ? ' ✓' : ''}`]];
   const ms = item.metadata_suggestion || {}, er = item.effective_rights || {};
@@ -1152,9 +1184,11 @@ function render() {
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
       <div class="book-top"><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}<span class="ident muted">${esc(item.identifier)}</span></div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
+        ${fsOn ? `<span id="scribeFsStage" style="display:inline-flex;gap:6px;align-items:center">${stageActionHtml()}</span>` : ''}
+        ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS fullscreen' : 'OS fullscreen'}</span></button>` : ''}` : ''}
       </div>
     </div>
     ${steps()}
@@ -1456,7 +1490,7 @@ function captureTab() {
       <button class="sm ico" id="rawViewToggle" aria-pressed="${viewRaw}" title="Switch preview between processed image and untouched raw camera capture" style="${viewRaw ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('eye')}<span>${viewRaw ? 'Raw' : 'Processed'}</span></button>
       <button class="sm ico" id="bookCalibBtn" title="Quick book orientation &amp; scale calibration (Left / Right / Insert)">${ico('sliders')}<span>Calibrate</span></button>
       <span style="display:inline-flex;align-items:center;gap:6px">${ico('zoom')}${magSeg()}</span>
-      <span class="muted">Scroll to zoom · Z lens · F full · L laser</span>
+      <span class="muted tools-hint">Scroll to zoom · Z lens · F full · E screen · L laser</span>
       <span style="margin-left:auto" class="small muted">${esc(camSummary)}${parBadge}${me.role === 'admin' ? ' · <a href="#/station/cameras">Cameras</a>' : ''}</span>
     </div>
     ${captureStatusBarHtml()}
@@ -2247,6 +2281,16 @@ function bindBook() {
     const pre = $('.out-code'); if (!pre) return;
     try { await navigator.clipboard.writeText(pre.textContent || ''); say('Copied output document.'); }
     catch { say('Select text in viewer to copy.', true); }
+  };
+  if ($('#scribeFsBtn')) $('#scribeFsBtn').onclick = () => {
+    scribeFullscreen = !scribeFullscreen;
+    localStorage.scribeFullscreen = scribeFullscreen ? '1' : '0';
+    if (!scribeFullscreen && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    render();
+  };
+  if ($('#nativeFsBtn')) $('#nativeFsBtn').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    else document.documentElement.requestFullscreen?.().catch(() => {});
   };
   $$('[data-fullview]').forEach(b => b.onclick = e => { e.stopPropagation(); openFullView(+b.dataset.fullview); });
   if (mag === 'off') $$('.frame[data-n]').forEach(f => f.onclick = e => { if (!e.target.closest('button,.crop-overlay,.measure-overlay')) openFullView(+f.dataset.n); });
@@ -4409,7 +4453,7 @@ document.addEventListener('keydown', e => {
   }
   if (!item || busy || !location.hash.startsWith('#/book/') || (e.target.matches('button') && key === ' ')) return;
   if (e.shiftKey && key === 'Enter') {
-    const stageBtn = $('.stage button.primary') || $('.stage button');
+    const stageBtn = $('.stage button.primary, #scribeFsStage button.primary') || $('.stage button, #scribeFsStage button');
     if (stageBtn && !stageBtn.disabled) { e.preventDefault(); stageBtn.click(); }
     return;
   }
@@ -4428,6 +4472,12 @@ document.addEventListener('keydown', e => {
   else if ((key === 'l' || key === 'L') && tab !== 'details') { $('#laserToggle')?.click(); }
   else if ((key === 'm' || key === 'M') && reviewing()) { e.preventDefault(); openMetadataConfirmModal(); }
   else if ((key === 'f' || key === 'F') && tab !== 'details' && item.leaves.length) openFullView(sel !== null ? sel : item.leaves[0].leaf_number);
+  else if ((key === 'e' || key === 'E') && ['capture', 'pages'].includes(tab)) {
+    e.preventDefault();
+    scribeFullscreen = !scribeFullscreen;
+    localStorage.scribeFullscreen = scribeFullscreen ? '1' : '0';
+    render();
+  }
   else if ((key === 'r' || key === 'R') && sel !== null && canEditLeaves()) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
   else if ((key === 'v' || key === 'V') && sel !== null && canEditLeaves()) {
     const curLeaf = leafBy(sel);
