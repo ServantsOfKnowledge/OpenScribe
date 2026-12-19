@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import subprocess
 import sys
 import threading
@@ -25,7 +26,10 @@ def fetch_station_status(url: str, timeout: float = 2.5) -> dict:
     """Query ``/api/auth/status`` on a local or Docker OpenScribe station without auth."""
     target = url.rstrip("/") + "/api/auth/status"
     try:
-        with urllib.request.urlopen(target, timeout=timeout) as resp:
+        ctx = None
+        if target.startswith("https://127.0.0.1") or target.startswith("https://localhost"):
+            ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(target, timeout=timeout, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         st = data.get("station") or {}
         pt = data.get("portal") or {}

@@ -286,6 +286,13 @@ def main(argv: list[str]) -> None:
             sys.exit(__doc__)
         path = create_desktop_shortcut(rest[0] if rest else None, url=url, name=name, tray=tray, autostart=autostart)
         print(f"Created desktop launcher: {path}")
+        if path.suffix == ".desktop":
+            if autostart and not rest:
+                print(f"Autostart entry       : {Path.home() / '.config' / 'autostart' / path.name}")
+            cmd_hint = f"tray --url {url}" if (tray and url) else ("tray" if tray else (f"app --url {url}" if url else "app"))
+            print(f"Run from terminal     : python3 -m openscribe {cmd_hint}")
+            launcher_label = name.strip() or ("SOK OpenScribe Tray" if tray else "SOK OpenScribe")
+            print(f"Launch via desktop    : gtk-launch {path.stem} (or pick '{launcher_label}' in Applications)")
         return
 
     from . import auth
