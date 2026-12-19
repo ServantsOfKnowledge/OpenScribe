@@ -299,6 +299,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def handbook_page():
         return FileResponse(STATIC / "handbook.html")
 
+    @app.get("/handout")
+    def handout_page():
+        return FileResponse(STATIC / "handout.html")
+
     # ---- reference data for the UI -------------------------------------------
     @app.get("/api/config")
     def config(op: dict = Depends(current_agent)):

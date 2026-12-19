@@ -35,4 +35,4 @@ pytest                        # after: pip install -r requirements-dev.txt
 - **Linux USB Lock (`Error -53`):** Desktop `gvfs-gphoto2-volume-monitor` steals USB DSLRs before containers claim them. `scripts/install-station.sh` stops/masks it automatically and combines `docker-compose.yml` + `docker-compose.usb.yml`.
 - **Offline Remote Stations:** External ISBN lookups and Repub uploads stay flagged **Open · awaiting internet**, stage cleanly in `./scribe_books/`, and sync/catch up automatically when the Portal returns.
 
-Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscribe_handbook.md](docs/openscribe_handbook.md)
+Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscribe_handbook.md](docs/openscribe_handbook.md) · Station Feature Handout (PDF): [docs/SOK_OpenScribe_Handout.pdf](docs/SOK_OpenScribe_Handout.pdf)
