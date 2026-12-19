@@ -147,6 +147,11 @@ class ConfirmMetadataIn(BaseModel):
     dismiss: bool = False
 
 
+def _model_dict(model: BaseModel) -> dict:
+    """Serialize Pydantic v2 (.model_dump) or v1 (.dict) request models uniformly."""
+    return model.model_dump() if hasattr(model, "model_dump") else model.dict()
+
+
 def create_app(settings: Settings | None = None, station: Station | None = None) -> FastAPI:
     settings = settings or load_settings()
     station = station or Station(settings)
@@ -574,7 +579,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/station/laser")
     def set_laser(body: LaserUpdate, op: dict = Depends(current_agent)):
         try:
-            return {"laser_guide": station.update_laser_guide(body.model_dump(), actor=op)}
+            return {"laser_guide": station.update_laser_guide(_model_dict(body), actor=op)}
         except ValueError as exc:
             raise WorkflowError(str(exc), 422) from exc
 
@@ -628,7 +633,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.post("/api/items", status_code=201)
     def create_item(body: NewItem, op: dict = Depends(current_agent)):
-        data = body.model_dump()
+        data = _model_dict(body)
         data.pop("operator", None)  # the signed-in agent is the operator
         return station.create_item(identifier=data.pop("identifier"), title=data.pop("title"), actor=op, **data)
 

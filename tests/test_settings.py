@@ -307,6 +307,18 @@ def test_unhandled_server_error_returns_json_detail(tmp_path):
         assert "Server error (RuntimeError): simulated disk failure" in r.json()["detail"]
 
 
+def test_model_dict_supports_pydantic_v1_and_v2():
+    from openscribe.app import NewItem, _model_dict
+    m = NewItem(identifier="sok.v1.test", title="T")
+    assert _model_dict(m)["identifier"] == "sok.v1.test"
+
+    class V1Like:
+        def dict(self):
+            return {"identifier": "sok.v1.compat", "title": "V1"}
+
+    assert _model_dict(V1Like()) == {"identifier": "sok.v1.compat", "title": "V1"}
+
+
 def test_allowed_collection_sets_and_defaults(client):
     all_sets = client.get("/api/config").json()["all_collection_sets"]
     assert len(all_sets) >= 2

@@ -5245,6 +5245,8 @@ async function enter(agent) {
 })();
 
 let deferredInstall = null;
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+if ($('#installAppBtn') && !isStandalone) $('#installAppBtn').hidden = false;
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
@@ -5252,7 +5254,7 @@ window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   deferredInstall = e;
   const b = $('#installAppBtn');
-  if (b && !window.matchMedia('(display-mode: standalone)').matches) b.hidden = false;
+  if (b && !isStandalone) b.hidden = false;
 });
 window.addEventListener('appinstalled', () => {
   deferredInstall = null;
@@ -5260,11 +5262,31 @@ window.addEventListener('appinstalled', () => {
   if (b) b.hidden = true;
 });
 if ($('#installAppBtn')) $('#installAppBtn').onclick = async () => {
-  if (!deferredInstall) return;
-  deferredInstall.prompt();
-  await deferredInstall.userChoice.catch(() => {});
-  deferredInstall = null;
-  $('#installAppBtn').hidden = true;
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    const res = await deferredInstall.userChoice.catch(() => ({}));
+    if (res && res.outcome === 'accepted') $('#installAppBtn').hidden = true;
+    deferredInstall = null;
+    return;
+  }
+  const back = document.createElement('div');
+  back.className = 'modal-back';
+  const secureNote = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+    ? ''
+    : '<p class="small" style="color:var(--bad)"><b>Note:</b> One-click PWA install works over <code>http://127.0.0.1:8001</code>, <code>http://localhost:8001</code>, or HTTPS (<code>https://&lt;station-ip&gt;:8443</code>).</p>';
+  back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="max-width:460px">
+    <div class="modal-head"><h2>Install SOK OpenScribe</h2><button type="button" class="icon sm" id="instClose" aria-label="Close">${ico('close')}</button></div>
+    <p class="small">Install OpenScribe Station as a standalone desktop app:</p>
+    ${secureNote}
+    <ul class="small" style="display:grid;gap:6px;padding-left:18px;margin:8px 0 0">
+      <li><b>Chrome / Edge (Desktop):</b> Click the install icon in the address bar, or open menu <b>⋮ → Cast, save, and share → Install page as app</b>.</li>
+      <li><b>Safari (macOS):</b> Choose <b>File → Add to Dock…</b></li>
+      <li><b>Linux / macOS Native Launcher:</b> You can also install a desktop shortcut via <code>python -m openscribe install-desktop</code>.</li>
+    </ul>
+  </div>`;
+  document.body.appendChild(back);
+  back.onclick = e => { if (e.target === back) back.remove(); };
+  $('#instClose', back).onclick = () => back.remove();
 };
 </script>
 </body>
