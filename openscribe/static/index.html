@@ -159,14 +159,17 @@ figure{margin:0}
 .frame.nomag{cursor:default}
 .frame img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none;transform-origin:center center}
 .frame-stage{position:absolute;top:26px;left:30px;right:0;bottom:0;overflow:hidden}
+.frame.norulers .frame-stage{inset:0}
+.frame.norulers .frame-expand{top:8px}
 .frame-corner{position:absolute;top:0;left:0;width:30px;height:26px;background:#e2e2e0;border-right:1px solid #c9c9c6;border-bottom:1px solid #c9c9c6;z-index:2;font-size:8px;line-height:1.1;font-weight:600;display:grid;place-items:center;color:var(--ink);user-select:none;cursor:pointer;padding:0;border-top:0;border-left:0;border-radius:0;text-align:center}
 .frame-corner:hover{background:#d8d8d4}
 .scale-x{position:absolute;top:0;left:30px;width:calc(100% - 30px);height:26px;background:#eeeeec;border-bottom:1px solid #c9c9c6;z-index:2;pointer-events:none;display:block}
 .scale-y{position:absolute;top:26px;left:0;width:30px;height:calc(100% - 26px);background:#eeeeec;border-right:1px solid #c9c9c6;z-index:2;pointer-events:none;display:block}
-.archival-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 8px;margin-top:4px;background:#f7f7f5;border:1px solid var(--line);border-radius:6px;font-size:11.5px;color:var(--ink)}
-.archival-bar canvas.arch-scale{height:30px;flex:1 1 170px;min-width:140px;display:block}
-.arch-meta{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--text)}
+.archival-bar{display:flex;align-items:center;gap:6px 8px;flex-wrap:nowrap;padding:3px 6px;margin-top:3px;background:#f7f7f5;border:1px solid var(--line);border-radius:6px;font-size:11px;color:var(--ink);overflow:hidden}
+.archival-bar canvas.arch-scale{height:18px;flex:1 1 80px;min-width:60px;max-width:160px;display:block}
+.arch-meta{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;white-space:nowrap;color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis}
 .arch-meta b{color:var(--ink)}
+.archival-bar button{flex:0 0 auto;margin-left:auto;padding:2px 7px;font-size:11px}
 .card-strip{display:inline-flex;align-items:center;gap:5px;padding:3px 5px;background:#1d1d1d;border-radius:4px}
 .card-grid{display:grid;grid-template-columns:repeat(12,6px);grid-template-rows:repeat(2,6px);gap:1px}
 .card-grid i{display:block;width:6px;height:6px;border-radius:1px}
@@ -228,7 +231,7 @@ figure.attn{outline:2px solid #c0392b;outline-offset:2px;border-radius:10px;back
 .fv-stage.dragging{cursor:grabbing}
 .fv-stage img{position:absolute;top:0;left:0;transform-origin:0 0;max-width:none;max-height:none;user-select:none;-webkit-user-drag:none}
 .fv-status{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:rgba(255,255,255,.75);font-size:14px}
-figcaption{padding:6px 2px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+figcaption{padding:3px 2px;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 figcaption span:first-child{color:var(--ink);font-weight:500}
 figcaption .cap-r{display:inline-flex;align-items:center;gap:6px}
 .cap-del{padding:2px 6px;border-radius:5px;border:1px solid transparent;background:none;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-size:12px}
@@ -310,12 +313,12 @@ table.pages td select{padding:4px 7px;font-size:13px}
   .station > div{height:100%;overflow:auto;padding-right:4px}
   .book-shell{flex:1;min-height:0;display:flex;flex-direction:column}
   .book-head,.steps{flex:0 0 auto;margin-bottom:6px}
-  .cap-wrap{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+  .cap-wrap{flex:1;min-height:0;display:flex;flex-direction:column;gap:5px;overflow-y:auto;padding-right:2px}
   .tools,.crop-activity,.controls,.strip,.legend{flex:0 0 auto;margin:0}
-  .viewers{flex:1 1 0%;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:minmax(0,1fr);gap:14px}
-  .viewers.one{grid-template-columns:minmax(0,680px);justify-content:center}
-  .viewers figure{height:100%;min-height:0;display:flex;flex-direction:column}
-  .frame{flex:1 1 0%;min-height:0;width:100%;aspect-ratio:auto}
+  .viewers{flex:1 0 auto;min-height:380px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
+  .viewers.one{grid-template-columns:minmax(0,720px);justify-content:center}
+  .viewers figure{min-height:0;display:flex;flex-direction:column}
+  .frame{flex:1 1 auto;min-height:380px;width:100%;aspect-ratio:auto}
 }
 .details{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
 .output-wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:stretch}
@@ -548,7 +551,7 @@ async function api(method, url, body) {
   }
   return data;
 }
-let edgeCollapsed = false, edgeToastTimer = null, edgeToastAction = null, lastCheckSig = '';
+let edgeCollapsed = true, edgeToastTimer = null, edgeToastAction = null, lastCheckSig = '';
 const calibProfileFor = m => (m === 'folio' ? 'folio' : 'book');
 const stationCalib = m => (cfg && cfg.calibration && cfg.calibration[calibProfileFor(m)]) || null;
 function renderCalibBtn() {
@@ -1042,7 +1045,7 @@ function renderEdgeNotices() {
   const stack = $('#edge-stack'); if (!stack) return;
   const chk = bookCheckState();
   const sig = chk.title + '|' + chk.html;
-  if (chk.count && sig !== lastCheckSig) edgeCollapsed = false;
+  if (chk.count && sig !== lastCheckSig && tab !== 'capture') edgeCollapsed = false;
   lastCheckSig = sig;
   const sev = chk.errors.length ? 'err' : chk.warnings.length ? 'warn' : '';
   let out = '';
@@ -1109,10 +1112,10 @@ function frame(l, opts = {}) {
   const measuring = measureTarget && measureTarget.leaf === l.leaf_number;
   const imgStyle = opts.skew ? `style="transform:rotate(${skewDraft}deg)"` : '';
   const u = scaleUnit();
-  return `<div class="frame ${mag === 'off' || interactive || measuring ? 'nomag' : ''}" data-full="${fullUrl(l)}" data-n="${l.leaf_number}" data-pw="${l.width || 0}" data-ph="${l.height || 0}">
-    <button type="button" class="frame-corner" data-calib-open="${l.leaf_number}" title="Dual archival scales: inches (outer band) &amp; cm/mm (inner edge) — click to calibrate" aria-label="Calibrate scales">in<br>cm</button>
+  return `<div class="frame ${mag === 'off' || interactive || measuring ? 'nomag' : ''} ${showArchScale ? '' : 'norulers'}" data-full="${fullUrl(l)}" data-n="${l.leaf_number}" data-pw="${l.width || 0}" data-ph="${l.height || 0}">
+    ${showArchScale ? `<button type="button" class="frame-corner" data-calib-open="${l.leaf_number}" title="Dual archival scales: inches (outer band) &amp; cm/mm (inner edge) — click to calibrate" aria-label="Calibrate scales">in<br>cm</button>
     <canvas class="scale-x" aria-hidden="true"></canvas>
-    <canvas class="scale-y" aria-hidden="true"></canvas>
+    <canvas class="scale-y" aria-hidden="true"></canvas>` : ''}
     <div class="frame-stage">
       <img alt="Leaf ${l.leaf_number}, ${esc(l.side)} camera" src="${previewUrl(l)}" draggable="false" ${imgStyle}>
       ${showAlignGrid ? `<div class="align-overlay" aria-hidden="true"><div class="al-h" style="top:25%"></div><div class="al-h mid" style="top:50%"></div><div class="al-h" style="top:75%"></div><div class="al-v" style="left:50%"></div></div>` : ''}
@@ -1241,47 +1244,43 @@ function conditionPillsHtml(targetLeaf, {showLogBtn = false} = {}) {
     ${showLogBtn ? `<button type="button" class="sm ico" id="toggleScanLogBtn" aria-pressed="${scanLogOpen}">${ico('note')}<span>Scan Log${noteCount ? ` (${noteCount})` : ''}</span></button>` : ''}
   </div>`;
 }
-function alignmentSeqHudHtml() {
+function captureStatusBarHtml() {
   if (!item || !item.leaves.length) return '';
   const al = item.alignment || {status: 'idle', max_abs_skew: 0, streak: 0, tilted_leaves: [], hint: 'Waiting for first spread'};
   const pc = item.pagination_check || {status: 'unobserved', observed_count: 0, gaps: [], last_observed: null};
   const alCls = al.status === 'tilted' ? 'warn' : al.status === 'straight' ? 'ok' : 'idle';
   const alLabel = al.status === 'tilted'
-    ? `Book tilted · ${Math.abs(al.latest_skew || al.max_abs_skew).toFixed(1)}°${al.streak >= 2 ? ` (${al.streak} in a row)` : ''}`
-    : al.status === 'straight' ? `Aligned · max ${al.max_abs_skew.toFixed(1)}°` : 'Alignment: ready';
+    ? `Tilted · ${Math.abs(al.latest_skew || al.max_abs_skew).toFixed(1)}°${al.streak >= 2 ? ` (×${al.streak})` : ''}`
+    : al.status === 'straight' ? `Aligned · ${al.max_abs_skew.toFixed(1)}°` : 'Alignment: ready';
   const gaps = pc.gaps || [];
-  let pcCls = 'idle', pcLabel = 'Page #s: observing…';
+  let pcCls = 'idle', pcLabel = 'Page #s: …';
   if (gaps.length) {
     pcCls = 'bad';
-    pcLabel = `Missing/out-of-order: ${gaps[0].missing_hint ? `p. ${gaps[0].missing_hint}` : gaps[0].kind.replace(/_/g, ' ')}`;
+    pcLabel = `Missing p. ${gaps[0].missing_hint || '?'}`;
   } else if (pc.observed_count > 0) {
     const obs = pc.observed || [];
-    const tail = obs.slice(-2).map(o => `p. ${o.printed_page}`).join(' → ');
+    const tail = obs.slice(-2).map(o => `p.${o.printed_page}`).join('→');
     pcCls = 'ok';
-    pcLabel = `Pages: ${tail} (${pc.observed_count} observed)`;
+    pcLabel = `${tail} (${pc.observed_count})`;
   }
-  const hud = `<div class="hud-row">
-    <span id="alignHud" class="hud-pill ${alCls}" title="${esc(al.hint || '')}">${esc(alLabel)}</span>
-    ${al.status === 'tilted' && canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Deskew L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
-    <span id="pageSeqHud" class="hud-pill ${pcCls}" title="Observed printed page sequence from top/bottom page margins">${esc(pcLabel)}</span>
-    ${item.leaves.length ? `<button type="button" class="sm" id="checkPageBtn" ${busy ? 'disabled' : ''} title="Scan header/footer margins to verify printed page sequence">Check page #s</button>` : ''}
-  </div>`;
-  const tiltBar = al.status === 'tilted' ? `<div class="tilt-bar" role="status">
-    <span><b>Straightness hint (uninterrupted):</b> ${esc(al.hint)}</span>
-    ${canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Auto straighten L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
-  </div>` : '';
+  const flagged = item.leaves.filter(x => leafIssues(x).length > 0);
+  const ms = item.metadata_suggestion || {};
+  const er = item.effective_rights || {};
+  const pendCount = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
+  const hasTech = item.leaves.some(x => x.page_type === 'Technical');
+  const needRights = !er.decided && (hasTech || pendCount > 0 || (ms.proposals && Object.keys(ms.proposals).length > 0));
   const mode = bookMode();
-  const gapBar = gaps.length ? `<div class="gap-bar" role="status">
-    <div style="display:grid;gap:4px">
-      <b>Page sequence alert — check for skipped turn:</b>
-      ${gaps.map(g => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <span>${esc(g.message)}</span>
-        ${isOpen() && g.after_leaf !== undefined ? `<button type="button" class="sm primary" data-insert-gap="${g.after_leaf}" ${busy ? 'disabled' : ''}>${mode === 'folio' ? `Insert page after L${g.after_leaf}` : `Insert spread after L${g.after_leaf}`}</button>` : ''}
-        <button type="button" class="sm" data-set-pnum="${g.before_leaf}" ${busy ? 'disabled' : ''}>Fix L${g.before_leaf} #</button>
-      </div>`).join('')}
-    </div>
-  </div>` : '';
-  return hud + tiltBar + gapBar;
+  const g0 = gaps[0];
+  return `<div class="hud-row">
+    <span id="alignHud" class="hud-pill ${alCls}" title="${esc(al.hint || '')}">${esc(alLabel)}</span>
+    ${al.status === 'tilted' && canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Straighten L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
+    <span id="pageSeqHud" class="hud-pill ${pcCls}" title="${gaps.length ? esc(gaps[0].message) : 'Observed printed page sequence'}">${esc(pcLabel)}</span>
+    ${g0 && isOpen() && g0.after_leaf !== undefined ? `<button type="button" class="sm primary" data-insert-gap="${g0.after_leaf}" ${busy ? 'disabled' : ''}>${mode === 'folio' ? `Insert after L${g0.after_leaf}` : `Insert spread after L${g0.after_leaf}`}</button>` : ''}
+    ${g0 ? `<button type="button" class="sm" data-set-pnum="${g0.before_leaf}" ${busy ? 'disabled' : ''}>Fix L${g0.before_leaf} #</button>` : ''}
+    <button type="button" class="sm" id="checkPageBtn" ${busy ? 'disabled' : ''} title="Scan margins to verify page sequence">Check #s</button>
+    ${flagged.length ? `<button type="button" class="hud-pill warn" data-jump-leaf="${flagged[0].leaf_number}" title="${esc(flagged.slice(0, 4).map(x => leafPlaceLabel(x)).join(', '))} — click to jump to first flagged leaf" style="cursor:pointer">⚠ ${flagged.length} QA check${flagged.length === 1 ? '' : 's'}</button>` : ''}
+    ${item.metadata_extracting ? '<span class="hud-pill idle">OCR metadata…</span>' : ((pendCount > 0 || needRights) && reviewing() ? `<button type="button" class="sm primary" id="reviewMetaBtn">${needRights ? 'Review Technical &amp; Rights' : `Review metadata (${pendCount})`}</button>` : '')}
+  </div>`;
 }
 function tile(l) {
   const card = l.page_type === 'Color Card';
@@ -1316,7 +1315,7 @@ function captureTab() {
       const hasAttn = leafIssues(x).length > 0;
       const m = smap.get(x.leaf_number) || {spread: null};
       const spreadTag = m.spread ? `Spread ${m.spread} · ${SIDE[x.side]}` : SIDE[x.side];
-      return `<figure class="${hasAttn ? 'attn' : ''}">${frame(x, {skew: isActive, crop: x.leaf_number === sel})}${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${['Normal', 'Index'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to correct or clear">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number}">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="Select leaf ${x.leaf_number} for skew/crop adjustments" style="${sel === x.leaf_number ? 'color:var(--ink);font-weight:600;text-decoration:underline' : ''}">leaf ${x.leaf_number}, ${esc(x.page_type)}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption>${leafAttentionBanner(x)}</figure>`;
+      return `<figure class="${hasAttn ? 'attn' : ''}">${frame(x, {skew: isActive, crop: x.leaf_number === sel})}${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${['Normal', 'Index'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to correct or clear">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number}">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="Select leaf ${x.leaf_number} for skew/crop adjustments" style="${sel === x.leaf_number ? 'color:var(--ink);font-weight:600;text-decoration:underline' : ''}">leaf ${x.leaf_number}, ${esc(x.page_type)}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption></figure>`;
     }).join('')}</div>`
     : `<div class="viewers ${mode === 'folio' ? 'one' : ''}"><p class="none">${mode === 'folio' ? 'Nothing shot yet. Shoot the first folio / Color Card with the Folio camera.' : 'Nothing shot yet. The first spread is the color card on the left and the cover on the right; they are typed automatically.'}</p></div>`;
   const curTail = displayLeaves.length ? Math.max(...displayLeaves.map(x => x.leaf_number)) : -1;
@@ -1372,8 +1371,7 @@ function captureTab() {
       <span class="muted">Scroll to zoom · Z lens · F full · L laser</span>
       <span style="margin-left:auto" class="small muted">${esc(camSummary)}${parBadge}${me.role === 'admin' ? ' · <a href="#/station/cameras">Cameras</a>' : ''}</span>
     </div>
-    ${bookAttentionStrip()}
-    ${alignmentSeqHudHtml()}
+    ${captureStatusBarHtml()}
     ${actHtml}
     ${viewers}
     <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (leaves.length ? inspector(leaves[0], {quick: true}) : '')}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
@@ -1403,7 +1401,7 @@ function inspector(l, opts = {}) {
     </span>
     ${cropDraft && sel === l.leaf_number
       ? `<button type="button" class="sm ico primary" id="cropApply" ${busy ? 'disabled' : ''}>${ico('check')}<span>Apply crop</span></button><button type="button" class="sm ico" id="cropCancel">${ico('close')}<span>Cancel</span></button>`
-      : `<button type="button" class="sm ico" id="cropToggle" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Crop box on leaf ${l.leaf_number} (X)">${ico('crop')}<span>Crop</span></button>`}
+      : `<button type="button" class="sm ico" id="cropToggle" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Crop box on leaf ${l.leaf_number} (X)">${ico('crop')}<span>Crop</span></button><button type="button" class="sm ico" data-leaf-proc="auto_crop" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Auto-crop page borders 1:1 (preserves raw)">${ico('autoCrop')}<span>Auto-crop leaf</span></button>`}
     ${l.has_original ? `<button type="button" class="sm ico" data-leaf-proc="reset" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Restore untouched raw capture">${ico('undo')}<span>Raw</span></button>` : ''}` : ''}
     ${delOk && !opts.quick ? `<button class="icon danger" id="delLeaf" data-del-one="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only leaf ${l.leaf_number} (${esc(SIDE[l.side])}) (Del)" aria-label="Delete leaf ${l.leaf_number}">${ico('trash')}</button>${isPair ? `<button class="sm ico danger" id="delSpread" data-del-spread="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Delete entire spread (leaves ${sm.pair[0]} and ${sm.pair[1]}) (Shift+Del)" aria-label="Delete spread">${ico('trash')}<span>Spread</span></button>` : ''}` : ''}
     ${note ? `<span class="small" style="color:var(--bad)"><b>Correction:</b> ${esc(note)}</span>` : ''}

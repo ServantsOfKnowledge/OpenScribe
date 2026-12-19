@@ -342,16 +342,32 @@ class Station:
         if page_type in ("Normal", "Title", "Technical", "Index") and clipped_white > 0.28:
             notes.append({"code": "overexposed", "severity": "warn", "source": "system",
                           "note": f"Overexposed / blown highlights ({int(clipped_white * 100)}% clipped white — lower exposure or dim lamps)", "ts": now})
-        # Light-source uniformity & specular hotspot checks on central page area
-        sh, sw = small_gray.shape
-        iy0, iy1 = int(sh * 0.15), int(sh * 0.85)
-        ix0, ix1 = int(sw * 0.15), int(sw * 0.85)
-        core = small_gray[iy0:iy1, ix0:ix1] if (iy1 > iy0 + 20 and ix1 > ix0 + 20) else small_gray
+        # Light-source uniformity & specular hotspot checks on the actual page area (not dark cradle cloth)
+        light_gray = small_gray
+        p20_img = float(np.percentile(small_gray, 20))
+        if page_type != "Color Card" and p20_img <= 60.0 and not any("cropped" in a for a in (auto_actions or [])):
+            page_box = self._detect_crop(work)
+            if page_box is not None:
+                px0, py0, px1, py1 = page_box
+                sx, sy = small_gray.shape[1] / max(1, w), small_gray.shape[0] / max(1, h)
+                bx0, by0 = max(0, int(px0 * sx)), max(0, int(py0 * sy))
+                bx1, by1 = min(small_gray.shape[1], int(px1 * sx)), min(small_gray.shape[0], int(py1 * sy))
+                if bx1 - bx0 >= 40 and by1 - by0 >= 40:
+                    light_gray = small_gray[by0:by1, bx0:bx1]
+        mean_luma = round(float(np.mean(light_gray)), 1)
+        sh, sw = light_gray.shape
+        iy0, iy1 = int(sh * 0.12), int(sh * 0.88)
+        ix0, ix1 = int(sw * 0.12), int(sw * 0.88)
+        core = light_gray[iy0:iy1, ix0:ix1] if (iy1 > iy0 + 20 and ix1 > ix0 + 20) else light_gray
         ch, cw = core.shape
         if page_type in ("Normal", "Title", "Technical", "Index", "Cover") and ch >= 20 and cw >= 20 and std_luma >= 8.0:
             core_mean = float(np.mean(core))
-            lr_diff = abs(float(np.mean(core[:, :cw // 2])) - float(np.mean(core[:, cw // 2:])))
-            tb_diff = abs(float(np.mean(core[:ch // 2, :])) - float(np.mean(core[ch // 2:, :])))
+            # If borders are mostly dark cradle cloth around a smaller page, compare lit page regions (>= 45)
+            def _half_mean(arr):
+                lit = arr[arr >= 45]
+                return float(np.mean(lit)) if lit.size >= max(25, arr.size // 6) else float(np.mean(arr))
+            lr_diff = abs(_half_mean(core[:, :cw // 2]) - _half_mean(core[:, cw // 2:]))
+            tb_diff = abs(_half_mean(core[:ch // 2, :]) - _half_mean(core[ch // 2:, :]))
             if core_mean >= 40.0 and (lr_diff >= 34.0 or tb_diff >= 38.0):
                 notes.append({
                     "code": "uneven_lighting",
@@ -1166,6 +1182,7 @@ class Station:
             self._event(item, f"spread_inserted_at_{insert_at}", actor)
         if len(added) == 2 and not first:
             self._check_spread_lamp_balance(item, added[0], added[1])
+        self._maybe_auto_size(identifier, actor=actor)
         return added
 
     def shoot_insert(self, identifier: str, actor: dict | None = None, *, after_leaf: int | None = None) -> dict:
@@ -1201,6 +1218,8 @@ class Station:
         added = self._add_leaf(item, insert_at, "insert", shot, "Color Card" if first_card else "Normal", actor)
         if inserting:
             self._event(item, f"insert_inserted_at_{insert_at}", actor)
+        if added.get("page_type") != "Color Card":
+            self._maybe_auto_size(identifier, actor=actor)
         return added
 
     def insert_capture(
@@ -1686,6 +1705,8 @@ class Station:
                                mean_luma=mean_luma, skew_angle=skew_angle,
                                qa_notes=json.dumps(qa_notes), width=width, height=height)
         self._event(item, f"leaf_{action}", actor)
+        if action in ("auto_crop", "auto_all", "auto_crop_laser", "crop"):
+            self._maybe_auto_size(identifier, actor=actor)
         return {"changed": True, "angle_applied": applied_angle,
                 "detail": f"Leaf {leaf_number}: " + ", ".join(detail_parts),
                 "item": self.get_item(identifier)}
@@ -1768,7 +1789,7 @@ class Station:
 
     @staticmethod
     def _detect_crop(work) -> list[int] | None:
-        """Detect page content box [minx, miny, maxx, maxy], trimming unwanted dark/shadow borders."""
+        """Detect page content box [minx, miny, maxx, maxy], trimming unwanted dark platen & outer rails."""
         import numpy as np
         cv2 = processor.cv2
         gray = cv2.GaussianBlur(cv2.cvtColor(work, cv2.COLOR_BGR2GRAY), (5, 5), 0)
@@ -1776,6 +1797,7 @@ class Station:
         if h < 40 or w < 40:
             return None
 
+        p20, p88 = float(np.percentile(gray, 20)), float(np.percentile(gray, 88))
         center = gray[h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4]
         center_med = float(np.median(center))
         strip_y, strip_x = max(2, h // 40), max(2, w // 40)
@@ -1787,7 +1809,16 @@ class Station:
         ])
         edge_med = float(np.median(border))
 
-        if abs(center_med - edge_med) >= 18.0:
+        if p20 <= 60.0 and (p88 - p20) >= 35.0:
+            # Bright/cream page over dark cradle platen: never invert to grab dark velvet, even if shifted off-center.
+            otsu_t, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            thresh = min(float(otsu_t), max(p20 + 24.0, p20 + 0.42 * (p88 - p20)))
+            mask = (gray >= thresh).astype(np.uint8) * 255
+        elif edge_med >= 150.0 and center_med <= edge_med - 20.0:
+            # Dark book cover centered on a bright surface.
+            thresh = max(center_med + 14.0, edge_med - 0.42 * (edge_med - center_med))
+            mask = (gray <= thresh).astype(np.uint8) * 255
+        elif abs(center_med - edge_med) >= 18.0:
             if center_med > edge_med:
                 thresh = min(center_med - 14.0, edge_med + 0.42 * (center_med - edge_med))
                 mask = (gray >= thresh).astype(np.uint8) * 255
@@ -1800,30 +1831,50 @@ class Station:
                 mask = cv2.bitwise_not(mask)
 
         k_open = max(3, min(w, h) // 120) | 1
-        k_close = max(5, min(w, h) // 55) | 1
+        k_close = max(5, min(w, h) // 45) | 1
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k_open, k_open), np.uint8))
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k_close, k_close), np.uint8))
 
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        best_score = -1.0
+        best_rect = None
+        for c in contours:
+            area = float(cv2.contourArea(c))
+            if not (0.04 * w * h <= area <= 0.99 * w * h):
+                continue
+            x, y, bw, bh = cv2.boundingRect(c)
+            if bw < 20 or bh < 20:
+                continue
+            # Ignore narrow bright cradle rails hugging only the outer top/bottom/side edges
+            if (bw > 0.85 * w and bh < 0.16 * h) or (bh > 0.85 * h and bw < 0.12 * w):
+                continue
+            solidity = area / max(1.0, float(bw * bh))
+            if solidity < 0.38:
+                continue
+            cx, cy = x + bw * 0.5, y + bh * 0.5
+            edge_hug = (cy < 0.08 * h or cy > 0.92 * h)
+            score = area * (0.5 + 0.5 * solidity) * (0.35 if edge_hug else 1.0)
+            if score > best_score:
+                best_score = score
+                best_rect = (x, y, bw, bh)
+
         box = None
-        if contours:
-            largest = max(contours, key=cv2.contourArea)
-            area = cv2.contourArea(largest)
-            if 0.08 * w * h <= area <= 0.99 * w * h:
-                x, y, bw, bh = cv2.boundingRect(largest)
-                sub = (mask[y : y + bh, x : x + bw] > 0)
-                row_cov = sub.mean(axis=1)
-                col_cov = sub.mean(axis=0)
-                ys = np.where(row_cov >= 0.40)[0]
-                xs = np.where(col_cov >= 0.40)[0]
-                if len(xs) and len(ys):
-                    minx, maxx = x + int(xs[0]), x + int(xs[-1]) + 1
-                    miny, maxy = y + int(ys[0]), y + int(ys[-1]) + 1
-                    # Slight inward trim (2-4 px) so dark edge halos never leak into the cropped page
-                    inset = min(5, max(2, int(min(w, h) * 0.002)))
-                    minx, miny = min(w - 1, minx + inset), min(h - 1, miny + inset)
-                    maxx, maxy = max(minx + 1, maxx - inset), max(miny + 1, maxy - inset)
-                    box = [minx, miny, maxx, maxy]
+        if best_rect is not None:
+            x, y, bw, bh = best_rect
+            sub = (mask[y : y + bh, x : x + bw] > 0)
+            row_cov = sub.mean(axis=1)
+            col_cov = sub.mean(axis=0)
+            ys = np.where(row_cov >= 0.42)[0]
+            xs = np.where(col_cov >= 0.42)[0]
+            if len(xs) and len(ys):
+                minx, maxx = x + int(xs[0]), x + int(xs[-1]) + 1
+                miny, maxy = y + int(ys[0]), y + int(ys[-1]) + 1
+                # Slight inward trim (2-5 px) so dark edge halos never leak into the cropped page
+                inset = min(5, max(2, int(min(w, h) * 0.002)))
+                minx, miny = min(w - 1, minx + inset), min(h - 1, miny + inset)
+                maxx, maxy = max(minx + 1, maxx - inset), max(miny + 1, maxy - inset)
+                box = [minx, miny, maxx, maxy]
+        return box
 
         # Also trim any dark near-black borders (e.g. uneven lighting or unlit desk edge)
         if box is None:
@@ -2330,9 +2381,19 @@ class Station:
             self._event(item, "cameras_optimized", actor)
         return res
 
+    def _maybe_auto_size(self, identifier: str, *, actor: dict | None = None) -> None:
+        """Auto-detect physical book dimensions from captured pages unless manually overridden."""
+        try:
+            cur = self._item(identifier)
+            if cur.get("book_size_source") == "manual":
+                return
+            self.detect_book_size(identifier, _silent=True, min_mm=50.0, actor=actor)
+        except Exception:
+            pass
+
     def detect_book_size(self, identifier: str, *, width_mm: float | None = None,
                          height_mm: float | None = None, _silent: bool = False,
-                         actor: dict | None = None) -> dict:
+                         min_mm: float = 0.0, actor: dict | None = None) -> dict:
         """Detect physical book dimensions (mm / cm / in) using calibrated PPI and page edges, or save manual override."""
         item = self._item(identifier)
         if width_mm is not None or height_mm is not None:
@@ -2391,6 +2452,8 @@ class Station:
 
         med_w = round(float(statistics.median(ws_mm)), 1)
         med_h = round(float(statistics.median(hs_mm)), 1)
+        if min_mm > 0 and (med_w < min_mm or med_h < min_mm):
+            return {"item": item, "size": None}
         src_kind = "calibrated" if float(item.get("scale_ppi") or 0) > 0 else "ppi"
         self.store.set_book_size(item["id"], med_w, med_h, source=src_kind)
         updated = self.get_item(identifier)

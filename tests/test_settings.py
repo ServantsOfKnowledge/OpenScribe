@@ -328,6 +328,29 @@ def test_jp2_detection_initializes_pillow():
     assert out.strip() == "OK"
 
 
+def test_qa_light_check_ignores_dark_cradle_margins(tmp_path):
+    from PIL import Image, ImageDraw
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    import numpy as np
+    st = Station(Settings(data_dir=tmp_path / "qa-light", jp2_workers=1))
+    # Simulate an uncropped black platen (velvet ~20) with a bright top edge rail & small shifted book page (like Left L20)
+    im = Image.new("RGB", (800, 1200), (20, 20, 20))
+    draw = ImageDraw.Draw(im)
+    draw.rectangle([0, 0, 800, 35], fill=(210, 210, 210))  # bright outer cradle bar at top
+    draw.rectangle([380, 280, 680, 760], fill=(220, 220, 215))  # shifted small digest page
+    p = tmp_path / "shifted.jpg"
+    im.save(p, format="JPEG", quality=92)
+    bgr = np.array(im)[:, :, ::-1].copy()
+    box = st._detect_crop(bgr)
+    assert box is not None
+    assert 350 <= box[0] <= 410 and 260 <= box[1] <= 310
+    assert 650 <= box[2] <= 700 and 730 <= box[3] <= 780
+    notes, mean_luma, _ = st._evaluate_leaf_qa(p, 0, "Normal", 200.0, auto_actions=[])
+    assert mean_luma >= 180.0
+    assert not any(n["code"] == "uneven_lighting" for n in notes)
+
+
 def test_allowed_collection_sets_and_defaults(client):
     all_sets = client.get("/api/config").json()["all_collection_sets"]
     assert len(all_sets) >= 2
