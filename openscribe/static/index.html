@@ -469,6 +469,7 @@ tr.inactive td{color:#9a9a98}
   <span class="spacer"></span>
   <a class="cams" id="cams" href="#/station/cameras" title="Camera status" aria-live="polite"></a>
   <button type="button" class="calib-pill" id="rigCalibBtn" title="Calibrate rig orientation, scale &amp; camera settings for Book or Folio mode" hidden style="margin-left:8px"></button>
+  <a class="calib-pill" id="pkgJobsBtn" hidden style="margin-left:6px;text-decoration:none"></a>
   <a class="portal-ind" id="portalind" href="#/station/portal" hidden></a>
   <button type="button" class="sm ico" id="installAppBtn" title="Install SOK OpenScribe as a standalone desktop app" hidden style="margin-left:8px"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Install app</span></button>
   <button type="button" class="icon sm" id="helpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" style="margin-left:10px" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></button>
@@ -624,6 +625,63 @@ function renderCams(status) {
   }).join('');
   renderCalibBtn();
   renderPortal();
+  renderPkgJobs();
+}
+let pkgJobTimer = null, knownRunningPkg = new Set();
+function pkgBadgeData() {
+  const pj = (cfg && cfg.package_jobs) || {};
+  const running = Array.isArray(pj.running) ? pj.running : [];
+  const recent = Array.isArray(pj.recent) ? pj.recent : [];
+  return {running, recent};
+}
+function schedulePkgPoll() {
+  const {running} = pkgBadgeData();
+  if (!running.length) {
+    if (pkgJobTimer) { clearInterval(pkgJobTimer); pkgJobTimer = null; }
+    return;
+  }
+  if (!pkgJobTimer) {
+    pkgJobTimer = setInterval(() => { if (me && !document.hidden) pollPkgJobs(); }, 2500);
+  }
+}
+async function pollPkgJobs(silent = false) {
+  if (!me || !cfg) return;
+  try {
+    const prevRunning = new Set(knownRunningPkg);
+    const pj = await api('GET', '/api/package-jobs');
+    cfg.package_jobs = pj;
+    renderPkgJobs(pj);
+    const stillRunning = new Set((pj.running || []).map(j => j.identifier));
+    const finished = (pj.recent || []).filter(j => prevRunning.has(j.identifier) && !stillRunning.has(j.identifier));
+    if (!silent && finished.length) {
+      const top = finished[0];
+      const msgText = top.state === 'error'
+        ? `Background packaging failed for ${top.identifier}: ${top.error || top.detail}`
+        : `${top.identifier}: ${top.detail || 'Background packaging finished'}`;
+      if (!item || item.identifier !== top.identifier) {
+        say(msgText, top.state === 'error', {label: 'Open book', onClick: () => { location.hash = '#/book/' + encodeURIComponent(top.identifier) + '/output'; }});
+      }
+      if (!item && location.hash.replace(/^#\/?/, '') === '') showBooks();
+    }
+  } catch (e) {}
+}
+function renderPkgJobs(pj = null) {
+  if (pj && cfg) cfg.package_jobs = pj;
+  const {running} = pkgBadgeData();
+  knownRunningPkg = new Set(running.map(j => j.identifier));
+  const applyBadge = el => {
+    if (!el) return;
+    if (!running.length) { el.hidden = true; return; }
+    const top = running[0];
+    const phase = top.phase === 'ocr_pdf' ? 'OCR/PDF' : top.phase === 'pushing' ? 'Repub' : 'Packaging';
+    el.hidden = false;
+    el.href = '#/book/' + encodeURIComponent(top.identifier) + '/output';
+    el.title = running.map(j => `${j.identifier}: ${j.detail || j.phase || 'Packaging…'}`).join('\n');
+    el.innerHTML = `<i class="dot" style="background:var(--ink)"></i>Bg ${esc(phase)}: <b class="num">${running.length}</b>`;
+  };
+  applyBadge($('#pkgJobsBtn'));
+  applyBadge($('#fsPkgJobsBtn'));
+  schedulePkgPoll();
 }
 function renderPortal(p) {
   if (p) cfg.portal = p;
@@ -694,7 +752,7 @@ function openShortcuts() {
     </dl>
     <div class="kbd-group">Capture &amp; Pages</div>
     <dl class="kbd-list">
-      <dt><kbd>Space</kbd></dt><dd>Shoot spread</dd>
+      <dt><kbd>Space</kbd> / <kbd>F13</kbd></dt><dd>Shoot spread (or USB foot pedal)</dd>
       <dt><kbd>I</kbd></dt><dd>Shoot insert</dd>
       <dt><kbd>R</kbd></dt><dd>Retake selected leaf</dd>
       <dt><kbd>V</kbd></dt><dd>Rotate selected leaf +90°</dd>
@@ -1236,6 +1294,7 @@ function render() {
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
+        <a class="calib-pill" id="fsPkgJobsBtn" ${fsOn && pkgBadgeData().running.length ? '' : 'hidden'} style="text-decoration:none"></a>
         ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS fullscreen' : 'OS fullscreen'}</span></button>` : ''}` : ''}
       </div>
     </div>
@@ -1243,6 +1302,7 @@ function render() {
     ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : tab === 'output' ? outputTab() : detailsTab()}</div>`;
   bindBook();
   renderCalibBtn();
+  renderPkgJobs();
   renderEdgeNotices();
 }
 
@@ -2955,6 +3015,7 @@ async function handlePackageTrigger(inBackground = false) {
       busy = false;
       render();
       watchJp2();
+      pollPkgJobs(true);
       say('Packaging & Repub upload queued in background — you can start the next book now (N) or open Books (#/).', false, {
         label: 'Books home (N)',
         onClick: () => { location.hash = '#/'; },
@@ -5520,8 +5581,9 @@ function signedIn(agent) {
   };
 }
 function showFirstRun(station) {
-  me = null; item = null; message = {text:'', err:false}; edgeToastAction = null;
+  me = null; item = null; clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
   $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
+  if ($('#pkgJobsBtn')) $('#pkgJobsBtn').hidden = true;
   if ($('#rigCalibBtn')) $('#rigCalibBtn').hidden = true;
   if ($('#helpBtn')) $('#helpBtn').hidden = true;
   renderEdgeNotices();
@@ -5554,8 +5616,9 @@ function showFirstRun(station) {
 }
 function showSignIn(note = '', setup = false, station = null) {
   if (setup) return showFirstRun(station);
-  me = null; item = null; clearInterval(jp2Timer); message = {text:'', err:false}; edgeToastAction = null;
+  me = null; item = null; clearInterval(jp2Timer); clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
   $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
+  if ($('#pkgJobsBtn')) $('#pkgJobsBtn').hidden = true;
   if ($('#rigCalibBtn')) $('#rigCalibBtn').hidden = true;
   if ($('#helpBtn')) $('#helpBtn').hidden = true;
   renderEdgeNotices();

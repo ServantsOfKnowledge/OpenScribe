@@ -107,6 +107,33 @@ def _run_gphoto2(args: list[str], ptp_ip: bool = False, timeout: int = 20) -> su
 
 _SHELL_LOCK = threading.Lock()
 _SHELL_SESSIONS: dict[str, "_GphotoShellSession"] = {}
+_KEEPALIVE_THREAD: threading.Thread | None = None
+
+
+def _keepalive_loop() -> None:
+    """Periodically ping idle camera shells so DSLRs do not enter USB standby mid-book."""
+    while True:
+        try:
+            interval = max(5.0, float(os.environ.get("OPENSCRIBE_GPHOTO2_KEEPALIVE_INTERVAL", "35")))
+        except ValueError:
+            interval = 35.0
+        time.sleep(min(15.0, max(1.0, interval / 2.0)))
+        if os.environ.get("OPENSCRIBE_GPHOTO2_KEEPALIVE", "1") == "0":
+            continue
+        with _SHELL_LOCK:
+            sessions = list(_SHELL_SESSIONS.values())
+        for sess in sessions:
+            if not sess._retired:
+                sess.keepalive_if_idle(idle_s=interval)
+
+
+def _ensure_keepalive_thread() -> None:
+    global _KEEPALIVE_THREAD
+    if os.environ.get("OPENSCRIBE_GPHOTO2_KEEPALIVE", "1") == "0":
+        return
+    if _KEEPALIVE_THREAD is None or not _KEEPALIVE_THREAD.is_alive():
+        _KEEPALIVE_THREAD = threading.Thread(target=_keepalive_loop, daemon=True, name="gphoto2-keepalive")
+        _KEEPALIVE_THREAD.start()
 
 
 class _ShellCaptureError(RuntimeError):
@@ -256,6 +283,34 @@ class _GphotoShellSession:
             self._last_used = time.monotonic()
             return True
 
+    def keepalive_if_idle(self, idle_s: float = 35.0, timeout: float = 6.0) -> bool:
+        """Issue a lightweight PTP query when idle so DSLR stays awake without blocking capture()."""
+        if self._retired or self._proc is None or self._proc.poll() is not None or self._tmpdir is None:
+            return False
+        if (time.monotonic() - self._last_used) < idle_s:
+            return False
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            if self._retired or self._proc is None or self._proc.poll() is not None or self._tmpdir is None:
+                return False
+            if (time.monotonic() - self._last_used) < idle_s:
+                return False
+            assert self._proc.stdin is not None
+            self._proc.stdin.write(b"get-config /main/status/cameramodel\nlcd .\n")
+            self._proc.stdin.flush()
+            out_bytes = self._read_until_sentinel(b"Local directory now", timeout)
+            if b"*** Error" in out_bytes:
+                self.close()
+                return False
+            self._last_used = time.monotonic()
+            return True
+        except Exception:
+            self.close()
+            return False
+        finally:
+            self._lock.release()
+
     def close(self) -> None:
         with self._lock:
             proc, tmpdir = self._proc, self._tmpdir
@@ -293,6 +348,7 @@ class _GphotoShellSession:
 
 def _get_shell_session(port_arg: str, ptp_ip: bool = False) -> _GphotoShellSession:
     with _SHELL_LOCK:
+        _ensure_keepalive_thread()
         sess = _SHELL_SESSIONS.get(port_arg)
         if sess is None or sess._retired:
             sess = _GphotoShellSession(port_arg, ptp_ip=ptp_ip)

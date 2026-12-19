@@ -1924,12 +1924,87 @@ def test_performance_pipeline_prewarm_progress_and_async_package(tmp_path):
     assert reused.status_code == 200
     assert reused.json()["laser_crops"]["locked"] is True
 
+    # Verify /api/package-jobs and /api/config expose recent/running background packaging jobs
+    pjobs = client.get("/api/package-jobs")
+    assert pjobs.status_code == 200
+    assert any(j["identifier"] == "perf-book-1" and j["state"] == "done" for j in pjobs.json()["recent"])
+    cfg_res = client.get("/api/config")
+    assert cfg_res.status_code == 200
+    assert "package_jobs" in cfg_res.json()
+
     # Check hardlink on same filesystem when _hardlink_or_copy runs
     src_f = tmp_path / "hl_src.bin"
     dst_f = tmp_path / "hl_dst.bin"
     src_f.write_bytes(b"hello")
     svc._hardlink_or_copy(src_f, dst_f)
     assert os.stat(src_f).st_ino == os.stat(dst_f).st_ino
+
+
+def test_camera_keepalive_if_idle_and_jp2_encoders(tmp_path, monkeypatch):
+    import subprocess, sys
+    from PIL import Image
+    from openscribe.cameras.gphoto2_driver import _GphotoShellSession
+    from openscribe.packager import convert_to_jp2
+
+    fake_ka = tmp_path / "fake_ka_shell.py"
+    fake_ka.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "wdir = Path('.')\n"
+        "pings = 0\n"
+        "for raw in sys.stdin:\n"
+        "    cmd = raw.strip()\n"
+        "    if cmd == 'quit': break\n"
+        "    if cmd == 'get-config /main/status/cameramodel':\n"
+        "        pings += 1\n"
+        "        print('Label: Camera Model\\nType: TEXT\\nCurrent: Canon EOS M50m2', flush=True)\n"
+        "    elif cmd.startswith('lcd '):\n"
+        "        t = cmd[4:].strip()\n"
+        "        if t != '.': wdir = Path(t)\n"
+        "        print(f'Local directory now {wdir}', flush=True)\n",
+        encoding="utf-8",
+    )
+    sess = _GphotoShellSession(
+        "usb:001,002",
+        popen_fn=lambda cmd, **kw: subprocess.Popen([sys.executable, str(fake_ka)], **{k: v for k, v in kw.items() if k != "cwd"}, cwd=kw.get("cwd")),
+    )
+    try:
+        assert sess.prewarm(claim_usb=False) is True
+        # Not idle yet
+        assert sess.keepalive_if_idle(idle_s=60.0) is False
+        # Simulate idle past threshold -> issues get-config ping
+        sess._last_used = 0.0
+        assert sess.keepalive_if_idle(idle_s=10.0) is True
+        assert sess._last_used > 0.0
+        # Non-blocking when lock is held by another thread (active capture)
+        import threading
+        held = threading.Event()
+        release = threading.Event()
+        def hold_lock():
+            with sess._lock:
+                held.set()
+                release.wait(timeout=2.0)
+        t = threading.Thread(target=hold_lock, daemon=True)
+        t.start()
+        assert held.wait(timeout=2.0)
+        sess._last_used = 0.0
+        assert sess.keepalive_if_idle(idle_s=10.0) is False
+        release.set()
+        t.join(timeout=2.0)
+        assert sess.keepalive_if_idle(idle_s=10.0) is True
+    finally:
+        sess.close()
+
+    # Verify both auto (opj_compress if available) and forced Pillow JPEG2000 paths produce valid JP2
+    src_jpg = tmp_path / "sample.jpg"
+    Image.new("RGB", (240, 320), (225, 215, 195)).save(src_jpg, "JPEG", quality=92)
+    for enc in ("auto", "pillow"):
+        monkeypatch.setenv("OPENSCRIBE_JP2_ENCODER", enc)
+        out_jp2 = tmp_path / f"out_{enc}.jp2"
+        convert_to_jp2(src_jpg, out_jp2, 15.0)
+        assert out_jp2.exists() and out_jp2.stat().st_size > 0
+        with Image.open(out_jp2) as im:
+            assert im.format == "JPEG2000" and im.size == (240, 320)
 
 
 

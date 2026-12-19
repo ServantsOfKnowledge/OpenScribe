@@ -3443,6 +3443,20 @@ class Station:
         with self._jobs_lock:
             return dict(self._pkg_jobs.get(identifier) or {})
 
+    def package_jobs_summary(self) -> dict:
+        """Return active and recently completed background packaging jobs across the station."""
+        now = time.time()
+        with self._jobs_lock:
+            entries = [{"identifier": k, **v} for k, v in self._pkg_jobs.items()]
+        running = [e for e in entries if e.get("state") == "running"]
+        recent = [
+            e for e in entries
+            if e.get("state") in ("done", "error") and (now - float(e.get("finished_at") or now)) <= 600.0
+        ]
+        running.sort(key=lambda e: float(e.get("started_at") or 0.0), reverse=True)
+        recent.sort(key=lambda e: float(e.get("finished_at") or 0.0), reverse=True)
+        return {"running": running, "recent": recent[:5]}
+
     def generate_book_ocr_pdf(self, identifier: str, *, lang: str | None = None,
                               actor: dict | None = None) -> dict:
         """Generate searchable PDF + Internet Archive hOCR / djvu.txt deliverables on demand."""

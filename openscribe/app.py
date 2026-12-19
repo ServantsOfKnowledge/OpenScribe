@@ -360,6 +360,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "station": {"scanner": s.scanner, "scanning_center": s.scanning_center, "software": s.software, "local_books_dir": s.local_books_dir},
             "book_defaults": s.book_defaults,
             "cameras": station.rig.status(),
+            "package_jobs": station.package_jobs_summary(),
             "portal": station.portal.status(),
         }
 
@@ -746,6 +747,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.get("/api/items/{identifier}/package-status")
     def package_status(identifier: str, op: dict = Depends(current_agent)):
         return station.package_job_status(identifier)
+
+    @app.get("/api/package-jobs")
+    def package_jobs(op: dict = Depends(current_agent)):
+        return station.package_jobs_summary()
 
     @app.get("/api/items/{identifier}/output")
     def inspect_output(identifier: str, op: dict = Depends(current_agent)):
