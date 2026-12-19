@@ -392,6 +392,38 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         from .diagnostics import collect_system_info
         return collect_system_info(station)
 
+    @app.get("/api/station/scribe-check")
+    def scribe_check(op: dict = Depends(current_agent)):
+        """Operator-safe live readiness, camera diagnosis, and tool status for the inbuilt Scribe Guide."""
+        from .diagnostics import check_camera_parity, collect_diagnostics
+        diag = collect_diagnostics(station)
+        parity = check_camera_parity(station)
+        p = station.portal.status()
+        cal = station.s.calibration or {}
+        return {
+            "scanner": station.s.scanner,
+            "scanning_center": station.s.scanning_center,
+            "scan_mode": station.s.scan_mode,
+            "os": diag["os"],
+            "distro": diag["distro"],
+            "cameras": diag["cameras"],
+            "camera_parity": parity,
+            "calibration": {"book": bool(cal.get("book")), "folio": bool(cal.get("folio"))},
+            "tools": diag["tools"],
+            "disk_free_gb": diag["disk_free_gb"],
+            "outbox_count": diag["outbox_count"],
+            "repub_configured": diag["repub_configured"],
+            "portal": {"enrolled": p["enrolled"], "online": p["online"], "last_error": p.get("last_error", "")},
+            "pipeline": {
+                "auto_crop_on_capture": bool(station.s.auto_crop_on_capture),
+                "auto_deskew_on_capture": bool(station.s.auto_deskew_on_capture),
+                "auto_qa": bool(station.s.auto_qa),
+                "blur_threshold": station.s.blur_threshold,
+                "target_ppi": station.s.ppi,
+                "generate_pdf_ocr": bool(station.s.generate_pdf_ocr),
+            },
+        }
+
     @app.post("/api/station/release-usb")
     def release_usb(op: dict = Depends(admin)):
         from .cameras.gphoto2_driver import release_macos_ptp

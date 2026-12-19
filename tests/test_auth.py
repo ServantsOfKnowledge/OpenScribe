@@ -215,3 +215,18 @@ def test_command_line_recovery(tmp_path, monkeypatch, capsys):
     assert c.get("/api/auth/status").json()["agent"]["role"] == "admin"
     with pytest.raises(SystemExit):
         cli.main(["reset-password", "nobody"])
+
+
+def test_operator_scribe_check_allows_agents_without_admin_secrets(client):
+    assert client.post("/api/agents", json={"name": "Meera", "username": "meera", "password": "meera-pass-1"}).status_code == 201
+    c = fresh(client.app.state.station.root)
+    sign_in(c, {"username": "meera", "password": "meera-pass-1"})
+    # Operator can read live station check for inbuilt Scribe Guide, but not full admin diagnostics
+    assert c.get("/api/station/diagnostics").status_code == 403
+    chk = c.get("/api/station/scribe-check")
+    assert chk.status_code == 200
+    body = chk.json()
+    assert len(body["cameras"]) >= 2
+    assert "camera_parity" in body and "tools" in body and "pipeline" in body
+    assert "logs" not in body and "repub_url" not in body
+

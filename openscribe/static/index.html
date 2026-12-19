@@ -421,6 +421,16 @@ tr.inactive td{color:#9a9a98}
 .scan-log-drawer{border:1px solid var(--line);border-radius:8px;background:#fff;padding:8px 12px;max-height:190px;overflow:auto;font-size:12px}
 .scan-log-drawer h4{margin:0 0 6px;font-size:12.5px;color:var(--ink)}
 .scan-log-drawer ol{margin:0;padding-left:18px;display:grid;gap:3px}
+.guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.guide-card{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:#fff;display:grid;gap:6px;align-content:start}
+.guide-card h3{font-size:14px;margin:0;color:var(--ink)}
+.guide-card p,.guide-card li{font-size:12.5px;line-height:1.48;margin:0;color:var(--text)}
+.guide-card ul,.guide-card ol{margin:4px 0 0;padding-left:18px;display:grid;gap:4px}
+.guide-search{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.guide-search input{flex:1;min-width:220px;max-width:420px;padding:7px 11px;font-size:13.5px}
+.guide-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.guide-tbl th,.guide-tbl td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.guide-tbl th{font-size:11.5px;text-transform:uppercase;letter-spacing:.03em;color:var(--text)}
 </style>
 </head>
 <body>
@@ -428,6 +438,7 @@ tr.inactive td{color:#9a9a98}
   <a class="brand" href="#/"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
   <nav class="nav" aria-label="Main" id="mainnav" hidden>
     <a href="#/" id="nav-books">Books</a>
+    <a href="#/guide" id="nav-guide">Scribe Guide</a>
     <a href="#/station" id="nav-station">Station</a>
   </nav>
   <span class="spacer"></span>
@@ -584,17 +595,19 @@ function renderPortal(p) {
 setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
 function setNav(page) {
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
+  if ($('#nav-guide')) { $('#nav-guide').toggleAttribute('aria-current', page === 'guide'); if (page === 'guide') $('#nav-guide').setAttribute('aria-current', 'page'); }
   $('#nav-station').toggleAttribute('aria-current', page === 'station'); if (page === 'station') $('#nav-station').setAttribute('aria-current', 'page');
 }
 
-/* ---------- routing: #/  #/station[/section]  #/book/<id>[/capture|pages|details] ---------- */
+/* ---------- routing: #/  #/guide[/section]  #/station[/section]  #/book/<id>[/capture|pages|details] ---------- */
 async function route() {
   clearInterval(jp2Timer);
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   try {
     if (!me) return;
     if (parts[0] === 'station' && me.role !== 'admin') { location.hash = '#/'; return; }
-    if (parts[0] === 'station') { setNav('station'); await showStation(parts[1]); }
+    if (parts[0] === 'guide') { setNav('guide'); await showGuide(parts[1]); }
+    else if (parts[0] === 'station') { setNav('station'); await showStation(parts[1]); }
     else if (parts[0] === 'account') { setNav(''); showAccount(); }
     else if (parts[0] === 'book' && parts[1]) { setNav('books'); await openBook(parts[1], parts[2] || 'capture'); }
     else { setNav('books'); await showBooks(); }
@@ -620,6 +633,7 @@ function openShortcuts() {
       <dt><kbd>/</kbd></dt><dd>Filter books (Books home)</dd>
       <dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd></dt><dd>Select &amp; open book (Books home)</dd>
       <dt><kbd>B</kbd></dt><dd>Go to Books home</dd>
+      <dt><kbd>H</kbd></dt><dd>Open inbuilt Scribe Guide &amp; Diagnosis</dd>
       ${me && me.role === 'admin' ? '<dt><kbd>G</kbd></dt><dd>Go to Station settings</dd>' : ''}
       <dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / next tab</dd>
     </dl>
@@ -660,10 +674,14 @@ function openShortcuts() {
       <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Previous / next leaf</dd>
       <dt><kbd>?</kbd> / <kbd>Esc</kbd></dt><dd>Show shortcuts / Close pop-up or full view</dd>
     </dl>
+    <p style="margin:12px 0 0;display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" class="primary sm" id="m-open-guide">Open Scribe Guide &amp; Diagnosis</button>
+    </p>
   </div>`;
   document.body.appendChild(el); modalEl = el;
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
+  if ($('#m-open-guide', el)) $('#m-open-guide', el).onclick = () => { closeModal(); location.hash = '#/guide'; };
 }
 function openNewBookModal() {
   closeModal();
@@ -3635,6 +3653,7 @@ document.addEventListener('keydown', e => {
   if (inInput) return;
   const key = e.key;
   if (key === '?' && me) { e.preventDefault(); openShortcuts(); return; }
+  if ((key === 'h' || key === 'H') && me && !location.hash.startsWith('#/guide')) { e.preventDefault(); location.hash = '#/guide'; return; }
   if ((key === 'b' || key === 'B') && me && location.hash && location.hash !== '#/') { e.preventDefault(); location.hash = '#/'; return; }
   if ((key === 'g' || key === 'G') && me && me.role === 'admin' && !location.hash.startsWith('#/station')) { e.preventDefault(); location.hash = '#/station'; return; }
   /* Books home shortcuts */
@@ -4220,12 +4239,244 @@ function showAccount() {
   };
 }
 
+/* ---------- inbuilt scribe guide: usage, live station check & diagnosis ---------- */
+let guideSec = 'all';
+const GUIDE_QA_ROWS = [
+  ['Error -53: Could not claim USB device', 'Hardware / USB', 'macOS ptpcamerad / Image Capture or Linux gvfs-gphoto2 has locked the camera.', 'Close Apple Photos / Image Capture. Unplug/replug USB or ask Admin to click Release USB in Station → Cameras.'],
+  ['Error -5: Unknown port / No camera on usb:…', 'Hardware / USB', 'Camera asleep, powered off, or USB bus/device number changed; iPhone cannot shoot over gphoto2.', 'Power cameras back on and ask Admin to re-run Detect cameras. For phones, choose Mobile phone (browser) on /camera.'],
+  ['Backends differ / Camera config differs', 'Camera Parity', 'Left and Right cameras use different drivers, exposure, ISO, white balance, or image resolution.', 'Match cameras on the same backend and run Pull & Sync Cameras during calibration before scanning.'],
+  ['missing_color_card', 'Capture Order', 'Leaf 0 (Left) or final Color Card leaf does not show a chromatic 24-patch color card.', 'Hold the physical Color Card cleanly in Left frame on Spread 0 (and last spread R) and retake that leaf (R).'],
+  ['blurry', 'Focus / Motion', 'Laplacian sharpness fell below station threshold (book moved or slow shutter).', 'Keep shutter ≥ 1/125 s, turn on cradle LED panels, hold glass platen steady, and retake the leaf (R).'],
+  ['Book tilted / skewed', 'Alignment HUD', 'Spread baseline tilted > 2.0°. Capture stays uninterrupted; Alignment HUD & streak bar warn softly.', 'Push book spine flush against the V-cradle stop, turn on Align grid for reference lines, or press W to auto-deskew.'],
+  ['underexposed / overexposed', 'Lighting', 'Page too dark (< 45 luma) or blown highlights (> 28% clipped white).', 'Set manual exposure on both cameras, adjust 45° cradle lamps, and re-test one spread.'],
+  ['uneven_lighting / glare_hotspot / lamp_imbalance', 'Lighting', 'L/R lamp brightness differs or glass platen reflects an overhead bulb.', 'Re-aim lamps at ~45° onto the platen, dim overhead room glare, and balance Left/Right LED dimmer knobs.'],
+  ['Missing in-between pages / Out of order', 'Pagination HUD', 'Top/bottom margin OCR noticed a jump in printed page numbers (e.g. p. 13 → p. 16).', 'Check if two leaves stuck together. Click Insert spread after L<N> from the alert bar, or click p. N to fix misread OCR.'],
+  ['Offline / Repub unreachable', 'Network / Sync', 'Station cannot reach Repub or central OpenScribe-Portal right now.', 'Keep scanning normally: books stage completely in scribe_books/ and mark pending online tasks until connection returns.'],
+];
+
+async function showGuide(section) {
+  item = null;
+  const secs = ['all', 'diagnosis', 'usage', 'alerts', 'camera', 'shortcuts'];
+  guideSec = secs.includes(section) ? section : 'all';
+  const showSec = name => guideSec !== 'all' && guideSec !== name ? 'hidden' : '';
+  const nav = [
+    ['all', 'All topics'],
+    ['diagnosis', 'Live check & diagnosis'],
+    ['usage', 'Daily workflow & usage'],
+    ['alerts', 'QA & error fixes'],
+    ['camera', 'Cameras, lighting & phones'],
+    ['shortcuts', 'Keyboard shortcuts'],
+  ];
+  $('#view').innerHTML = `<div class="station">
+    <nav aria-label="Scribe Guide">
+      ${nav.map(([k, l]) => `<a href="#/guide/${k}" ${guideSec === k ? 'aria-current="page"' : ''}>${esc(l)}</a>`).join('')}
+      <hr style="border:0;border-top:1px solid var(--line);margin:8px 0">
+      <a href="/handbook" target="_blank" rel="noopener">Printable Handbook ↗</a>
+      <a href="/guide#standards" target="_blank" rel="noopener">Archival Standards ↗</a>
+      ${me.role === 'admin' ? '<a href="#/station/diagnostics">Admin Diagnostics →</a>' : ''}
+    </nav>
+    <div>
+      <div class="head" style="margin-bottom:10px">
+        <h1>Scribe Guide &amp; Self-Diagnosis</h1>
+        <div class="actions">
+          <button type="button" class="sm ico" id="guideRunCheck">${ico('refresh')}<span>Re-run live check</span></button>
+          <button type="button" class="sm" id="guideOpenKbd">Shortcuts (?)</button>
+        </div>
+      </div>
+      <div class="guide-search">
+        <input id="guideSearch" placeholder="Search guide or error code (e.g. -53, blur, torn, skew, color card, page #)…">
+        <span class="small muted" id="guideMatchCount"></span>
+      </div>
+
+      <section id="g-diagnosis" ${showSec('diagnosis')}>
+        <h2>Live Station Check &amp; Self-Diagnosis</h2>
+        <p class="small">Instant read-only check of your connected cameras, parity, calibration, disk space, and OCR/JP2 tools right from the scan station.</p>
+        <div id="guideDiagBox"><p class="small muted">Running station health check…</p></div>
+      </section>
+
+      <section id="g-usage" ${showSec('usage')}>
+        <h2>Daily Capture Workflow</h2>
+        <div class="guide-grid">
+          <div class="guide-card" data-gsearch>
+            <h3>1. Start Book &amp; Calibrate</h3>
+            <ol>
+              <li>Press <b>N</b> on Books home to create the item (choose <b>Book 2-cam</b> or <b>Folio 1-cam</b>).</li>
+              <li>Put the <b>Color Card on Left</b> and <b>Front Cover on Right</b> on Spread 0, then shoot (<kbd>Space</kbd>).</li>
+              <li>Click <b>Calibrate</b> once per book/rig change to lock orientation and physical dimensions (in / cm).</li>
+            </ol>
+          </div>
+          <div class="guide-card" data-gsearch>
+            <h3>2. Uninterrupted Shooting &amp; Alignment</h3>
+            <ul>
+              <li>Press <kbd>Space</kbd> to capture spreads. Watch the top <b>Alignment HUD</b> pill for <i>Aligned</i> vs <i>Book tilted</i> without stopping capture.</li>
+              <li>Turn on <b>Align grid</b> to check text baselines, or <b>Tone</b> for a soft tilt chime.</li>
+              <li>Turn on <b>Auto-crop</b> / <b>Auto-deskew</b> to trim outer margins 1:1 while untouched <code>raw/</code> masters are always preserved.</li>
+            </ul>
+          </div>
+          <div class="guide-card" data-gsearch>
+            <h3>3. Torn Pages &amp; Physical Scan Notes (<kbd>T</kbd>)</h3>
+            <ul>
+              <li>Press <kbd>T</kbd> or click <b>+ Torn page</b>, <b>+ Tight gutter</b>, <b>+ Ink/Stain</b>, <b>+ Damaged</b>, or <b>+ Scan note…</b>.</li>
+              <li>Notes save straight onto the leaf, appear in the collapsible <b>Scan Log</b> drawer, and write to <code>scandata.json</code> (<code>conditionNotes</code>) without blocking packaging.</li>
+            </ul>
+          </div>
+          <div class="guide-card" data-gsearch>
+            <h3>4. Page Sequence Guard &amp; Mid-Book Inserts</h3>
+            <ul>
+              <li>Header/footer OCR watches printed page numbers (<span class="pnum-chip ok">p. 14</span> badges) for skipped turns or out-of-order spreads.</li>
+              <li>If pages are skipped, click <b>Insert spread after L&lt;N&gt;</b> from the alert bar, or click <span class="pnum-chip">p.?</span> to correct a number. Press <kbd>I</kbd> anytime to insert a single page, spread, or Color Card.</li>
+            </ul>
+          </div>
+          <div class="guide-card" data-gsearch>
+            <h3>5. Key Pages, Rights &amp; Packaging (<kbd>⇧↵</kbd>)</h3>
+            <ul>
+              <li>Mark <kbd>3</kbd> <b>Title</b>, <kbd>4</kbd> <b>Technical</b>, and <kbd>5</kbd> <b>Index</b> cleanly during capture.</li>
+              <li>Press <kbd>M</kbd> on Technical/Title review to verify OCR + ISBN metadata and choose <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (<code>noindex</code> &amp; <code>printdisabled</code>).</li>
+              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; Package (or stage offline in <code>scribe_books/</code>).</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="g-alerts" ${showSec('alerts')}>
+        <h2>QA Alerts &amp; Error Diagnosis Playbook</h2>
+        <div class="panel" style="padding:0;overflow:hidden">
+          <table class="guide-tbl" id="guideQaTable">
+            <thead><tr><th>Alert / Error</th><th>Area</th><th>What Happened</th><th>What To Do</th></tr></thead>
+            <tbody>
+              ${GUIDE_QA_ROWS.map(([code, area, cause, fix]) => `<tr data-gsearch><td><code>${esc(code)}</code></td><td class="small">${esc(area)}</td><td>${esc(cause)}</td><td><b>${esc(fix)}</b></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="g-camera" ${showSec('camera')}>
+        <h2>Cameras, Lighting &amp; Mobile Cradle Setup</h2>
+        <div class="guide-grid">
+          <div class="guide-card" data-gsearch>
+            <h3>Cradle &amp; Lighting Checklist</h3>
+            <ul>
+              <li>Mount two daylight LEDs at <b>~45°</b> from Left &amp; Right platens to prevent glass glare hotspots.</li>
+              <li>Set cameras to <b>Manual (M)</b> mode, identical <b>ISO</b> (100–200), <b>Aperture</b> (f/8), <b>Shutter</b> (&ge; 1/125 s), and fixed Kelvin <b>White Balance</b>.</li>
+              <li>Verify Left &amp; Right image dimensions and exposures match (no <code>lamp_imbalance</code> alerts).</li>
+            </ul>
+          </div>
+          <div class="guide-card" data-gsearch>
+            <h3>USB Camera Claim &amp; Replug Recovery</h3>
+            <ul>
+              <li>Always power cameras ON before connecting USB or starting OpenScribe.</li>
+              <li>If macOS locks a DSLR (<code>Error -53</code>), quit Apple Photos / Image Capture; Station Admins can click <b>Release USB</b> + <b>Detect</b> under <b>Station → Cameras</b>.</li>
+              <li>USB port numbers change on replug (<code>Error -5</code>) — click <b>Detect cameras</b> to re-bind current ports.</li>
+            </ul>
+          </div>
+          <div class="guide-card" data-gsearch>
+            <h3>Using Mobile Phone Cameras</h3>
+            <ul>
+              <li>iPhones/Android cannot shoot via USB <code>gphoto2</code>; select backend <b>Mobile phone (browser)</b> for that role.</li>
+              <li>Open <code>https://&lt;station-ip&gt;:8443/camera</code> on your phone, scan or paste the camera pairing token from <b>Station → Cameras</b>, and keep screen awake on Wi-Fi.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="g-shortcuts" ${showSec('shortcuts')}>
+        <h2>Operator Keyboard Shortcuts</h2>
+        <div class="panel">
+          <table class="guide-tbl">
+            <thead><tr><th>Shortcut</th><th>Where</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr data-gsearch><td><kbd>Space</kbd> / <kbd>I</kbd></td><td>Capture</td><td>Shoot spread or folio (<kbd>Space</kbd> mid-book asks Recapture vs Insert) / Insert Page, Spread, or Color Card (<kbd>I</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>T</kbd></td><td>Capture / Pages</td><td>Log <b>Torn page</b> condition note directly to active leaf &amp; Scan Log</td></tr>
+              <tr data-gsearch><td><kbd>1</kbd>–<kbd>9</kbd></td><td>Capture / Pages</td><td>Assign page type (<kbd>3</kbd> Title, <kbd>4</kbd> Technical, <kbd>5</kbd> Index, <kbd>6</kbd> Color Card)</td></tr>
+              <tr data-gsearch><td><kbd>W</kbd> / <kbd>K</kbd> / <kbd>X</kbd></td><td>Capture / Pages</td><td>Auto-deskew (<kbd>W</kbd>) / Auto-crop (<kbd>K</kbd>) / Toggle manual crop box (<kbd>X</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>R</kbd> / <kbd>V</kbd> / <kbd>Del</kbd></td><td>Capture / Pages</td><td>Retake leaf (<kbd>R</kbd>) / Rotate +90° (<kbd>V</kbd>) / Delete single or <kbd>⇧Del</kbd> spread</td></tr>
+              <tr data-gsearch><td><kbd>Z</kbd> / <kbd>F</kbd> / <kbd>L</kbd></td><td>Capture / Pages</td><td>Cycle magnifier zoom 10%–200% (<kbd>Z</kbd>) / Full View (<kbd>F</kbd>) / Laser guides (<kbd>L</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>M</kbd> / <kbd>Ctrl/⌘+Z</kbd></td><td>Book</td><td>Extract &amp; confirm metadata &amp; rights (<kbd>M</kbd>) / 10-step per-book Undo (<kbd>Ctrl/⌘+Z</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>⇧Enter</kbd> / <kbd>H</kbd> / <kbd>?</kbd></td><td>Global / Book</td><td>Next workflow stage (Finish → Package → Send) / Scribe Guide (<kbd>H</kbd>) / Shortcuts pop-up (<kbd>?</kbd>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>`;
+
+  const applyGuideFilter = () => {
+    const q = ($('#guideSearch')?.value || '').trim().toLowerCase();
+    let vis = 0, tot = 0;
+    $$('[data-gsearch]').forEach(el => {
+      tot++;
+      const ok = !q || el.textContent.toLowerCase().includes(q);
+      el.hidden = !ok;
+      if (ok) vis++;
+    });
+    const mc = $('#guideMatchCount');
+    if (mc) mc.textContent = q ? `${vis} of ${tot} items match "${q}"` : '';
+  };
+
+  const loadLiveDiag = async () => {
+    const box = $('#guideDiagBox');
+    if (!box) return;
+    box.innerHTML = '<p class="small muted">Checking cameras, parity, disk &amp; tools…</p>';
+    try {
+      const d = await api('GET', '/api/station/scribe-check');
+      const par = d.camera_parity || {ok: true, mismatches: []};
+      const port = d.portal || {};
+      const t = d.tools || {};
+      const pp = d.pipeline || {};
+      const toolPill = (ok, label) => `<span class="hud-pill ${ok ? 'ok' : 'warn'}">${ok ? '✓' : 'Missing'} ${esc(label)}</span>`;
+      box.innerHTML = `
+        <div class="hud-row" style="margin-bottom:10px">
+          <span class="hud-pill ok">Station: ${esc(d.scanner)}${d.scanning_center ? ` · ${esc(d.scanning_center)}` : ''}</span>
+          <span class="hud-pill">Mode: ${esc(SCAN_MODE_LABEL[d.scan_mode] || d.scan_mode)}</span>
+          <span class="hud-pill ${d.disk_free_gb !== null && d.disk_free_gb < 2 ? 'bad' : 'ok'}">Disk free: ${d.disk_free_gb !== null ? `${d.disk_free_gb} GB` : '?'}</span>
+          <span class="hud-pill ${par.ok ? 'ok' : 'warn'}">${par.ok ? '✓ Camera parity OK' : '⚠ Camera parity mismatch'}</span>
+          <span class="hud-pill ${d.outbox_count ? 'warn' : 'ok'}">Offline scribe_books: ${d.outbox_count || 0}</span>
+          ${port.enrolled ? `<span class="hud-pill ${port.online ? 'ok' : 'warn'}">Portal: ${port.online ? 'Online' : 'Offline (local work continues)'}</span>` : ''}
+        </div>
+        ${!par.ok && (par.mismatches || []).length ? `<p class="notice warn">${par.mismatches.map(esc).join(' · ')}</p>` : ''}
+        <div class="camcards" style="margin-bottom:10px">
+          ${(d.cameras || []).map(c => `<div class="camcard">
+            <header><b>${esc(c.role === 'insert' && d.scan_mode === 'folio' ? 'Folio' : (SIDE[c.role] || c.role))} (${esc(c.backend)})</b>
+              <span class="status"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.ok ? 'Ready' : 'Attention'}</span></header>
+            <div class="small">${c.model ? `<b>${esc(c.model)}</b>` : '<span class="muted">No camera model</span>'}${c.port ? ` · <span class="num">${esc(c.port)}</span>` : ''} · rot ${c.rotation}°</div>
+            ${c.detail ? `<div class="small" style="color:var(--bad)">${esc(c.detail)}</div>` : ''}
+            ${c.hint ? `<div class="small" style="background:var(--warn-soft);padding:6px 8px;border-radius:6px;color:#5c4a00"><b>Fix:</b> ${esc(c.hint)}</div>` : ''}
+          </div>`).join('')}
+        </div>
+        <div class="hud-row">
+          ${toolPill(t.jp2, 'JPEG2000')}
+          ${toolPill(t.opencv, `OpenCV ${t.opencv || ''}`.trim())}
+          ${toolPill(t.tesseract, 'Tesseract OCR')}
+          ${toolPill(t.pymupdf, 'PyMuPDF PDF')}
+          ${toolPill(!!(d.calibration && d.calibration.book), 'Book scale calibrated')}
+          <span class="hud-pill">Auto-crop: ${pp.auto_crop_on_capture ? 'ON' : 'OFF'} · Auto-QA: ${pp.auto_qa ? 'ON' : 'OFF'} · Target ${pp.target_ppi || 360} PPI</span>
+        </div>
+        ${me.role === 'admin' ? `<p style="margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="sm" id="guideReleaseUsb">Release USB locks</button><button type="button" class="sm" id="guideOpenCams">Open Station Cameras →</button></p>` : ''}`;
+      if ($('#guideReleaseUsb', box)) $('#guideReleaseUsb', box).onclick = async () => {
+        try {
+          await api('POST', '/api/station/release-usb');
+          say('Released macOS/USB PTP camera locks.');
+          loadLiveDiag();
+        } catch (err) { say(err.message, true); }
+      };
+      if ($('#guideOpenCams', box)) $('#guideOpenCams', box).onclick = () => { location.hash = '#/station/cameras'; };
+    } catch (err) {
+      box.innerHTML = `<p class="notice err">${esc(err.message)}</p>`;
+    }
+  };
+
+  if ($('#guideSearch')) $('#guideSearch').oninput = applyGuideFilter;
+  if ($('#guideRunCheck')) $('#guideRunCheck').onclick = loadLiveDiag;
+  if ($('#guideOpenKbd')) $('#guideOpenKbd').onclick = openShortcuts;
+  await loadLiveDiag();
+}
+
 /* ---------- sign-in ---------- */
 function signedIn(agent) {
   me = agent;
   $('#mainnav').hidden = false;
   $('#nav-station').hidden = me.role !== 'admin';
-  $('#cams').href = me.role === 'admin' ? '#/station/cameras' : '#/';
+  $('#cams').href = me.role === 'admin' ? '#/station/cameras' : '#/guide/diagnosis';
   const chip = $('#agent');
   chip.hidden = false;
   if ($('#helpBtn')) $('#helpBtn').hidden = false;
