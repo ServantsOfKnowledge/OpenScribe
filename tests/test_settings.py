@@ -249,6 +249,8 @@ def test_camera_test_shot_and_detect(client):
     assert bad.status_code == 422  # gphoto2 needs a port
     detect = client.get("/api/station/cameras/detect").json()
     assert "cameras" in detect and "problems" in detect
+    cams = client.get("/api/cameras").json()
+    assert all(c["simulated"] is True and c["port"] == "sim" for c in cams)
     prev = client.post("/api/cameras/right/preview")
     assert prev.status_code == 200
     pd = prev.json()

@@ -40,7 +40,12 @@ class CameraRig:
         self._locks = {role: threading.Lock() for role in cameras}
 
     def status(self) -> list[dict]:
-        return [cam.status() for cam in self.cameras.values()]
+        out: list[dict] = []
+        for role, cam in self.cameras.items():
+            lock = self._locks.setdefault(role, threading.Lock())
+            with lock:
+                out.append(cam.status())
+        return out
 
     def _capture_locked(self, role: str, scene: str | None) -> Shot:
         lock = self._locks.setdefault(role, threading.Lock())

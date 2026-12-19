@@ -26,7 +26,7 @@ class SimulatedCamera(Camera):
         self.delay = delay
 
     def status(self) -> dict:
-        return {"role": self.role, "model": "Simulated camera", "port": "sim", "ok": True, "detail": ""}
+        return {"role": self.role, "model": "Simulated camera", "port": "sim", "backend": "simulated", "ok": True, "simulated": True, "detail": "No physical camera connected (Simulated)"}
 
     def capture(self, scene: str | None = None) -> Shot:
         start = time.perf_counter()

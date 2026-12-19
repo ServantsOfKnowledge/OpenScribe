@@ -53,6 +53,7 @@ header .spacer{flex:1}
 .cam{display:inline-flex;align-items:center;gap:6px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:0 0 auto}
 .dot.ok{background:var(--ok)}
+.dot.sim{background:#94a3b8}
 main{padding:20px 24px;max-width:1500px;margin:0 auto}
 footer.site{max-width:1500px;margin:36px auto 28px;padding:0 24px;font-size:13px}
 /* controls */
@@ -577,10 +578,21 @@ function say(text, err = false, action = null) {
 const sw = t => t === 'Color Card' ? '<i class="sw card"></i>' : `<i class="sw" style="--c:var(${PT_VAR[t] || '--t-normal'})"></i>`;
 const options = (list, cur, label = x => x) => list.map(v => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(label(v))}</option>`).join('');
 
+const isCamConnected = c => !!(c && c.ok && !c.simulated && c.port !== 'sim' && c.backend !== 'simulated');
+const isCamSim = c => !!(c && (c.simulated || c.port === 'sim' || c.backend === 'simulated'));
+const camDotClass = c => isCamConnected(c) ? 'ok' : isCamSim(c) ? 'sim' : '';
+
 function renderCams(status) {
   if (status) cfg.cameras = status;
   const roles = activeRoles((cfg && cfg.scan_mode) || 'book_folio');
-  $('#cams').innerHTML = cfg.cameras.filter(c => roles.includes(c.role)).map(c => `<span class="cam" title="${esc(c.model || '')} ${esc(c.port || '')} ${esc(c.detail || '')}"><i class="dot ${c.ok ? 'ok' : ''}"></i>${esc(c.role === 'insert' && cfg.scan_mode === 'folio' ? 'Folio' : (SIDE[c.role] || c.role))}</span>`).join('');
+  $('#cams').innerHTML = cfg.cameras.filter(c => roles.includes(c.role)).map(c => {
+    const label = c.role === 'insert' && cfg.scan_mode === 'folio' ? 'Folio' : (SIDE[c.role] || c.role);
+    const simTag = isCamSim(c) ? ' (sim)' : '';
+    const title = isCamSim(c)
+      ? `${label}: Simulated camera — no physical camera connected`
+      : `${c.model || label} ${c.port || ''} ${c.detail || (isCamConnected(c) ? 'Connected' : 'Not connected')}`.trim();
+    return `<span class="cam" title="${esc(title)}"><i class="dot ${camDotClass(c)}"></i>${esc(label)}${simTag}</span>`;
+  }).join('');
   renderCalibBtn();
   renderPortal();
 }
@@ -595,6 +607,15 @@ function renderPortal(p) {
   ind.title = pt.online ? `Synced with ${pt.url}` : (pt.revoked ? 'Revoked in the portal' : `Cannot reach ${pt.url}: ${pt.last_error || 'not synced yet'}. Items stay open and sync when connection returns.`);
   ind.innerHTML = `<i class="dot ${pt.online ? 'ok' : ''}"></i>Portal${pt.online ? '' : ago !== null ? ` offline ${ago < 1 ? '' : ago + ' min'}` : ' offline'}${waitN ? ` · ${waitN} open` : ''}`;
 }
+let camPollBusy = false;
+const refreshLiveCams = async () => {
+  if (!me || !cfg || busy || camPollBusy || document.hidden) return;
+  camPollBusy = true;
+  try { renderCams(await api('GET', '/api/cameras')); } catch (e) {}
+  camPollBusy = false;
+};
+setInterval(refreshLiveCams, 15000);
+window.addEventListener('focus', refreshLiveCams);
 setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
 function setNav(page) {
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
@@ -4073,7 +4094,7 @@ function camCard(role, status) {
   const needsPort = c.backend !== 'simulated';
   const mUrl = mobileUrl(role, c.port);
   return `<div class="camcard" data-role="${role}">
-    <header><h3>${SIDE[role]}</h3><span class="status"><i class="dot ${s.ok ? 'ok' : ''}"></i>${esc(s.ok ? (s.model || 'Ready') : (s.detail || 'Not connected'))}</span></header>
+    <header><h3>${SIDE[role]}</h3><span class="status"><i class="dot ${camDotClass(s)}"></i>${esc(isCamSim(s) ? 'Simulated (not connected)' : isCamConnected(s) ? (s.model || 'Ready') : (s.detail || 'Not connected'))}</span></header>
     <p class="small" style="margin:0">${ROLE_HINT[role]}</p>
     <label class="f">Connection<select data-cam="backend">${options(cfg.camera_backends, c.backend, b => BACKEND[b])}</select></label>
     <label class="f" ${needsPort ? '' : 'hidden'}>Port or address<input data-cam="port" value="${esc(c.port || '')}" placeholder="${esc(PORT_HINT[c.backend] || '')}" list="found-ports"></label>
@@ -4878,7 +4899,7 @@ async function showGuide(section) {
         <div class="camcards" style="margin-bottom:10px">
           ${(d.cameras || []).map(c => `<div class="camcard">
             <header><b>${esc(c.role === 'insert' && d.scan_mode === 'folio' ? 'Folio' : (SIDE[c.role] || c.role))} (${esc(c.backend)})</b>
-              <span class="status"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.ok ? 'Ready' : 'Attention'}</span></header>
+              <span class="status"><i class="dot ${camDotClass(c)}"></i>${isCamSim(c) ? 'Simulated' : isCamConnected(c) ? 'Ready' : 'Not connected'}</span></header>
             <div class="small">${c.model ? `<b>${esc(c.model)}</b>` : '<span class="muted">No camera model</span>'}${c.port ? ` · <span class="num">${esc(c.port)}</span>` : ''} · rot ${c.rotation}°</div>
             ${c.detail ? `<div class="small" style="color:var(--bad)">${esc(c.detail)}</div>` : ''}
             ${c.hint ? `<div class="small" style="background:var(--warn-soft);padding:6px 8px;border-radius:6px;color:#5c4a00"><b>Fix:</b> ${esc(c.hint)}</div>` : ''}
