@@ -4,6 +4,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import threading
 
 
 class CameraError(RuntimeError):
@@ -36,9 +37,15 @@ class CameraRig:
 
     def __init__(self, cameras: dict[str, Camera]):
         self.cameras = cameras
+        self._locks = {role: threading.Lock() for role in cameras}
 
     def status(self) -> list[dict]:
         return [cam.status() for cam in self.cameras.values()]
+
+    def _capture_locked(self, role: str, scene: str | None) -> Shot:
+        lock = self._locks.setdefault(role, threading.Lock())
+        with lock:
+            return self.cameras[role].capture(scene)
 
     def shoot(self, roles: list[str], scenes: dict[str, str] | None = None) -> dict[str, Shot]:
         """Fire the given cameras at the same moment and wait for every image."""
@@ -49,7 +56,7 @@ class CameraRig:
         results: dict[str, Shot] = {}
         errors: list[str] = []
         with ThreadPoolExecutor(max_workers=len(roles)) as pool:
-            futures = {r: pool.submit(self.cameras[r].capture, scenes.get(r)) for r in roles}
+            futures = {r: pool.submit(self._capture_locked, r, scenes.get(r)) for r in roles}
             for role, future in futures.items():
                 try:
                     results[role] = future.result()

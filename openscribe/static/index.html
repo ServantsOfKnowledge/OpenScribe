@@ -882,6 +882,21 @@ function spreadCount() {
   return c;
 }
 
+function defaultShownForMode() {
+  if (!item || !item.leaves || !item.leaves.length) return [];
+  if (bookMode() === 'folio') {
+    if (sel !== null && leafBy(sel)) return [sel];
+    return [item.leaves[item.leaves.length - 1].leaf_number];
+  }
+  const pair = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean).map(l => l.leaf_number);
+  return pair.length ? pair : [item.leaves[item.leaves.length - 1].leaf_number];
+}
+function jumpPairFor(n) {
+  if (bookMode() === 'folio') return [n];
+  const m = spreadMap().get(n);
+  return m ? [...m.pair] : [n];
+}
+
 async function openBook(id, which) {
   const switching = !item || item.identifier !== id;
   item = await api('GET', '/api/items/' + encodeURIComponent(id));
@@ -889,8 +904,9 @@ async function openBook(id, which) {
   if (switching) {
     sel = null; pageFilter = 'all'; skewDraft = 0; cropDraft = null; selectedLeaves.clear(); outputData = null; message = {text:'', err:false};
     scanLogOpen = false; scanLogRows = null; lastChimeSig = ''; clearTimeout(pageTimer); activeStep = null;
-    shown = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean).map(l => l.leaf_number);
-    if (!shown.length && item.leaves.length) shown = [item.leaves[item.leaves.length - 1].leaf_number];
+    shown = defaultShownForMode();
+  } else if (bookMode() === 'folio' && shown.length > 1) {
+    shown = defaultShownForMode();
   }
   if (tab === 'capture') activeStep = 1;
   else if (tab === 'pages') activeStep = 2;
@@ -1033,8 +1049,8 @@ function renderEdgeNotices() {
   if ($('#edgeMinBtn', stack)) $('#edgeMinBtn', stack).onclick = () => { edgeCollapsed = true; renderEdgeNotices(); };
   if ($('#edgeExpandBtn', stack)) $('#edgeExpandBtn', stack).onclick = () => { edgeCollapsed = false; renderEdgeNotices(); };
   $$('[data-jump-leaf]', stack).forEach(b => b.onclick = () => {
-    const n = +b.dataset.jumpLeaf, m = spreadMap().get(n);
-    sel = n; shown = m ? [...m.pair] : [n]; skewDraft = 0; cropDraft = null; tab = 'capture'; render();
+    const n = +b.dataset.jumpLeaf;
+    sel = n; shown = jumpPairFor(n); skewDraft = 0; cropDraft = null; tab = 'capture'; render();
   });
 }
 
@@ -1270,33 +1286,35 @@ function captureTab() {
   const leaves = shown.map(leafBy).filter(Boolean);
   let viewers = '';
   const mode = bookMode();
+  const displayLeaves = mode === 'folio' ? leaves.slice(-1) : leaves;
   const smap = spreadMap();
-  if (showShots) viewers = leaves.length
-    ? `<div class="viewers ${leaves.length === 1 ? 'one' : ''}">${leaves.map(x => {
+  if (showShots) viewers = displayLeaves.length
+    ? `<div class="viewers ${mode === 'folio' || displayLeaves.length === 1 ? 'one' : ''}">${displayLeaves.map(x => {
       const ci = leafCropInfo(x);
       const cropPill = ci.cropped
         ? ` · <button type="button" class="qa-pill ${viewRaw ? 'warn' : 'ok'}" data-toggle-raw title="${esc((ci.noteText ? ci.noteText + ' · ' : '') + 'Click to switch between Cropped and untouched Raw')}">${viewRaw ? 'Showing Raw' : `Cropped${ci.trimPct > 0 ? ` −${ci.trimPct}%` : ''}`}</button>`
         : (cfg.auto_crop_on_capture ? ` · <span class="qa-pill" title="Auto-crop ran on capture; ${x.page_type === 'Color Card' ? 'Color Card is always kept full frame' : 'no outer dark border needed trimming'}">${x.page_type === 'Color Card' ? 'Full card' : 'Uncropped'}</span>` : '');
       const isSkewed = (x.qa_notes || []).some(n => n.code === 'skewed');
-      const isActive = x.leaf_number === (sel !== null ? sel : shown[0]);
+      const isActive = x.leaf_number === (sel !== null ? sel : displayLeaves[0].leaf_number);
       const hasAttn = leafIssues(x).length > 0;
       const m = smap.get(x.leaf_number) || {spread: null};
       const spreadTag = m.spread ? `Spread ${m.spread} · ${SIDE[x.side]}` : SIDE[x.side];
       return `<figure class="${hasAttn ? 'attn' : ''}">${frame(x, {skew: isActive, crop: x.leaf_number === sel})}${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${['Normal', 'Index'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to correct or clear">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number}">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="Select leaf ${x.leaf_number} for skew/crop adjustments" style="${sel === x.leaf_number ? 'color:var(--ink);font-weight:600;text-decoration:underline' : ''}">leaf ${x.leaf_number}, ${esc(x.page_type)}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption>${leafAttentionBanner(x)}</figure>`;
     }).join('')}</div>`
-    : `<div class="viewers"><p class="none">${mode === 'folio' ? 'Nothing shot yet. Shoot the first folio / Color Card with the Folio camera.' : 'Nothing shot yet. The first spread is the color card on the left and the cover on the right; they are typed automatically.'}</p></div>`;
-  const curTail = leaves.length ? Math.max(...leaves.map(x => x.leaf_number)) : -1;
+    : `<div class="viewers ${mode === 'folio' ? 'one' : ''}"><p class="none">${mode === 'folio' ? 'Nothing shot yet. Shoot the first folio / Color Card with the Folio camera.' : 'Nothing shot yet. The first spread is the color card on the left and the cover on the right; they are typed automatically.'}</p></div>`;
+  const curTail = displayLeaves.length ? Math.max(...displayLeaves.map(x => x.leaf_number)) : -1;
   const lastNum = item.leaves.length ? item.leaves[item.leaves.length - 1].leaf_number : -1;
   const isMid = item.leaves.length > 0 && curTail >= 0 && curTail < lastNum;
-  const activeSpread = leaves.length ? (smap.get(leaves[0].leaf_number)?.spread || null) : null;
-  const retakeSpreadBtn = (canEditLeaves() && leaves.length === 2 && isOpen() === false && activeSpread)
-    ? `<button class="ico" data-retake-spread="${leaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture Spread ${activeSpread}">${ico('retake')}<span>Retake spread</span></button>` : '';
+  const activeSpread = displayLeaves.length ? (smap.get(displayLeaves[0].leaf_number)?.spread || null) : null;
+  const viewingInsertedFolio = mode === 'book_folio' && displayLeaves.length === 1 && displayLeaves[0].side === 'insert';
+  const retakeSpreadBtn = (canEditLeaves() && displayLeaves.length === 2 && isOpen() === false && activeSpread)
+    ? `<button class="ico" data-retake-spread="${displayLeaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture Spread ${activeSpread}">${ico('retake')}<span>Retake spread</span></button>` : '';
   const controls = isOpen()
     ? (mode === 'folio'
         ? `<button class="primary ico" id="shoot" ${busy ? 'disabled' : ''} title="Shoot folio leaf (Space)">${ico('insert')}<span>${isMid ? 'Capture at folio…' : 'Shoot folio'}<kbd>Space</kbd></span></button>
            <button class="ico" id="insert" ${busy ? 'disabled' : ''} title="Insert page or Color Card (I)">${ico('plus')}<span>Insert…<kbd>I</kbd></span></button>`
-        : `<button class="primary ico" id="shoot" ${busy ? 'disabled' : ''}>${ico('camera')}<span>${isMid ? `Capture at Spread ${activeSpread || ''}…` : 'Shoot spread'}<kbd>Space</kbd></span></button>${leaves.length === 2 ? `<button class="ico" data-retake-spread="${leaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture current spread (${leaves.map(x => x.leaf_number).join(' & ')})">${ico('retake')}<span>Retake spread</span></button>` : ''}
-           <button class="ico" id="insert" ${busy ? 'disabled' : ''} title="Insert page, spread, or Color Card (I)">${ico('plus')}<span>Insert…<kbd>I</kbd></span></button>`)
+        : `<button class="primary ico" id="shoot" ${busy ? 'disabled' : ''}>${ico('camera')}<span>${isMid ? `Capture at ${viewingInsertedFolio ? `Leaf ${curTail}` : `Spread ${activeSpread || ''}`}…` : (viewingInsertedFolio ? 'Next normal spread' : 'Shoot spread')}<kbd>Space</kbd></span></button>${displayLeaves.length === 2 ? `<button class="ico" data-retake-spread="${displayLeaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture current spread (${displayLeaves.map(x => x.leaf_number).join(' & ')})">${ico('retake')}<span>Retake spread</span></button>` : ''}
+           ${mode === 'book_folio' ? `<button class="ico" id="insert" ${busy ? 'disabled' : ''} title="Insert folio, page, spread, or Color Card (I)">${ico('plus')}<span>Insert folio…<kbd>I</kbd></span></button>` : `<button class="ico" id="insert" ${busy ? 'disabled' : ''} title="Insert page, spread, or Color Card (I)">${ico('plus')}<span>Insert…<kbd>I</kbd></span></button>`}`)
     : reviewing() ? `${retakeSpreadBtn}<span class="small">Capture finished. Retake, retype or delete leaves, or reopen capture.</span>`
     : item.state === 'under_correction' ? `<span class="small">Corrections mode: select a flagged leaf to retake, then submit to Repub.</span>`
     : `<span class="small">Book is packaged. Reopen capture to make changes.</span>`;
@@ -1757,8 +1775,8 @@ function bindBook() {
   $$('[data-retake-leaf]').forEach(b => b.onclick = e => { e.stopPropagation(); sel = +b.dataset.retakeLeaf; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); });
   $$('[data-retake-spread]').forEach(b => b.onclick = e => { e.stopPropagation(); const tn = +b.dataset.retakeSpread; run('retakeSpread', `leaves/${tn}/retake-spread`, 'Recapturing spread'); });
   $$('[data-jump-leaf]').forEach(b => b.onclick = () => {
-    const n = +b.dataset.jumpLeaf, m = spreadMap().get(n);
-    sel = n; shown = m ? [...m.pair] : [n]; skewDraft = 0; cropDraft = null; tab = 'capture'; render();
+    const n = +b.dataset.jumpLeaf;
+    sel = n; shown = jumpPairFor(n); skewDraft = 0; cropDraft = null; tab = 'capture'; render();
   });
   bind('finish', () => run('finish', 'finish', 'Checking the book'));
   bind('goReviewBtn', () => { activeStep = 2; location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; });
@@ -1920,8 +1938,8 @@ function bindBook() {
   $$('[data-mag]').forEach(b => b.onclick = () => { mag = b.dataset.mag; localStorage.mag = mag; render(); });
   $$('[data-pfilter]').forEach(b => b.onclick = () => { pageFilter = b.dataset.pfilter; render(); });
   $$('.tile').forEach(t => t.onclick = () => {
-    const n = +t.dataset.n, m = spreadMap().get(n);
-    sel = n; skewDraft = 0; cropDraft = null; shown = m ? [...m.pair] : [n]; render();
+    const n = +t.dataset.n;
+    sel = n; skewDraft = 0; cropDraft = null; shown = jumpPairFor(n); render();
   });
   $$('table.pages tr[data-n]').forEach(r => r.onclick = e => { if (e.target.closest('select,input,[data-retake],[data-del-one],[data-del-spread]')) return; sel = +r.dataset.n; skewDraft = 0; cropDraft = null; render(); });
   $$('.leaf-chk').forEach(c => c.onchange = () => {
@@ -2101,8 +2119,7 @@ function applyDeletedState(res, deletedNums, onDone) {
   const minDel = deletedNums.length ? Math.min(...deletedNums) : 0;
   sel = count ? Math.min(minDel, count - 1) : null;
   skewDraft = 0; cropDraft = null;
-  shown = count ? ['left', 'right'].map(s => [...item.leaves].reverse().find(x => x.side === s)).filter(Boolean).map(x => x.leaf_number) : [];
-  if (!shown.length && sel !== null) shown = [sel];
+  shown = defaultShownForMode();
   onDone?.();
 }
 
@@ -2262,12 +2279,15 @@ function openInsertModal() {
   const afterLabel = curTail >= 0
     ? (m && m.spread ? `After Spread ${m.spread} (Leaf ${curTail})` : `After Leaf ${curTail}`)
     : '';
-  let insKind = mode === 'folio' ? 'page' : 'page';
+  let insKind = 'page';
+  let modalOpen = true, prevPromise = null, prevLoaded = false;
   const roleLabel = r => r === 'insert' ? (mode === 'folio' ? 'Folio camera' : 'Insert / Folio camera') : `${SIDE[r]} camera`;
+  const insRot = (item.effective_rotations && item.effective_rotations.insert !== undefined) ? item.effective_rotations.insert : 90;
   const el = document.createElement('div');
   el.className = 'modal-back';
-  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Insert page, spread, or Color Card">
-    <div class="modal-head"><h2>Insert capture</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+  const origCloseModal = closeModal;
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Insert page, spread, or Color Card" style="max-width:520px">
+    <div class="modal-head"><h2>${mode === 'book_folio' ? 'Insert folio or page' : 'Insert capture'}</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <form id="insForm" style="display:grid;gap:12px">
       <div class="f"><span>What to insert</span>
         <span class="seg" role="group" aria-label="Insert kind">
@@ -2277,14 +2297,25 @@ function openInsertModal() {
         </span>
       </div>
       <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <label class="f" id="insSideWrap">Camera<select id="insSide">${roles.map(r => `<option value="${r}" ${((mode === 'folio' && r === 'insert') || (mode !== 'folio' && r === 'insert')) ? 'selected' : ''}>${esc(roleLabel(r))}</option>`).join('')}</select></label>
+        <label class="f" id="insSideWrap">Camera<select id="insSide">${roles.map(r => `<option value="${r}" ${r === 'insert' ? 'selected' : ''}>${esc(roleLabel(r))}</option>`).join('')}</select></label>
         <label class="f" id="insTypeWrap">Page type<select id="insType">${options(cfg.page_types.filter(t => t !== 'Color Card'), 'Normal')}</select></label>
+      </div>
+      <div id="insPrevWrap" style="border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--soft);display:grid;gap:6px" hidden>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <strong class="small">Folio camera preview <span class="muted num">(${insRot}°)</span></strong>
+          <button type="button" class="sm ico" id="insPrevBtn">${ico('camera')}<span>Refresh</span></button>
+        </div>
+        <div style="position:relative;aspect-ratio:1/1;max-height:210px;width:100%;background:#141619;border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden">
+          <span style="position:absolute;top:5px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(15,23,42,.75);color:#fff;font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;pointer-events:none;border:1px solid rgba(255,255,255,.18)">TOP ↑</span>
+          <img id="insPrevImg" alt="Live folio camera preview" style="display:none;max-width:100%;max-height:100%;width:auto;height:auto;transform:rotate(${insRot}deg)">
+          <span id="insPrevMsg" class="small" style="color:#cbd5e1;padding:10px;text-align:center">Capturing live folio preview…</span>
+        </div>
+        <div id="insPrevMeta" class="small muted num" style="font-size:11px;min-height:14px"></div>
       </div>
       <label class="f">Insert position<select id="insPos">
         ${isMid ? `<option value="${curTail}" selected>${esc(afterLabel)} — shift later pages</option>` : ''}
         <option value="-1">At start of book (before Leaf 0)</option>
         <option value="" ${!isMid ? 'selected' : ''}>At end of book${lastNum >= 0 ? ` (after Leaf ${lastNum})` : ''}</option>
-        ${!isMid && curTail >= 0 && curTail === lastNum ? '' : ''}
       </select></label>
       <div class="actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
         <button type="button" id="m-cancel">Cancel</button>
@@ -2293,9 +2324,32 @@ function openInsertModal() {
     </form>
   </div>`;
   document.body.appendChild(el); modalEl = el;
-  el.onclick = e => { if (e.target === el) closeModal(); };
-  $('#m-close', el).onclick = closeModal;
-  $('#m-cancel', el).onclick = closeModal;
+  const finishClose = () => { modalOpen = false; origCloseModal(); };
+  el.onclick = e => { if (e.target === el) finishClose(); };
+  $('#m-close', el).onclick = finishClose;
+  $('#m-cancel', el).onclick = finishClose;
+  const loadFolioPreview = () => {
+    const img = $('#insPrevImg', el), msg = $('#insPrevMsg', el), meta = $('#insPrevMeta', el);
+    if (!img || !msg) return;
+    msg.textContent = 'Capturing live folio preview…';
+    msg.style.display = 'block';
+    const p = api('POST', '/api/cameras/insert/preview').then(res => {
+      if (!modalOpen || !document.body.contains(el)) return;
+      img.src = `data:image/jpeg;base64,${res.jpeg_base64}`;
+      img.style.display = 'block';
+      msg.style.display = 'none';
+      const q = Math.abs(insRot % 180) === 90;
+      const rw = q ? res.height : res.width, rh = q ? res.width : res.height;
+      if (meta) meta.textContent = `${res.model ? `${res.model} · ` : ''}${rw && rh ? `${rw}×${rh}` : ''}${res.blur_score >= 0 ? ` · sharp ${res.blur_score}` : ''}`;
+    }).catch(err => {
+      if (!modalOpen || !document.body.contains(el)) return;
+      img.style.display = 'none';
+      msg.style.display = 'block';
+      msg.textContent = err.message || 'Folio preview unavailable';
+      if (meta) meta.textContent = '';
+    }).finally(() => { if (prevPromise === p) prevPromise = null; });
+    prevPromise = p;
+  };
   const syncUi = () => {
     $$('[data-ikind]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ikind === insKind)));
     $('#insSideWrap', el).hidden = insKind === 'spread';
@@ -2303,11 +2357,20 @@ function openInsertModal() {
     if (insKind === 'color_card') {
       $('#insSide', el).value = roles.includes('left') && $('#insPos', el).value === '-1' ? 'left' : (roles.includes('insert') ? 'insert' : roles[0]);
     }
+    const showFolioPrev = roles.includes('insert') && insKind !== 'spread' && $('#insSide', el).value === 'insert';
+    $('#insPrevWrap', el).hidden = !showFolioPrev;
+    if (showFolioPrev && !prevLoaded) { prevLoaded = true; loadFolioPreview(); }
   };
   $$('[data-ikind]', el).forEach(b => b.onclick = () => { insKind = b.dataset.ikind; syncUi(); });
+  $('#insSide', el).onchange = syncUi;
+  $('#insPos', el).onchange = syncUi;
+  $('#insPrevBtn', el).onclick = loadFolioPreview;
   syncUi();
   $('#insForm', el).onsubmit = async e => {
     e.preventDefault();
+    const btn = $('#insGo', el);
+    if (btn) btn.disabled = true;
+    if (prevPromise) await prevPromise.catch(() => {});
     const posVal = $('#insPos', el).value;
     const payload = {
       kind: insKind,
@@ -2315,7 +2378,7 @@ function openInsertModal() {
       page_type: insKind === 'color_card' ? 'Color Card' : $('#insType', el).value,
       after_leaf: posVal === '' ? null : +posVal,
     };
-    closeModal();
+    finishClose();
     const label = insKind === 'spread' ? 'Inserting spread' : insKind === 'color_card' ? 'Inserting Color Card' : 'Inserting page';
     await run('customInsert', 'insert', label, payload);
   };
@@ -2333,11 +2396,8 @@ async function runUndo() {
       sel = null; shown = [];
     } else {
       const validShown = shown.filter(n => leafBy(n));
-      if (validShown.length) shown = validShown;
-      else {
-        shown = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean).map(l => l.leaf_number);
-        if (!shown.length) shown = [item.leaves[item.leaves.length - 1].leaf_number];
-      }
+      if (validShown.length) shown = bookMode() === 'folio' ? [validShown[validShown.length - 1]] : validShown;
+      else shown = defaultShownForMode();
       if (sel !== null && !leafBy(sel)) sel = shown[0] ?? item.leaves[item.leaves.length - 1].leaf_number;
     }
     say(`Undid: ${res.undone}.`);
@@ -3141,11 +3201,12 @@ async function openScaleCalib(leafNum, opts = {}) {
             <button type="button" class="sm ico" id="scShotAll">${ico('camera')}<span>Sample active cameras</span></button>
           </div>
           <p class="small" style="margin:0">${stationOnly ? 'Check each camera preview so printed text points to TOP ↑, then save this rig baseline.' : 'Rotate each active camera preview until printed text points to TOP ↑. Saved orientations stick for all spreads.'}</p>
-          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
-            ${roleCardHtml('left', 'Left camera', 'scRotLeft')}
-            ${roleCardHtml('right', 'Right camera', 'scRotRight')}
-            ${roleCardHtml('insert', 'Insert / Folio', 'scRotInsert')}
+          <div style="display:grid;grid-template-columns:repeat(${m === 'folio' ? 1 : 2},minmax(0,1fr));gap:8px;${m === 'folio' ? 'max-width:320px' : ''}">
+            ${m === 'folio'
+              ? roleCardHtml('insert', 'Folio camera', 'scRotInsert')
+              : `${roleCardHtml('left', 'Left camera', 'scRotLeft')}${roleCardHtml('right', 'Right camera', 'scRotRight')}`}
           </div>
+          ${m === 'book_folio' ? `<details id="scInsertCal" class="more" style="margin-top:2px"><summary class="small">Calibrate Insert / Folio camera (used when inserting folios)</summary><div style="margin-top:8px;max-width:320px">${roleCardHtml('insert', 'Insert / Folio camera', 'scRotInsert')}</div></details>` : ''}
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
             ${canExist ? '<label class="check" style="font-size:12.5px"><input type="checkbox" id="scApplyExist" checked><span>Update existing leaves</span></label>' : ''}
             ${hasBook ? '<label class="check" style="font-size:12.5px"><input type="checkbox" id="scSaveStation" checked><span>Save as station rig baseline</span></label>' : ''}
@@ -3328,12 +3389,17 @@ async function openScaleCalib(leafNum, opts = {}) {
     });
     $$('[data-calshot]', back).forEach(b => b.onclick = () => shootCalRole(b.dataset.calshot));
     if ($('#scShotAll', back)) $('#scShotAll', back).onclick = async () => {
-      for (const r of ['left', 'right', 'insert'].filter(roleActive)) {
+      const roles = m === 'folio' ? ['insert'] : (m === 'book_folio' && $('#scInsertCal', back)?.open ? ['left', 'right', 'insert'] : ['left', 'right']);
+      for (const r of roles) {
         if (modalClosed || !document.body.contains(back)) return;
         await shootCalRole(r);
       }
     };
-    const needAuto = ['left', 'right', 'insert'].filter(r => roleActive(r) && !liveShots[r] && !leafForSide(r) && !autoTried[r]);
+    if ($('#scInsertCal', back)) $('#scInsertCal', back).ontoggle = e => {
+      if (e.target.open && !liveShots.insert && !leafForSide('insert')) shootCalRole('insert');
+    };
+    const initCalRoles = m === 'folio' ? ['insert'] : ['left', 'right'];
+    const needAuto = initCalRoles.filter(r => !liveShots[r] && !leafForSide(r) && !autoTried[r]);
     if (needAuto.length) {
       needAuto.forEach(r => { autoTried[r] = true; });
       (async () => {
@@ -3400,9 +3466,9 @@ async function openScaleCalib(leafNum, opts = {}) {
     };
     const bookChk = () => !!($('#scBookPpi', back) && $('#scBookPpi', back).checked);
     const rotPayload = () => ({
-      rot_left: +$('#scRotLeft', back).value,
-      rot_right: +$('#scRotRight', back).value,
-      rot_insert: +$('#scRotInsert', back).value,
+      rot_left: $('#scRotLeft', back) ? +$('#scRotLeft', back).value : rots.left,
+      rot_right: $('#scRotRight', back) ? +$('#scRotRight', back).value : rots.right,
+      rot_insert: $('#scRotInsert', back) ? +$('#scRotInsert', back).value : rots.insert,
       apply_to_existing: !!($('#scApplyExist', back) ? $('#scApplyExist', back).checked : true),
       save_to_camera: !!($('#scSaveCam', back) && $('#scSaveCam', back).checked),
       save_to_station: !!($('#scSaveStation', back) && $('#scSaveStation', back).checked),
@@ -3968,8 +4034,7 @@ document.addEventListener('keydown', e => {
     const n = item.leaves.length; if (!n) return; e.preventDefault();
     const d = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
     sel = sel === null ? n - 1 : Math.min(n - 1, Math.max(0, sel + d));
-    const sm = spreadMap().get(sel);
-    shown = (tab === 'capture' && sm) ? [...sm.pair] : [sel];
+    shown = (tab === 'capture') ? jumpPairFor(sel) : [sel];
     render();
     document.querySelector(`table.pages tr[data-n="${sel}"]`)?.scrollIntoView({block: 'nearest'});
   } else if (/^[1-9]$/.test(key) && sel !== null && canEditLeaves() && cfg.page_types[+key - 1]) {
@@ -4068,6 +4133,7 @@ function renderStation(res) {
           <button type="button" id="syncCamCfg" title="Copy Left camera settings (ISO, shutter, aperture, white balance, format) to Right &amp; Insert">Match cameras to Left</button>
           <button type="button" id="optimizeCams" title="Optimize ISO, aperture (~f/8), white balance, shutter, and JPEG format on connected DSLR/PTP cameras for archival scanning">Optimize for books</button>
           <button type="button" id="calibRig">Calibrate rig</button>
+          <button type="submit" class="primary" id="stsaveTop">Save cameras</button>
           <span class="small" id="detectmsg"></span>
         </div>
         <ul id="foundlist" class="found"></ul>
@@ -4273,9 +4339,33 @@ function bindStation() {
     $$('.camcard').forEach(c => { c.hidden = !roles.includes(c.dataset.role); });
   };
   applyScanModeUi(($('[data-k="scan_mode"]')?.value) || 'book_folio');
-  $$('[data-scanmode]').forEach(b => b.onclick = () => {
-    applyScanModeUi(b.dataset.scanmode);
-    stDirty = true; $('#stsave').textContent = 'Save station settings •';
+  $$('[data-scanmode]').forEach(b => b.onclick = async () => {
+    const nextMode = b.dataset.scanmode;
+    applyScanModeUi(nextMode);
+    try {
+      const prevProf = calibProfileFor((st && st.scan_mode) || 'book_folio');
+      await api('POST', '/api/station/capture-pipeline', {scan_mode: nextMode});
+      st.scan_mode = nextMode;
+      cfg.scan_mode = nextMode;
+      renderCams();
+      renderCalibBtn();
+      const nextProf = calibProfileFor(nextMode);
+      const modeLabel = SCAN_MODE_LABEL[nextMode] || nextMode;
+      const dmsg = $('#detectmsg');
+      if (dmsg) dmsg.textContent = `Scanning type saved: ${modeLabel}.`;
+      if (nextProf !== prevProf) {
+        const hasCal = !!(cfg.calibration && cfg.calibration[nextProf]);
+        say(`Scanning type saved: ${modeLabel}.${hasCal ? '' : ' Calibrate this rig once before shooting.'}`, false, hasCal ? null : {
+          label: `Calibrate ${nextProf === 'folio' ? 'Folio' : 'Book'}`,
+          onClick: () => openScaleCalib(null, {stationProfile: nextProf}),
+        });
+      } else {
+        say(`Scanning type saved: ${modeLabel}.`);
+      }
+    } catch (err) {
+      stDirty = true; $('#stsave').textContent = 'Save station settings •';
+      say(err.message, true);
+    }
   });
   form.addEventListener('input', () => { stDirty = true; $('#stsave').textContent = 'Save station settings •'; });
   $$('[data-cam="backend"]').forEach(s => s.onchange = () => showCamFields(s.closest('.camcard')));
