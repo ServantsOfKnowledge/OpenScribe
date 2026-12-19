@@ -242,6 +242,12 @@ def test_camera_test_shot_and_detect(client):
     assert bad.status_code == 422  # gphoto2 needs a port
     detect = client.get("/api/station/cameras/detect").json()
     assert "cameras" in detect and "problems" in detect
+    prev = client.post("/api/cameras/right/preview")
+    assert prev.status_code == 200
+    pd = prev.json()
+    assert pd["ok"] and pd["role"] == "right" and pd["width"] > 0 and pd["height"] > 0
+    assert pd["blur_score"] >= 0 and pd["jpeg_base64"]
+    assert client.post("/api/cameras/unknown/preview").status_code == 422
 
 
 def test_station_system_info_and_scanner_env(client, tmp_path, monkeypatch):

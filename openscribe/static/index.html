@@ -3067,15 +3067,25 @@ async function openScaleCalib(leafNum, opts = {}) {
   }
   const back = document.createElement('div');
   back.className = 'modal-back';
-  const close = () => back.remove();
+  let modalClosed = false;
+  const close = () => { modalClosed = true; back.remove(); };
   const unitFactor = u => u === 'in' ? 25.4 : u === 'cm' ? 10 : 1;
+  const liveShots = {};
+  const liveState = {};
+  const autoTried = {};
+  const rotDraft = {};
   const renderModal = () => {
     const stationOnly = !hasBook;
     const calProf = stationCalib(activeProf);
     const m = stationOnly ? (activeProf === 'folio' ? 'folio' : 'book_folio') : bookMode();
-    const rots = stationOnly
+    const baseRots = stationOnly
       ? {left: calProf?.rot_left ?? -90, right: calProf?.rot_right ?? 90, insert: calProf?.rot_insert ?? 90}
       : ((item && item.effective_rotations) || {left: calProf?.rot_left ?? -90, right: calProf?.rot_right ?? 90, insert: calProf?.rot_insert ?? 90});
+    const rots = {
+      left: rotDraft.left !== undefined ? rotDraft.left : baseRots.left,
+      right: rotDraft.right !== undefined ? rotDraft.right : baseRots.right,
+      insert: rotDraft.insert !== undefined ? rotDraft.insert : baseRots.insert,
+    };
     const role = opt ? opt.role : (m === 'folio' ? 'insert' : 'left');
     const cOpt = (cfg.camera_optics && cfg.camera_optics[role]) || {sensor_width_mm: 22.3, focal_length_mm: 50, working_distance_mm: 700};
     const curPpi = stationOnly ? ((calProf && calProf.scale_ppi) || (cfg.book_defaults && cfg.book_defaults.ppi) || 360) : effectivePpi();
@@ -3087,8 +3097,32 @@ async function openScaleCalib(leafNum, opts = {}) {
     const initW = !stationOnly && item && item.book_width_mm ? (initUnit === 'in' ? (item.book_width_mm / 25.4).toFixed(2) : (item.book_width_mm / 10).toFixed(1)) : '5.5';
     const initH = !stationOnly && item && item.book_height_mm ? (initUnit === 'in' ? (item.book_height_mm / 25.4).toFixed(2) : (item.book_height_mm / 10).toFixed(1)) : '8.5';
     const bCal = stationCalib('book'), fCal = stationCalib('folio');
+    const roleActive = r => m === 'folio' ? r === 'insert' : (m === 'book' ? r !== 'insert' : true);
+    const leafForSide = r => (hasBook && item && item.leaves)
+      ? (item.leaves.find(x => x.side === r && x.has_original) || item.leaves.find(x => x.side === r) || null)
+      : null;
+    const roleCardHtml = (r, title, selId) => {
+      const active = roleActive(r);
+      return `<div data-calcard="${r}" style="border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--card);display:grid;gap:6px;${active ? '' : 'opacity:.48'}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <strong style="font-size:12.5px">${title}</strong>
+          <span class="small muted" data-calbadge="${r}" style="font-size:11px">${active ? 'Ready' : 'Inactive'}</span>
+        </div>
+        <div data-calstage="${r}" style="position:relative;aspect-ratio:1/1;background:#141619;border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden">
+          <span style="position:absolute;top:5px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(15,23,42,.75);color:#fff;font-size:10px;font-weight:600;letter-spacing:.04em;padding:1px 6px;border-radius:999px;pointer-events:none;border:1px solid rgba(255,255,255,.18)">TOP ↑</span>
+          <img data-calimg="${r}" alt="${title} preview" style="display:none;max-width:100%;max-height:100%;width:auto;height:auto;transition:transform .16s ease">
+          <span data-calmsg="${r}" class="small" style="color:#cbd5e1;padding:10px;text-align:center;font-size:11.5px;line-height:1.35">${active ? 'Click Sample for live preview' : 'Unused in this mode'}</span>
+        </div>
+        <div class="small muted num" data-calmeta="${r}" style="font-size:11px;min-height:14px"></div>
+        <div style="display:flex;gap:4px;align-items:center">
+          <select id="${selId}" data-calrot-sel="${r}" style="flex:1;min-width:0;padding:4px 6px;font-size:12px">${options(cfg.rotations, rots[r], deg => deg + '°')}</select>
+          <button type="button" class="sm" data-calrot="${r}" title="Rotate +90° clockwise">↻ 90°</button>
+          <button type="button" class="sm ico" data-calshot="${r}" title="Shoot live sample from ${title}" aria-label="Shoot live sample">${ico('camera')}</button>
+        </div>
+      </div>`;
+    };
 
-    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="calibTitle" style="max-width:600px">
+    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="calibTitle" style="max-width:740px">
       <div class="modal-head"><h2 id="calibTitle">${stationOnly ? 'Station Rig Calibration' : 'Book Orientation &amp; Scale Calibration'}</h2><button type="button" class="icon sm" id="calibClose" aria-label="Close">${ico('close')}</button></div>
       <div style="display:grid;gap:12px">
         ${stationOnly ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--soft);padding:8px 10px;border-radius:8px">
@@ -3102,12 +3136,15 @@ async function openScaleCalib(leafNum, opts = {}) {
           <label class="f" style="flex:1 1 220px">Reference leaf for measurement<select id="scLeafPick">${item.leaves.map(x => `<option value="${x.leaf_number}" ${x.leaf_number === targetLeaf ? 'selected' : ''}>Leaf ${x.leaf_number} · ${SIDE[x.side]} · ${esc(x.page_type)} (${x.width || '?'}×${x.height || '?'} px${x.has_original ? ', cropped' : ''})</option>`).join('')}</select></label>
         </div>` : ''}
         <section style="border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:8px">
-          <h3>1. ${stationOnly ? `${activeProf === 'folio' ? 'Folio' : 'Book'} orientation baseline` : 'Book orientation (sticks for all pages)'}</h3>
-          <p class="small" style="margin:0">${stationOnly ? 'Saved to this rig profile so every new book started in this mode uses these orientations.' : 'Set orientation per camera for this book. Inserts use their own independent rotation.'}</p>
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
-            <label class="f" ${m === 'folio' ? 'style="opacity:.5"' : ''}>Left camera<select id="scRotLeft">${options(cfg.rotations, rots.left, r => r + '°')}</select></label>
-            <label class="f" ${m === 'folio' ? 'style="opacity:.5"' : ''}>Right camera<select id="scRotRight">${options(cfg.rotations, rots.right, r => r + '°')}</select></label>
-            <label class="f" ${m === 'book' ? 'style="opacity:.5"' : ''}>Insert / Folio<select id="scRotInsert">${options(cfg.rotations, rots.insert, r => r + '°')}</select></label>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <h3 style="margin:0">1. ${stationOnly ? `${activeProf === 'folio' ? 'Folio' : 'Book'} orientation baseline` : 'Book orientation (sticks for all pages)'}</h3>
+            <button type="button" class="sm ico" id="scShotAll">${ico('camera')}<span>Sample active cameras</span></button>
+          </div>
+          <p class="small" style="margin:0">${stationOnly ? 'Check each camera preview so printed text points to TOP ↑, then save this rig baseline.' : 'Rotate each active camera preview until printed text points to TOP ↑. Saved orientations stick for all spreads.'}</p>
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+            ${roleCardHtml('left', 'Left camera', 'scRotLeft')}
+            ${roleCardHtml('right', 'Right camera', 'scRotRight')}
+            ${roleCardHtml('insert', 'Insert / Folio', 'scRotInsert')}
           </div>
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
             ${canExist ? '<label class="check" style="font-size:12.5px"><input type="checkbox" id="scApplyExist" checked><span>Update existing leaves</span></label>' : ''}
@@ -3192,7 +3229,120 @@ async function openScaleCalib(leafNum, opts = {}) {
 
     $('#calibClose', back).onclick = close;
     back.onclick = e => { if (e.target === back) close(); };
-    $$('[data-calprof]', back).forEach(b => b.onclick = () => { activeProf = b.dataset.calprof; renderModal(); });
+    $$('[data-calprof]', back).forEach(b => b.onclick = () => { activeProf = b.dataset.calprof; Object.keys(rotDraft).forEach(k => delete rotDraft[k]); renderModal(); });
+
+    const syncRolePreview = r => {
+      const selEl = $(`[data-calrot-sel="${r}"]`, back);
+      const img = $(`[data-calimg="${r}"]`, back);
+      const msg = $(`[data-calmsg="${r}"]`, back);
+      const badge = $(`[data-calbadge="${r}"]`, back);
+      const meta = $(`[data-calmeta="${r}"]`, back);
+      if (!selEl || !img || !msg || !badge || !meta) return;
+      const deg = +selEl.value;
+      const st = liveState[r];
+      const shot = liveShots[r];
+      const leaf = leafForSide(r);
+      if (st === 'loading') {
+        badge.textContent = 'Shooting…';
+        msg.textContent = 'Capturing sample…';
+        msg.style.display = 'block';
+        if (img.dataset.srcKey) { img.style.opacity = '.35'; img.style.display = 'block'; }
+        return;
+      }
+      if (shot) {
+        if (img.dataset.srcKey !== shot.srcKey) {
+          img.src = `data:image/jpeg;base64,${shot.jpeg_base64}`;
+          img.dataset.srcKey = shot.srcKey;
+        }
+        img.style.transform = `rotate(${deg}deg)`;
+        img.style.opacity = '1';
+        img.style.display = 'block';
+        msg.style.display = 'none';
+        badge.textContent = 'Live sample';
+        const q = Math.abs(deg % 180) === 90;
+        const rw = q ? shot.height : shot.width, rh = q ? shot.width : shot.height;
+        meta.textContent = `${shot.model ? `${shot.model} · ` : ''}${rw && rh ? `${rw}×${rh}` : ''}${shot.blur_score >= 0 ? ` · sharp ${shot.blur_score}` : ''}`;
+        return;
+      }
+      if (st && st.error) {
+        if (!leaf) {
+          img.style.display = 'none';
+          msg.style.display = 'block';
+          msg.textContent = st.error;
+          badge.textContent = 'Unavailable';
+          meta.textContent = '';
+          return;
+        }
+      }
+      if (leaf) {
+        const key = `leaf-${leaf.leaf_number}-${ver(leaf)}`;
+        if (img.dataset.srcKey !== key) {
+          img.src = smallUrl(leaf);
+          img.dataset.srcKey = key;
+        }
+        img.style.transform = `rotate(${deg - (leaf.rotate_degree || 0)}deg)`;
+        img.style.opacity = '1';
+        img.style.display = 'block';
+        msg.style.display = 'none';
+        badge.textContent = `Leaf ${leaf.leaf_number}`;
+        meta.textContent = `${leaf.width && leaf.height ? `${leaf.width}×${leaf.height} px · ` : ''}${leaf.page_type}`;
+        return;
+      }
+      img.style.display = 'none';
+      msg.style.display = 'block';
+      msg.textContent = roleActive(r) ? 'Click Sample for live preview' : 'Unused in this mode';
+      badge.textContent = roleActive(r) ? 'No leaf yet' : 'Inactive';
+      meta.textContent = '';
+    };
+
+    const shootCalRole = async r => {
+      liveState[r] = 'loading';
+      syncRolePreview(r);
+      try {
+        const res = await api('POST', `/api/cameras/${r}/preview`);
+        if (modalClosed || !document.body.contains(back)) return;
+        liveShots[r] = {...res, srcKey: `live-${r}-${Date.now()}`};
+        liveState[r] = 'ok';
+      } catch (err) {
+        if (modalClosed || !document.body.contains(back)) return;
+        liveState[r] = {error: err.message || 'Capture failed'};
+      }
+      syncRolePreview(r);
+    };
+
+    ['left', 'right', 'insert'].forEach(syncRolePreview);
+    $$('[data-calrot-sel]', back).forEach(s => s.onchange = () => {
+      const r = s.dataset.calrotSel;
+      rotDraft[r] = +s.value;
+      syncRolePreview(r);
+    });
+    $$('[data-calrot]', back).forEach(b => b.onclick = () => {
+      const r = b.dataset.calrot;
+      const selEl = $(`[data-calrot-sel="${r}"]`, back);
+      const list = cfg.rotations || [-90, 0, 90, 180, 270];
+      const idx = list.indexOf(+selEl.value);
+      const next = list[(idx + 1) % list.length];
+      selEl.value = String(next);
+      rotDraft[r] = next;
+      syncRolePreview(r);
+    });
+    $$('[data-calshot]', back).forEach(b => b.onclick = () => shootCalRole(b.dataset.calshot));
+    if ($('#scShotAll', back)) $('#scShotAll', back).onclick = async () => {
+      for (const r of ['left', 'right', 'insert'].filter(roleActive)) {
+        if (modalClosed || !document.body.contains(back)) return;
+        await shootCalRole(r);
+      }
+    };
+    const needAuto = ['left', 'right', 'insert'].filter(r => roleActive(r) && !liveShots[r] && !leafForSide(r) && !autoTried[r]);
+    if (needAuto.length) {
+      needAuto.forEach(r => { autoTried[r] = true; });
+      (async () => {
+        for (const r of needAuto) {
+          if (modalClosed || !document.body.contains(back)) return;
+          await shootCalRole(r);
+        }
+      })();
+    }
 
     const updPreview = () => {
       const swMm = +$('#scSensor', back).value, flMm = +$('#scFocal', back).value, dMm = +$('#scDist', back).value;

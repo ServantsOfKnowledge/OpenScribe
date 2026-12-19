@@ -447,6 +447,33 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return {"ok": True, "jpeg_base64": base64.b64encode(shot.jpeg).decode(),
                 "time": round(shot.camera_time, 2), "blur_score": blur_score}
 
+    @app.post("/api/cameras/{role}/preview")
+    def preview_camera_role(role: str, op: dict = Depends(current_agent)):
+        """Shoot one live sample frame from an active station camera role for calibration preview."""
+        if role not in ROLES:
+            raise WorkflowError(f"Unknown camera role: {role}", 422)
+        try:
+            shot = station.rig.shoot([role])[role]
+        except CameraError as exc:
+            raise WorkflowError(str(exc), 502) from exc
+        import numpy as np
+        arr = processor.cv2.imdecode(np.frombuffer(shot.jpeg, np.uint8), processor.cv2.IMREAD_COLOR)
+        h, w = (int(arr.shape[0]), int(arr.shape[1])) if arr is not None else (0, 0)
+        blur_score = station.compute_blur_score(arr)
+        cam_info = next((c for c in station.rig.status() if c.get("role") == role), {})
+        cfg_role = station.s.cameras.get(role)
+        return {
+            "ok": True,
+            "role": role,
+            "model": cam_info.get("model") or (cfg_role.model if cfg_role else "") or "",
+            "backend": cam_info.get("backend") or (cfg_role.backend if cfg_role else "") or "",
+            "width": w,
+            "height": h,
+            "time": round(shot.camera_time, 2),
+            "blur_score": blur_score,
+            "jpeg_base64": base64.b64encode(shot.jpeg).decode(),
+        }
+
     @app.post("/api/station/cameras/config")
     def pull_camera_config(body: CameraTest, op: dict = Depends(admin)):
         from .diagnostics import read_config_for

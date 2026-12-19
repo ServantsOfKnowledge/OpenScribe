@@ -87,6 +87,7 @@ def test_agent_cannot_change_station_or_agents(client):
     assert client.get("/api/agents").status_code == 403
     assert client.post("/api/agents", json={**AGENT, "username": "sneaky"}).status_code == 403
     assert client.post("/api/station/cameras/test", json={"config": {"backend": "simulated"}}).status_code == 403
+    assert client.post("/api/cameras/right/preview").status_code == 200
     assert client.get("/api/config").status_code == 200 and client.get("/api/cameras").status_code == 200
 
 
