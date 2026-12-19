@@ -26,8 +26,15 @@ def release_macos_ptp() -> None:
     """On macOS, launchd spawns ptpcamerad / mscamerad-xpc which claim USB PTP devices (-53)."""
     if sys.platform != "darwin":
         return
+    killed = False
     for proc in ("ptpcamerad", "mscamerad-xpc"):
-        subprocess.run(["pkill", "-9", "-x", proc], capture_output=True)
+        res = subprocess.run(["pkill", "-9", "-x", proc], capture_output=True)
+        if res.returncode == 0:
+            killed = True
+    if killed:
+        time.sleep(0.06)
+        for proc in ("ptpcamerad", "mscamerad-xpc"):
+            subprocess.run(["pkill", "-9", "-x", proc], capture_output=True)
 
 
 _SUMMARY_KEYS = ("cameramodel", "manufacturer", "serialnumber", "deviceversion", "batterylevel")
@@ -81,7 +88,7 @@ def _run_gphoto2(args: list[str], ptp_ip: bool = False, timeout: int = 20) -> su
     release_shell_sessions()
     cmd = ["gphoto2", "--quiet", *args]
     run = None
-    for attempt in range(2):
+    for attempt in range(3):
         if not ptp_ip:
             release_macos_ptp()
         try:
@@ -91,7 +98,7 @@ def _run_gphoto2(args: list[str], ptp_ip: bool = False, timeout: int = 20) -> su
         if run.returncode == 0:
             return run
         err = run.stderr or run.stdout
-        if attempt == 0 and not ptp_ip and sys.platform == "darwin" and "Could not claim the USB device" in err:
+        if attempt < 2 and not ptp_ip and sys.platform == "darwin" and "Could not claim the USB device" in err:
             continue
         detail = err.strip().splitlines()[-1:] or ["gphoto2 error"]
         raise CameraError(detail[0])
@@ -115,8 +122,9 @@ class _GphotoShellSession:
         self._popen = popen_fn or subprocess.Popen
         self._proc: subprocess.Popen | None = None
         self._tmpdir: tempfile.TemporaryDirectory | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._last_used = 0.0
+        self._retired = False
 
     def _read_until_sentinel(self, sentinel: bytes, timeout: float) -> bytes:
         assert self._proc is not None and self._proc.stdout is not None
@@ -143,6 +151,8 @@ class _GphotoShellSession:
                 )
 
     def _ensure_started(self, timeout: float = 15.0) -> Path:
+        if self._retired:
+            raise _ShellCaptureError("gphoto2 shell session was closed")
         if self._proc is not None and self._proc.poll() is None and self._tmpdir is not None:
             return Path(self._tmpdir.name)
         self.close()
@@ -152,6 +162,8 @@ class _GphotoShellSession:
         wdir = Path(self._tmpdir.name)
         env = {**os.environ, "LANG": "C", "LC_ALL": "C", "TERM": "dumb"}
         try:
+            if self._retired:
+                raise _ShellCaptureError("gphoto2 shell session was closed")
             self._proc = self._popen(
                 ["gphoto2", "--quiet", "--port", self.port_arg,
                  "--filename", "shot_%Y%m%d%H%M%S_%n.jpg", "--force-overwrite", "--shell"],
@@ -218,57 +230,71 @@ class _GphotoShellSession:
             self._last_used = time.monotonic()
             return Shot(role, jpeg, elapsed, f"{role}-{int(start)}.JPG")
 
-    def prewarm(self, keepalive_idle_s: float = 45.0, timeout: float = 12.0) -> bool:
-        """Start persistent shell ahead of first shot, or send lightweight keep-alive if idle."""
+    def prewarm(self, keepalive_idle_s: float = 45.0, timeout: float = 12.0, *, claim_usb: bool = False) -> bool:
+        """Start persistent shell ahead of first shot, optionally claiming USB so ptpcamerad cannot hijack it."""
         with self._lock:
             already_up = self._proc is not None and self._proc.poll() is None and self._tmpdir is not None
             self._ensure_started(timeout=timeout)
-            if already_up and (time.monotonic() - self._last_used) >= keepalive_idle_s:
+            if claim_usb or (already_up and (time.monotonic() - self._last_used) >= keepalive_idle_s):
                 assert self._proc is not None and self._proc.stdin is not None
-                self._proc.stdin.write(b"lcd .\n")
+                cmd = b"get-config /main/status/cameramodel\nlcd .\n" if claim_usb else b"lcd .\n"
+                self._proc.stdin.write(cmd)
                 self._proc.stdin.flush()
-                self._read_until_sentinel(b"Local directory now", timeout)
+                out_bytes = self._read_until_sentinel(b"Local directory now", timeout)
+                if b"*** Error" in out_bytes:
+                    self.close()
+                    if not self.ptp_ip:
+                        release_macos_ptp()
+                    self._ensure_started(timeout=timeout)
+                    assert self._proc is not None and self._proc.stdin is not None
+                    self._proc.stdin.write(cmd)
+                    self._proc.stdin.flush()
+                    retry_bytes = self._read_until_sentinel(b"Local directory now", timeout)
+                    if b"*** Error" in retry_bytes:
+                        self.close()
+                        return False
             self._last_used = time.monotonic()
             return True
 
     def close(self) -> None:
-        proc, tmpdir = self._proc, self._tmpdir
-        self._proc = None
-        self._tmpdir = None
-        if proc is not None:
-            try:
-                if proc.poll() is None and proc.stdin is not None:
-                    proc.stdin.write(b"quit\n")
-                    proc.stdin.flush()
-                    proc.wait(timeout=1.5)
-            except Exception:
-                pass
-            if proc.poll() is None:
+        with self._lock:
+            proc, tmpdir = self._proc, self._tmpdir
+            self._proc = None
+            self._tmpdir = None
+            if proc is not None:
                 try:
-                    proc.terminate()
-                    proc.wait(timeout=1.0)
+                    if proc.poll() is None and proc.stdin is not None:
+                        proc.stdin.write(b"quit\n")
+                        proc.stdin.flush()
+                        proc.wait(timeout=1.5)
                 except Exception:
+                    pass
+                if proc.poll() is None:
                     try:
-                        proc.kill()
+                        proc.terminate()
+                        proc.wait(timeout=1.0)
                     except Exception:
-                        pass
-            for s in (proc.stdin, proc.stdout):
-                if s is not None:
-                    try:
-                        s.close()
-                    except Exception:
-                        pass
-        if tmpdir is not None:
-            try:
-                tmpdir.cleanup()
-            except Exception:
-                pass
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                for s in (proc.stdin, proc.stdout):
+                    if s is not None:
+                        try:
+                            s.close()
+                        except Exception:
+                            pass
+            if tmpdir is not None:
+                try:
+                    tmpdir.cleanup()
+                except Exception:
+                    pass
 
 
 def _get_shell_session(port_arg: str, ptp_ip: bool = False) -> _GphotoShellSession:
     with _SHELL_LOCK:
         sess = _SHELL_SESSIONS.get(port_arg)
-        if sess is None:
+        if sess is None or sess._retired:
             sess = _GphotoShellSession(port_arg, ptp_ip=ptp_ip)
             _SHELL_SESSIONS[port_arg] = sess
         return sess
@@ -283,6 +309,8 @@ def release_shell_sessions(port_arg: str | None = None) -> None:
         else:
             s = _SHELL_SESSIONS.pop(port_arg, None)
             targets = [s] if s is not None else []
+        for sess in targets:
+            sess._retired = True
     for sess in targets:
         sess.close()
 
@@ -291,12 +319,15 @@ def capture_via_gphoto2(port: str, role: str, *, ptp_ip: bool = False, timeout: 
     """Capture using persistent gphoto2 shell first, falling back to one-shot gphoto2 CLI on error."""
     parg = _port_arg(port, ptp_ip)
     if os.environ.get("OPENSCRIBE_GPHOTO2_PERSISTENT", "1") != "0":
-        try:
-            return _get_shell_session(parg, ptp_ip=ptp_ip).capture(role, timeout=float(timeout))
-        except CameraError:
-            raise
-        except Exception:
-            release_shell_sessions(parg)
+        for _ in range(2):
+            try:
+                return _get_shell_session(parg, ptp_ip=ptp_ip).capture(role, timeout=float(timeout))
+            except CameraError:
+                raise
+            except Exception:
+                release_shell_sessions(parg)
+                if not ptp_ip:
+                    release_macos_ptp()
 
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "shot.jpg"
@@ -304,7 +335,7 @@ def capture_via_gphoto2(port: str, role: str, *, ptp_ip: bool = False, timeout: 
         cmd = ["gphoto2", "--quiet", "--port", parg, "--capture-image-and-download",
                "--filename", str(target), "--force-overwrite"]
         run = None
-        for attempt in range(2):
+        for attempt in range(3):
             if not ptp_ip:
                 release_macos_ptp()
             try:
@@ -314,7 +345,7 @@ def capture_via_gphoto2(port: str, role: str, *, ptp_ip: bool = False, timeout: 
             if run.returncode == 0 and target.exists():
                 break
             err_text = (run.stderr or run.stdout)
-            if attempt == 0 and not ptp_ip and sys.platform == "darwin" and "Could not claim the USB device" in err_text:
+            if attempt < 2 and not ptp_ip and sys.platform == "darwin" and "Could not claim the USB device" in err_text:
                 continue
             detail = err_text.strip().splitlines()[-1:] or ["no output"]
             raise CameraError(f"{role} camera on {port} failed: {detail[0]}")
@@ -407,5 +438,4 @@ class Gphoto2Camera(Camera):
     def prewarm(self) -> bool:
         if os.environ.get("OPENSCRIBE_GPHOTO2_PERSISTENT", "1") == "0":
             return False
-        _get_shell_session(_port_arg(self.port, False), ptp_ip=False).prewarm()
-        return True
+        return _get_shell_session(_port_arg(self.port, False), ptp_ip=False).prewarm(claim_usb=(sys.platform == "darwin"))

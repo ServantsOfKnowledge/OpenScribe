@@ -332,7 +332,10 @@ body.scribe-fs .book-head{margin-bottom:4px}
 body.scribe-fs .book-top{padding-bottom:2px;gap:8px}
 body.scribe-fs .book-top h1{font-size:1.1rem}
 body.scribe-fs .book-head .tabs a{padding:5px 10px;font-size:13px}
-body.scribe-fs .steps,body.scribe-fs .legend,body.scribe-fs .tools-hint{display:none}
+body.scribe-fs .legend,body.scribe-fs .tools-hint{display:none}
+body.scribe-fs .steps{margin-bottom:4px}
+body.scribe-fs .step{padding:4px 10px;font-size:12px}
+body.scribe-fs .stage{padding:4px 8px}
 body.scribe-fs .cap-wrap{gap:4px}
 body.scribe-fs .tools{gap:6px 8px;font-size:12.5px}
 .details{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
@@ -1130,8 +1133,12 @@ const jp2Text = () => {
   return procTxt + jp2Txt;
 };
 
+function finishBtnHtml() {
+  return `<button class="primary sm ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
+}
+
 function stageActionHtml() {
-  if (isOpen()) return `<button class="primary ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
+  if (isOpen()) return tab === 'capture' ? '' : finishBtnHtml();
   if (item.state === 'ready_for_packaging') return `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book now (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button><button class="ico" id="pkgBgBtn" ${busy ? 'disabled' : ''} title="Queue packaging + Repub upload in the background and immediately start the next book">${ico('upload')}<span>Package &amp; Next book</span></button>`;
   if (item.state === 'packaging') return `<span class="chip">${esc((item.package_job && item.package_job.detail) || 'Packaging in background…')}</span> <a class="sm button" href="#/" style="text-decoration:none;border:1px solid var(--line2);padding:4px 9px;border-radius:7px;font-size:12.5px;color:var(--ink)">Start next book →</a>`;
   if (item.state === 'packaging_completed') return `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
@@ -1149,11 +1156,11 @@ function steps() {
     ['Review', 'Check, retype, retake'],
     ['Package', 'JP2, scandata, metadata'],
     ['Send to Repub', item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (item.repub_state || 'Queued') : 'Hand off the package']];
-  const action = scribeFsActive() ? '' : stageActionHtml();
+  const action = stageActionHtml();
   return `<div class="steps" role="list">${list.map(([t, s], k) => {
     const n = k + 1, isNow = n === curStep, isDone = n < progressAt && !isNow;
     return `<button type="button" data-step-btn="${n}" class="step ${isDone ? 'done' : ''} ${isNow ? 'now' : ''}" role="listitem" ${isNow ? 'aria-current="step"' : ''}><b>${n < progressAt ? '✓' : n}</b><span>${t}<small>${s}</small></span></button>`;
-  }).join('')}<div class="stage">${action}</div></div>`;
+  }).join('')}${action ? `<div class="stage">${action}</div>` : ''}</div>`;
 }
 function bookCheckState() {
   if (!item) return {errors: [], warnings: [], html: '', count: 0, title: ''};
@@ -1229,7 +1236,6 @@ function render() {
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
-        ${fsOn ? `<span id="scribeFsStage" style="display:inline-flex;gap:6px;align-items:center">${stageActionHtml()}</span>` : ''}
         ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS fullscreen' : 'OS fullscreen'}</span></button>` : ''}` : ''}
       </div>
     </div>
@@ -1541,7 +1547,7 @@ function captureTab() {
     ${laserWorkflowBannerHtml()}
     ${actHtml}
     ${viewers}
-    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (leaves.length ? inspector(leaves[0], {quick: true}) : '')}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
+    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (leaves.length ? inspector(leaves[0], {quick: true}) : '')}${isOpen() ? finishBtnHtml() : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
     ${item.leaves.length ? conditionPillsHtml(l || leaves[leaves.length - 1] || item.leaves[item.leaves.length - 1], {showLogBtn: true}) : ''}
     ${scanLogOpen ? `<div id="scanLogDrawer" class="scan-log-drawer"><h4>Scan Log &amp; Condition Notes</h4>${scanLogRows === null ? '<span class="small muted">Loading log…</span>' : scanLogRows.length ? `<ol>${scanLogRows.slice().reverse().slice(0, 40).map(ev => `<li class="num"><span class="muted">${new Date(ev.ts * 1000).toLocaleTimeString()}</span> <span style="${String(ev.event || '').startsWith('scan_note') ? 'color:#7d2219;font-weight:600' : 'color:var(--ink)'}">${esc(String(ev.event || '').replace(/_/g, ' '))}</span>${ev.operator ? ` <span class="muted">by ${esc(ev.operator)}</span>` : ''}</li>`).join('')}</ol>` : '<span class="small muted">No events logged yet.</span>'}</div>` : ''}
     <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted small" style="padding:10px">No leaves yet.</span>'}</div>
@@ -4524,7 +4530,7 @@ document.addEventListener('keydown', e => {
   }
   if (!item || busy || !location.hash.startsWith('#/book/') || (e.target.matches('button') && key === ' ')) return;
   if (e.shiftKey && key === 'Enter') {
-    const stageBtn = $('.stage button.primary, #scribeFsStage button.primary') || $('.stage button, #scribeFsStage button');
+    const stageBtn = $('#finish') || $('.stage button.primary') || $('.stage button');
     if (stageBtn && !stageBtn.disabled) { e.preventDefault(); stageBtn.click(); }
     return;
   }

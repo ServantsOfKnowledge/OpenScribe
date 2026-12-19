@@ -481,7 +481,8 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.post("/api/station/release-usb")
     def release_usb(op: dict = Depends(admin)):
-        from .cameras.gphoto2_driver import release_macos_ptp
+        from .cameras.gphoto2_driver import release_macos_ptp, release_shell_sessions
+        release_shell_sessions()
         release_macos_ptp()
         return {"ok": True, "cameras": station.rig.status()}
 
