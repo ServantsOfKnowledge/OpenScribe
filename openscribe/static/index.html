@@ -3151,10 +3151,25 @@ async function openScaleCalib(leafNum, opts = {}) {
   const liveState = {};
   const autoTried = {};
   const rotDraft = {};
+  let detectedCams = null;
+  let detectProblems = [];
+  let detectRunning = false;
+  let autoDetectStarted = false;
+  const camInfoFor = r => (cfg && cfg.cameras || []).find(c => c.role === r) || {role: r, backend: 'simulated', port: 'sim', simulated: true};
+  const camBindingLabel = r => {
+    const c = camInfoFor(r);
+    if (isCamSim(c)) return 'Simulated (not assigned to hardware)';
+    const tag = c.model || c.backend || 'Camera';
+    const port = c.port ? ` · ${c.port}` : '';
+    const err = (!c.ok && c.detail) ? ` · ${c.detail}` : '';
+    return `${tag}${port}${err}`;
+  };
   const renderModal = () => {
     const stationOnly = !hasBook;
     const calProf = stationCalib(activeProf);
     const m = stationOnly ? (activeProf === 'folio' ? 'folio' : 'book_folio') : bookMode();
+    const isAdmin = !!(me && me.role === 'admin');
+    const stepNum = n => stationOnly ? n + 1 : n;
     const baseRots = stationOnly
       ? {left: calProf?.rot_left ?? -90, right: calProf?.rot_right ?? 90, insert: calProf?.rot_insert ?? 90}
       : ((item && item.effective_rotations) || {left: calProf?.rot_left ?? -90, right: calProf?.rot_right ?? 90, insert: calProf?.rot_insert ?? 90});
@@ -3212,9 +3227,33 @@ async function openScaleCalib(leafNum, opts = {}) {
         ${hasLeaves ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <label class="f" style="flex:1 1 220px">Reference leaf for measurement<select id="scLeafPick">${item.leaves.map(x => `<option value="${x.leaf_number}" ${x.leaf_number === targetLeaf ? 'selected' : ''}>Leaf ${x.leaf_number} · ${SIDE[x.side]} · ${esc(x.page_type)} (${x.width || '?'}×${x.height || '?'} px${x.has_original ? ', cropped' : ''})</option>`).join('')}</select></label>
         </div>` : ''}
+        ${stationOnly ? `<section style="border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <h3 style="margin:0">1. Detect &amp; assign cameras</h3>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${isAdmin ? `<button type="button" class="sm primary ico" id="scDetectCams" ${detectRunning ? 'disabled' : ''}>${ico('refresh')}<span>${detectRunning ? 'Detecting…' : 'Detect cameras'}</span></button>` : ''}
+              ${isAdmin ? `<button type="button" class="sm" id="scReleaseUsb">Release USB</button>` : ''}
+              ${isAdmin ? `<a class="btn sm" href="#/station/cameras" id="scOpenCamSettings" style="text-decoration:none">Camera setup →</a>` : ''}
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px">
+            ${(activeProf === 'folio' ? ['insert'] : (m === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right'])).map(r => {
+              const ci = camInfoFor(r);
+              const lbl = r === 'insert' && activeProf === 'folio' ? 'Folio camera' : (SIDE[r] || r);
+              return `<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--soft);font-size:12px">
+                <i class="dot ${camDotClass(ci)}"></i>
+                <div style="min-width:0;flex:1">
+                  <div style="font-weight:600">${esc(lbl)}</div>
+                  <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(camBindingLabel(r))}</div>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+          <div id="scFoundCams" class="small"></div>
+        </section>` : ''}
         <section style="border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:8px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <h3 style="margin:0">1. ${stationOnly ? `${activeProf === 'folio' ? 'Folio' : 'Book'} orientation baseline` : 'Book orientation (sticks for all pages)'}</h3>
+            <h3 style="margin:0">${stepNum(1)}. ${stationOnly ? `${activeProf === 'folio' ? 'Folio' : 'Book'} orientation baseline` : 'Book orientation (sticks for all pages)'}</h3>
             <button type="button" class="sm ico" id="scShotAll">${ico('camera')}<span>Sample active cameras</span></button>
           </div>
           <p class="small" style="margin:0">${stationOnly ? 'Check each camera preview so printed text points to TOP ↑, then save this rig baseline.' : 'Rotate each active camera preview until printed text points to TOP ↑. Saved orientations stick for all spreads.'}</p>
@@ -3268,7 +3307,7 @@ async function openScaleCalib(leafNum, opts = {}) {
           </div>
         </section>` : ''}
         <section style="border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:8px">
-          <h3>${hasBook ? '4.' : '2.'} Camera optics &amp; baseline PPI</h3>
+          <h3>${hasBook ? '4.' : '3.'} Camera optics &amp; baseline PPI</h3>
           ${opt && opt.exif_model ? `<p class="small" style="margin:0;color:var(--ok)">EXIF detected: <b>${esc(opt.exif_model)}</b>${opt.exif_focal_length_mm ? ` · ${opt.exif_focal_length_mm} mm` : ''}${opt.exif_sensor_width_mm ? ` · sensor ${opt.exif_sensor_width_mm} mm` : ''}</p>` : ''}
           <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <label class="f">Camera preset<select id="scPreset"><option value="">Custom…</option>${SENSOR_PRESETS.map(([v, t]) => `<option value="${v}" ${Math.abs((opt ? opt.sensor_width_mm : cOpt.sensor_width_mm) - +v) < 0.2 ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
@@ -3291,7 +3330,7 @@ async function openScaleCalib(leafNum, opts = {}) {
         </section>
         <section style="border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:8px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <h3 style="margin:0">${hasBook ? '5.' : '3.'} Optimize camera settings (ISO, Aperture, WB, Format)</h3>
+            <h3 style="margin:0">${hasBook ? '5.' : '4.'} Optimize camera settings (ISO, Aperture, WB, Format)</h3>
             <button type="button" class="sm" id="scOptRefresh">Inspect live cameras</button>
           </div>
           <p class="small" style="margin:0">Locks archival JPEG quality, low noise-free base ISO, ~f/8 depth of field, anti-blur shutter, and consistent white balance on connected DSLRs/PTP rigs.</p>
@@ -3366,10 +3405,14 @@ async function openScaleCalib(leafNum, opts = {}) {
         meta.textContent = `${leaf.width && leaf.height ? `${leaf.width}×${leaf.height} px · ` : ''}${leaf.page_type}`;
         return;
       }
+      const ci = camInfoFor(r);
+      const isSim = isCamSim(ci);
       img.style.display = 'none';
       msg.style.display = 'block';
-      msg.textContent = roleActive(r) ? 'Click Sample for live preview' : 'Unused in this mode';
-      badge.textContent = roleActive(r) ? 'No leaf yet' : 'Inactive';
+      msg.textContent = !roleActive(r)
+        ? 'Unused in this mode'
+        : (stationOnly && isSim ? 'Simulated — detect & assign a hardware camera in Step 1 above (or click camera icon to test)' : 'Click Sample for live preview');
+      badge.textContent = !roleActive(r) ? 'Inactive' : (isSim ? 'Simulated' : 'Ready');
       meta.textContent = '';
     };
 
@@ -3387,6 +3430,103 @@ async function openScaleCalib(leafNum, opts = {}) {
       }
       syncRolePreview(r);
     };
+
+    const assignRoles = activeProf === 'folio' ? ['insert'] : (m === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right']);
+    const renderFoundCams = () => {
+      const box = $('#scFoundCams', back);
+      if (!box) return;
+      if (!isAdmin) {
+        box.innerHTML = '<span class="muted">Station Admin access is required to detect or reassign station cameras.</span>';
+        return;
+      }
+      if (detectRunning) {
+        box.innerHTML = '<span class="muted">Scanning connected USB DSLRs, video devices, and paired mobile cameras…</span>';
+        return;
+      }
+      if (detectedCams === null) {
+        box.innerHTML = '<span class="muted">Click <b>Detect cameras</b> to scan USB/video/mobile cameras and bind them to Left / Right / Folio.</span>';
+        return;
+      }
+      const prob = detectProblems.length ? `<div class="small" style="color:var(--bad);margin-bottom:4px">${esc(detectProblems.join(' '))}</div>` : '';
+      if (!detectedCams.length) {
+        box.innerHTML = prob + '<div class="notice warn" style="margin:0;padding:8px 10px">No hardware cameras detected yet. Turn cameras on, connect USB/video cables (or open <code>/camera</code> on a phone), and click <b>Detect cameras</b> again. If using Linux Docker, verify <code>docker-compose.usb.yml</code> is active; on macOS use <code>--mode native</code>.</div>';
+        return;
+      }
+      box.innerHTML = prob + `<ul class="found" style="margin:0">${detectedCams.map((c, i) => {
+        if (c.unsupported) return `<li><b>${esc(c.model)}</b> <span class="muted num">${esc(c.port)}</span> — <span class="small">${esc(c.note || '')}</span></li>`;
+        const btns = assignRoles.map(r => {
+          const cur = camInfoFor(r);
+          const already = !isCamSim(cur) && cur.port === c.port;
+          const lbl = r === 'insert' && activeProf === 'folio' ? 'Folio' : (SIDE[r] || r);
+          return `<button type="button" class="sm ${already ? 'primary' : ''}" data-scassign="${i}" data-scrole="${r}">${already ? `✓ ${esc(lbl)}` : `Assign ${esc(lbl)}`}</button>`;
+        }).join(' ');
+        return `<li style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span><b>${esc(c.model)}</b> <span class="muted num">${esc(c.backend)} · ${esc(c.port)}</span></span>
+          <span style="display:flex;gap:4px;flex-wrap:wrap">${btns}</span>
+        </li>`;
+      }).join('')}</ul>`;
+      $$('[data-scassign]', box).forEach(btn => btn.onclick = async () => {
+        const cam = detectedCams[+btn.dataset.scassign], role = btn.dataset.scrole;
+        btn.disabled = true;
+        try {
+          await api('PUT', '/api/station', {cameras: {[role]: {backend: cam.backend, port: cam.port, ptp_ip: !!cam.ptp_ip}}});
+          if (modalClosed || !document.body.contains(back)) return;
+          cfg = await api('GET', '/api/config');
+          renderCams(cfg.cameras);
+          if (st && st.cameras && st.cameras[role]) {
+            st.cameras[role] = {...st.cameras[role], backend: cam.backend, port: cam.port, ptp_ip: !!cam.ptp_ip};
+          }
+          delete liveShots[role];
+          delete liveState[role];
+          autoTried[role] = true;
+          say(`${cam.model} assigned to ${role === 'insert' && activeProf === 'folio' ? 'Folio' : role} camera (${cam.port}).`);
+          renderModal();
+          shootCalRole(role);
+        } catch (err) {
+          btn.disabled = false;
+          say(err.message, true);
+        }
+      });
+    };
+
+    const runDetectCams = async () => {
+      if (!isAdmin || detectRunning) return;
+      detectRunning = true;
+      const btn = $('#scDetectCams', back);
+      if (btn) btn.disabled = true;
+      renderFoundCams();
+      try {
+        const res = await api('GET', '/api/station/cameras/detect');
+        if (modalClosed || !document.body.contains(back)) return;
+        detectedCams = res.cameras || [];
+        detectProblems = res.problems || [];
+      } catch (err) {
+        if (modalClosed || !document.body.contains(back)) return;
+        detectedCams = [];
+        detectProblems = [err.message || 'Camera detection failed'];
+      } finally {
+        detectRunning = false;
+        if (!modalClosed && document.body.contains(back)) {
+          const b2 = $('#scDetectCams', back);
+          if (b2) b2.disabled = false;
+          renderFoundCams();
+        }
+      }
+    };
+
+    if (stationOnly) {
+      renderFoundCams();
+      if ($('#scDetectCams', back)) $('#scDetectCams', back).onclick = runDetectCams;
+      if ($('#scReleaseUsb', back)) $('#scReleaseUsb', back).onclick = async () => {
+        try { await api('POST', '/api/station/release-usb'); say('Released desktop USB camera locks.'); runDetectCams(); }
+        catch (err) { say(err.message, true); }
+      };
+      if ($('#scOpenCamSettings', back)) $('#scOpenCamSettings', back).onclick = () => close();
+      if (isAdmin && !autoDetectStarted) {
+        autoDetectStarted = true;
+        runDetectCams();
+      }
+    }
 
     ['left', 'right', 'insert'].forEach(syncRolePreview);
     $$('[data-calrot-sel]', back).forEach(s => s.onchange = () => {
@@ -3413,10 +3553,10 @@ async function openScaleCalib(leafNum, opts = {}) {
       }
     };
     if ($('#scInsertCal', back)) $('#scInsertCal', back).ontoggle = e => {
-      if (e.target.open && !liveShots.insert && !leafForSide('insert')) shootCalRole('insert');
+      if (e.target.open && !liveShots.insert && !leafForSide('insert') && (!stationOnly || !isCamSim(camInfoFor('insert')))) shootCalRole('insert');
     };
     const initCalRoles = m === 'folio' ? ['insert'] : ['left', 'right'];
-    const needAuto = initCalRoles.filter(r => !liveShots[r] && !leafForSide(r) && !autoTried[r]);
+    const needAuto = initCalRoles.filter(r => !liveShots[r] && !leafForSide(r) && !autoTried[r] && (!stationOnly || !isCamSim(camInfoFor(r))));
     if (needAuto.length) {
       needAuto.forEach(r => { autoTried[r] = true; });
       (async () => {

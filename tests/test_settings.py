@@ -276,6 +276,20 @@ def test_station_system_info_and_scanner_env(client, tmp_path, monkeypatch):
     # Agents cannot inspect admin system-info
     assert client.get("/api/station/diagnostics").status_code == 200
 
+    from openscribe.diagnostics import camera_troubleshoot_hint
+    docker_hint = camera_troubleshoot_hint(
+        "gphoto2",
+        "left camera on usb:003,067 failed: An error occurred in the io-library ('Could not find the requested device on the USB port'): No error description available",
+        containerized=True,
+    )
+    assert "docker-compose.usb.yml" in docker_hint
+    native_hint = camera_troubleshoot_hint(
+        "gphoto2",
+        "left camera on usb:003,067 failed: An error occurred in the io-library ('Could not find the requested device on the USB port')",
+        containerized=False,
+    )
+    assert "Detect cameras" in native_hint
+
 
 def test_allowed_collection_sets_and_defaults(client):
     all_sets = client.get("/api/config").json()["all_collection_sets"]

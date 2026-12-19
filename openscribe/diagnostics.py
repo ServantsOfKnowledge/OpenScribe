@@ -59,19 +59,42 @@ def gphoto2_version() -> str:
     return _GPHOTO2_VERSION
 
 
-def camera_troubleshoot_hint(backend: str, detail: str, os_name: str | None = None) -> str:
+def _in_container() -> bool:
+    return Path("/.dockerenv").exists() or os.environ.get("container") == "docker"
+
+
+def _usb_bus_has_nodes() -> bool:
+    bus = Path("/dev/bus/usb")
+    if not bus.is_dir():
+        return False
+    try:
+        return any(bus.iterdir())
+    except OSError:
+        return False
+
+
+def camera_troubleshoot_hint(backend: str, detail: str, os_name: str | None = None,
+                             containerized: bool | None = None) -> str:
     os_name = os_name or platform.system()
+    in_docker = _in_container() if containerized is None else containerized
     low = (detail or "").lower()
     if not detail:
         return ""
     if "could not claim the usb device" in low or "-53" in low:
         if os_name == "Darwin":
             return "macOS ptpcamerad/mscamerad-xpc is holding the USB device. Close Photos/Image Capture and retry Test shot or Release USB."
-        return "Another process is claiming the USB camera. Close desktop photo importers and check USB permissions."
+        return "Another process (e.g. Linux gvfs-gphoto2) is claiming the USB camera. Stop desktop photo importers or run pkill -f gvfs-gphoto2 on the host."
+    if "could not find the requested device" in low or "no camera on" in low:
+        if in_docker:
+            return (
+                "USB camera not found inside Docker. On Linux, recreate the container with "
+                "'-f docker-compose.yml -f docker-compose.usb.yml' (mounting /dev/bus/usb as a volume), "
+                "ensure the camera is powered on, and click Detect cameras (USB bus/dev numbers change on replug). "
+                "On macOS, Docker Desktop cannot pass USB DSLRs — run './scripts/install-station.sh --mode native'."
+            )
+        return "Camera not found at that USB port (usb:BUS,DEV changes when power-cycled or replugged). Turn camera on and click Detect cameras."
     if "unknown port" in low or "-5" in low:
         return "USB port changed or device is PTP-import only (like an iPhone). Re-run Detect cameras, or use Mobile phone (browser) for phones."
-    if "no camera on" in low:
-        return "Camera not found at that USB port (ports change on replug/power cycle). Power on camera and run Detect cameras."
     if "gphoto2 is not installed" in low:
         return "Install the gphoto2 CLI package on the station host."
     if backend == "mobile" and "not connected" in low:
@@ -524,7 +547,7 @@ def collect_system_info(station) -> dict:
 
     os_name = platform.system()
     distro = _os_distro_label()
-    containerized = Path("/.dockerenv").exists() or os.environ.get("container") == "docker"
+    containerized = _in_container()
     hostname = socket.gethostname()
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -638,6 +661,20 @@ def collect_system_info(station) -> dict:
             "version": "running (may lock USB cameras)" if gvfs_busy else "clear",
             "path": "",
             "detail": "Stop/mask gvfs-gphoto2-volume-monitor if USB DSLR gives Error -53" if gvfs_busy else "No desktop USB MTP/PTP lock conflict",
+        })
+
+    if containerized:
+        usb_ok = _usb_bus_has_nodes()
+        tools.append({
+            "id": "docker_usb", "name": "Docker USB Bus Passthrough", "category": "Cameras",
+            "status": "ok" if usb_ok else "warn",
+            "version": "/dev/bus/usb mounted" if usb_ok else "no USB bus nodes",
+            "path": "/dev/bus/usb" if usb_ok else "",
+            "detail": (
+                "Host USB bus passed through to container"
+                if usb_ok else
+                "Start container with docker-compose.usb.yml on Linux (macOS Docker VM cannot pass USB DSLRs; use --mode native)"
+            ),
         })
 
     # ---- Services & subsystems ----------------------------------------------

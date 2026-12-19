@@ -257,7 +257,21 @@ mkdir -p "${DATA_DIR}" "${BOOKS_DIR}"
 detect_dependencies
 update_hosts_entry "${STATION_NAME}" "${HOSTS_FILE}"
 
+if [[ "${USB_PASSTHROUGH}" == "auto" ]]; then
+  if [[ "${MODE}" != "native" && "${OS}" == "Linux" && -d /dev/bus/usb ]]; then
+    USB_PASSTHROUGH=1
+  else
+    USB_PASSTHROUGH=0
+  fi
+fi
+
+COMPOSE_FILE_LIST="docker-compose.yml"
+if [[ "${USB_PASSTHROUGH}" -eq 1 ]]; then
+  COMPOSE_FILE_LIST="docker-compose.yml:docker-compose.usb.yml"
+fi
+
 cat > .env <<EOF
+COMPOSE_FILE=${COMPOSE_FILE_LIST}
 OPENSCRIBE_PORT=${PORT}
 OPENSCRIBE_HTTPS_PORT=${HTTPS_PORT}
 OPENSCRIBE_DATA_DIR=${DATA_DIR}
@@ -286,21 +300,16 @@ if [[ "${MODE}" == "native" ]]; then
     "${VENV_DIR}/bin/python" -m openscribe
 fi
 
-# Docker mode
-if [[ "${USB_PASSTHROUGH}" == "auto" ]]; then
-  if [[ "${OS}" == "Linux" && -d /dev/bus/usb ]]; then
-    USB_PASSTHROUGH=1
-  else
-    USB_PASSTHROUGH=0
-  fi
-fi
-
 # Check Linux gvfs-gphoto2 USB lock conflict
 if [[ "${OS}" == "Linux" && "${USB_PASSTHROUGH}" -eq 1 ]]; then
-  if pgrep -f gvfs-gphoto2-volume-monitor >/dev/null 2>&1; then
-    echo "Notice [USB Claim Bottleneck]: gvfs-gphoto2-volume-monitor is running on the Linux host and may block DSLR capture (-53)." >&2
-    pkill -f gvfs-gphoto2-volume-monitor >/dev/null 2>&1 || true
-    systemctl --user mask gvfs-gphoto2-volume-monitor.service >/dev/null 2>&1 || true
+  if pgrep -f "gvfs-gphoto2-volume-monitor|gvfsd-gphoto2" >/dev/null 2>&1; then
+    echo "Notice [USB Claim Bottleneck]: gvfs-gphoto2 is running on the Linux host and may block DSLR capture (-53)." >&2
+    pkill -f "gvfs-gphoto2-volume-monitor|gvfsd-gphoto2" >/dev/null 2>&1 || true
+    if [[ -n "${SUDO_USER:-}" ]]; then
+      sudo -u "${SUDO_USER}" systemctl --user mask gvfs-gphoto2-volume-monitor.service >/dev/null 2>&1 || true
+    else
+      systemctl --user mask gvfs-gphoto2-volume-monitor.service >/dev/null 2>&1 || true
+    fi
   fi
 fi
 
