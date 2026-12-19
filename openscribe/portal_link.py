@@ -179,6 +179,8 @@ class PortalLink:
             "rights_noindex": bool(b.get("rights_noindex")),
             "rights_printdisabled": bool(b.get("rights_printdisabled")),
             "rights_note": b.get("rights_note", ""),
+            "license_url": b.get("license_url", ""),
+            "rights_statement": b.get("rights_statement", ""),
             "rights_decided_by": b.get("rights_decided_by", ""),
             "rights_decided_at": b.get("rights_decided_at"),
             "book_size": book_size,

@@ -119,6 +119,8 @@ def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: s
 
     r_status = str(item.get("rights_status") or "").strip()
     r_note = str(item.get("rights_note") or "").strip()
+    lic_url = str(item.get("license_url") or "").strip()
+    r_stmt = str(item.get("rights_statement") or "").strip()
     collections = list(cset["collections"])
     use_noindex = bool(cset.get("never_index"))
     if r_status in ("in_copyright", "unsure"):
@@ -154,6 +156,10 @@ def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: s
     for tag in ("publisher", "date", "volume", "isbn"):
         if item.get(tag):
             add(tag, item[tag])
+    if lic_url:
+        add("licenseurl", lic_url)
+    if r_stmt:
+        add("rights", r_stmt)
     if r_status:
         add("rights_status", r_status)
         if r_status == "public_domain":

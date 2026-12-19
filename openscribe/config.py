@@ -24,6 +24,18 @@ from pathlib import Path
 # Provisional list: the full list still has to come from Scribe3's page type menu.
 PAGE_TYPES = ["Normal", "Cover", "Title", "Technical", "Index", "Color Card", "Foldout", "Map", "Insert"]
 RIGHTS_STATUSES = ("", "public_domain", "permission", "in_copyright", "unsure")
+LICENSE_PRESETS = (
+    {"url": "", "code": "none", "label": "No license selected"},
+    {"url": "https://creativecommons.org/publicdomain/mark/1.0/", "code": "pdm-1.0", "label": "Public Domain Mark 1.0 (No known copyright)"},
+    {"url": "https://creativecommons.org/publicdomain/zero/1.0/", "code": "cc0-1.0", "label": "CC0 1.0 Universal (Public Domain Dedication)"},
+    {"url": "https://creativecommons.org/licenses/by/4.0/", "code": "cc-by-4.0", "label": "CC BY 4.0 (Attribution)"},
+    {"url": "https://creativecommons.org/licenses/by-sa/4.0/", "code": "cc-by-sa-4.0", "label": "CC BY-SA 4.0 (Attribution-ShareAlike)"},
+    {"url": "https://creativecommons.org/licenses/by-nd/4.0/", "code": "cc-by-nd-4.0", "label": "CC BY-ND 4.0 (Attribution-NoDerivatives)"},
+    {"url": "https://creativecommons.org/licenses/by-nc/4.0/", "code": "cc-by-nc-4.0", "label": "CC BY-NC 4.0 (Attribution-NonCommercial)"},
+    {"url": "https://creativecommons.org/licenses/by-nc-sa/4.0/", "code": "cc-by-nc-sa-4.0", "label": "CC BY-NC-SA 4.0 (Attribution-NonCommercial-ShareAlike)"},
+    {"url": "https://creativecommons.org/licenses/by-nc-nd/4.0/", "code": "cc-by-nc-nd-4.0", "label": "CC BY-NC-ND 4.0 (Attribution-NonCommercial-NoDerivatives)"},
+)
+LICENSE_URL_LABELS = {entry["url"]: entry["label"] for entry in LICENSE_PRESETS if entry["url"]}
 ROTATIONS = [-90, 0, 90, 180, 270]
 ROLES = ("left", "right", "insert")
 SCAN_MODES = ("book", "folio", "book_folio")

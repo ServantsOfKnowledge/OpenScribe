@@ -331,8 +331,16 @@ def test_offline_remote_station_keeps_internet_items_open_and_auto_catches_up_to
     assert b_mid["kept_open"] is True
     assert any(t["type"] == "isbn_lookup" and t["isbn"] == "9780140328721" for t in b_mid["pending_online"])
 
-    # Staff confirms Technical rights decision while still offline (In Copyright -> noindex & printdisabled)
-    assert client.post(f"{base}/confirm-metadata", json={"fields": {"isbn": "9780140328721"}, "rights_status": "in_copyright"}).status_code == 200
+    # Staff confirms Technical rights decision + Internet Archive license while still offline (In Copyright -> noindex & printdisabled)
+    assert client.post(
+        f"{base}/confirm-metadata",
+        json={
+            "fields": {"isbn": "9780140328721"},
+            "rights_status": "in_copyright",
+            "license_url": "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+            "rights_statement": "Copyrighted heritage work; printdisabled access only",
+        },
+    ).status_code == 200
     assert client.post(f"{base}/finish").status_code == 200
     assert client.post(f"{base}/package").status_code == 200
 
@@ -355,6 +363,8 @@ def test_offline_remote_station_keeps_internet_items_open_and_auto_catches_up_to
     assert detail_mid["local_staged"] is True
     assert detail_mid["isbn"] == "9780140328721"
     assert detail_mid["rights_status"] == "in_copyright"
+    assert detail_mid["license_url"] == "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+    assert detail_mid["rights_statement"] == "Copyrighted heritage work; printdisabled access only"
     assert detail_mid["rights_noindex"] is True and detail_mid["rights_printdisabled"] is True
     assert {t["type"] for t in detail_mid["pending_online"]} == {"isbn_lookup", "repub_upload"}
     assert portal.get("/api/overview").json()["kept_open_books"] == 1

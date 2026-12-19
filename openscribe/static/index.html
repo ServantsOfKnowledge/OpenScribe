@@ -1353,6 +1353,9 @@ function pagesTab() {
 function detailsTab() {
   const can = reviewing(), cset = cfg.collection_sets.find(c => c.name === item.collection_set) || {};
   const f = (name, label, attrs = '') => `<label class="f">${label}<input name="${name}" value="${esc(item[name])}" ${attrs} ${can ? '' : 'disabled'}></label>`;
+  const presets = (cfg && cfg.license_presets) || [];
+  const curLic = String(item.license_url || '').trim();
+  const isCustomLic = Boolean(curLic && !presets.some(p => p.url === curLic));
   return `<div class="details">
     <form class="panel grid" id="book">
       <h2>Book details</h2>
@@ -1375,6 +1378,19 @@ function detailsTab() {
         </select></label>
         ${f('rights_note', 'Rights / permission note')}
       </div>
+      <div class="two">
+        <label class="f">License (Internet Archive <code>licenseurl</code>)
+          <select id="licPreset" ${can ? '' : 'disabled'}>
+            ${presets.map(p => `<option value="${esc(p.url)}" ${!isCustomLic && curLic === p.url ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+            <option value="__custom__" ${isCustomLic ? 'selected' : ''}>Custom license URL…</option>
+          </select>
+          <div id="licCustomWrap" ${isCustomLic ? '' : 'hidden'} style="margin-top:6px">
+            <input name="license_url" id="licUrlInput" value="${esc(curLic)}" placeholder="https://creativecommons.org/licenses/by/4.0/" ${can ? '' : 'disabled'}>
+          </div>
+          <span class="hint">Writes <code>&lt;licenseurl&gt;</code> into <code>_meta.xml</code> using Creative Commons / Public Domain URLs like Internet Archive.</span>
+        </label>
+        ${f('rights_statement', 'Rights statement (<code>&lt;rights&gt;</code>)', 'placeholder="e.g. No known copyright restrictions"')}
+      </div>
       <label class="f">Notes<textarea name="notes" rows="3" ${can ? '' : 'disabled'}>${esc(item.notes)}</textarea></label>
       ${can ? '<div><button class="primary" type="submit">Save book details<kbd>⌘S</kbd></button></div>' : ''}
     </form>
@@ -1392,6 +1408,8 @@ function detailsTab() {
           <dl class="facts">
             <dt>Rights status</dt><dd><span class="qa-pill ${er.decided ? (er.noindex || er.printdisabled ? 'warn' : 'ok') : ''}">${esc(er.label || 'Not reviewed')}</span></dd>
             <dt>Archive flags</dt><dd>${er.noindex ? '<code>noindex</code>' : '<span class="muted">indexed</span>'} · ${er.printdisabled ? '<code>printdisabled</code>' : '<span class="muted">open access</span>'}</dd>
+            <dt>License</dt><dd>${er.license_url ? `<span class="qa-pill ok" title="${esc(er.license_url)}">${esc(er.license_label)}</span>` : '<span class="muted">None selected</span>'}</dd>
+            ${er.rights_statement ? `<dt>Rights tag</dt><dd class="small">${esc(er.rights_statement)}</dd>` : ''}
             <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
             <dt>Metadata</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
           </dl>
@@ -1734,6 +1752,13 @@ function bindBook() {
   if ($('#ptype')) $('#ptype').onchange = e => { const tn = e.target.dataset.editN !== undefined ? +e.target.dataset.editN : sel; edit(tn, {page_type: e.target.value}); };
   if ($('#rot')) $('#rot').onchange = e => { const tn = e.target.dataset.editN !== undefined ? +e.target.dataset.editN : sel; edit(tn, {rotate_degree: +e.target.value}); };
   const form = $('#book');
+  if ($('#licPreset') && $('#licUrlInput')) {
+    $('#licPreset').onchange = e => {
+      const v = e.target.value;
+      if (v === '__custom__') { $('#licCustomWrap').hidden = false; $('#licUrlInput').focus(); }
+      else { $('#licCustomWrap').hidden = true; $('#licUrlInput').value = v; }
+    };
+  }
   if (form) form.onsubmit = async e => {
     e.preventDefault();
     const prevProf = calibProfileFor(bookMode());
@@ -2228,6 +2253,23 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
           <span><b>${esc(lbl)}</b><div class="small muted">${esc(desc)}</div></span>
         </label>`).join('')}
       </div>
+      ${(() => {
+        const presets = (cfg && cfg.license_presets) || [];
+        const curLic = String(item.license_url || '').trim();
+        const isCustom = Boolean(curLic && !presets.some(p => p.url === curLic));
+        return `<div class="two" style="margin-top:6px">
+          <label class="f">Internet Archive License (<code>licenseurl</code>)
+            <select id="metaLicPreset">
+              ${presets.map(p => `<option value="${esc(p.url)}" ${!isCustom && curLic === p.url ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+              <option value="__custom__" ${isCustom ? 'selected' : ''}>Custom license URL…</option>
+            </select>
+            <div id="metaLicCustomWrap" ${isCustom ? '' : 'hidden'} style="margin-top:5px">
+              <input id="metaLicUrl" value="${esc(curLic)}" placeholder="https://creativecommons.org/licenses/by/4.0/">
+            </div>
+          </label>
+          <label class="f">Rights statement (<code>&lt;rights&gt;</code>, optional)<input id="metaRightsStmt" value="${esc(item.rights_statement || '')}" placeholder="e.g. No known copyright restrictions"></label>
+        </div>`;
+      })()}
       <label class="f" style="margin-top:4px">Permission / copyright note (optional)<input id="metaRightsNote" value="${esc(item.rights_note || '')}" placeholder="e.g. Pre-1928 Public Domain, CC-BY 4.0, or Publisher permission letter #42"></label>
     </div>
 
@@ -2251,6 +2293,13 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
     $$('.rights-opt', el).forEach(lbl => lbl.classList.toggle('pick', $('input', lbl).checked));
     $('#metaRightsFlags', el).innerHTML = flagsHtml(r.value);
   });
+  if ($('#metaLicPreset', el) && $('#metaLicUrl', el)) {
+    $('#metaLicPreset', el).onchange = e => {
+      const v = e.target.value;
+      if (v === '__custom__') { $('#metaLicCustomWrap', el).hidden = false; $('#metaLicUrl', el).focus(); }
+      else { $('#metaLicCustomWrap', el).hidden = true; $('#metaLicUrl', el).value = v; }
+    };
+  }
 
   const chkAll = $('#metaChkAll', el);
   if (chkAll) chkAll.onchange = () => $$('.meta-chk', el).forEach(c => { c.checked = chkAll.checked; });
@@ -2306,9 +2355,11 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
     });
     const pickedRights = $('input[name="mrights"]:checked', el)?.value || '';
     const rightsNote = ($('#metaRightsNote', el)?.value || '').trim();
-    if (!Object.keys(chosen).length && !pickedRights) {
+    const licUrl = ($('#metaLicUrl', el)?.value || '').trim();
+    const rightsStmt = ($('#metaRightsStmt', el)?.value || '').trim();
+    if (!Object.keys(chosen).length && !pickedRights && !licUrl && !rightsStmt) {
       const m = $('#metaMsg', el);
-      if (m) { m.textContent = 'Select a Copyright/Publishing option or metadata field to confirm.'; m.className = 'msg err'; }
+      if (m) { m.textContent = 'Select a Copyright/Publishing option, license, or metadata field to confirm.'; m.className = 'msg err'; }
       return;
     }
     const restrict = (pickedRights === 'in_copyright' || pickedRights === 'unsure');
@@ -2320,6 +2371,8 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
         rights_noindex: pickedRights ? restrict : null,
         rights_printdisabled: pickedRights ? restrict : null,
         rights_note: rightsNote,
+        license_url: licUrl,
+        rights_statement: rightsStmt,
       });
       lastMetaNotifiedSig = (item.metadata_suggestion && item.metadata_suggestion.signature) || '';
       closeModal();

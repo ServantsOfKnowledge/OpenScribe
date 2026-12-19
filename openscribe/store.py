@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS items (
     rights_noindex INTEGER NOT NULL DEFAULT 0,
     rights_printdisabled INTEGER NOT NULL DEFAULT 0,
     rights_note TEXT NOT NULL DEFAULT '',
+    license_url TEXT NOT NULL DEFAULT '',
+    rights_statement TEXT NOT NULL DEFAULT '',
     rights_decided_by TEXT NOT NULL DEFAULT '',
     rights_decided_at REAL,
     scale_ppi REAL NOT NULL DEFAULT 0,
@@ -112,6 +114,8 @@ ITEM_MIGRATIONS = {
     "rights_noindex": "INTEGER NOT NULL DEFAULT 0",
     "rights_printdisabled": "INTEGER NOT NULL DEFAULT 0",
     "rights_note": "TEXT NOT NULL DEFAULT ''",
+    "license_url": "TEXT NOT NULL DEFAULT ''",
+    "rights_statement": "TEXT NOT NULL DEFAULT ''",
     "rights_decided_by": "TEXT NOT NULL DEFAULT ''",
     "rights_decided_at": "REAL",
     "scale_ppi": "REAL NOT NULL DEFAULT 0",
@@ -136,7 +140,8 @@ OPERATOR_MIGRATIONS = {"source": "TEXT NOT NULL DEFAULT 'local'"}  # local, or p
 EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
 BOOK_FIELDS = ("title", "creator", "language", "collection_set", "page_progression", "operator",
                "ppi", "scan_mode", "publisher", "date", "volume", "isbn", "notes",
-               "rights_status", "rights_noindex", "rights_printdisabled", "rights_note")
+               "rights_status", "rights_noindex", "rights_printdisabled", "rights_note",
+               "license_url", "rights_statement")
 
 
 class Store:
@@ -352,7 +357,7 @@ class Store:
             "publisher", "date", "volume", "isbn", "operator", "ppi", "notes", "scan_mode",
             "rot_left", "rot_right", "rot_insert", "scale_ppi", "scale_unit", "scale_source",
             "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves", "metadata_suggestion", "pending_online",
-            "rights_status", "rights_noindex", "rights_printdisabled", "rights_note", "rights_decided_by", "rights_decided_at",
+            "rights_status", "rights_noindex", "rights_printdisabled", "rights_note", "license_url", "rights_statement", "rights_decided_by", "rights_decided_at",
         }
         clean_item = {k: v for k, v in item_fields.items() if k in allowed_item_cols}
         clean_item["updated_at"] = time.time()

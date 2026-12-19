@@ -32,7 +32,7 @@ from pathlib import Path
 from PIL import Image
 
 from .cameras import CameraRig, MobileCameraHub, build_rig
-from .config import PAGE_PROGRESSIONS, PAGE_TYPES, RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, Settings, SettingsError
+from .config import LICENSE_URL_LABELS, PAGE_PROGRESSIONS, PAGE_TYPES, RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, Settings, SettingsError
 from . import auth, processor
 from .auth import AuthError
 from .diagnostics import StationLogBuffer
@@ -575,6 +575,8 @@ class Station:
                 raise WorkflowError(f"scan_mode must be one of {', '.join(SCAN_MODES)}", 422)
             if key == "rights_status" and value not in RIGHTS_STATUSES:
                 raise WorkflowError(f"rights_status must be one of {', '.join(r or 'unset' for r in RIGHTS_STATUSES)}", 422)
+            if key == "license_url" and value and not value.startswith(("http://", "https://")):
+                raise WorkflowError("License URL must start with http:// or https://", 422)
             clean[key] = value
         if clean.get("rights_status") in ("in_copyright", "unsure"):
             clean["rights_noindex"] = 1
@@ -864,6 +866,8 @@ class Station:
         else:
             noindex = bool(cset.get("never_index")) or bool(item.get("rights_noindex"))
             printdis = ("printdisabled" in (cset.get("collections") or [])) or bool(item.get("rights_printdisabled"))
+        lic_url = str(item.get("license_url") or "").strip()
+        r_stmt = str(item.get("rights_statement") or "").strip()
         return {
             "status": r_status,
             "label": labels.get(r_status, "Not reviewed yet (uses collection set default)"),
@@ -871,6 +875,9 @@ class Station:
             "noindex": noindex,
             "printdisabled": printdis,
             "note": str(item.get("rights_note") or ""),
+            "license_url": lic_url,
+            "license_label": LICENSE_URL_LABELS.get(lic_url, lic_url or "None selected"),
+            "rights_statement": r_stmt,
             "decided_by": str(item.get("rights_decided_by") or ""),
             "decided_at": item.get("rights_decided_at"),
         }
@@ -2439,6 +2446,8 @@ class Station:
         rights_noindex: bool | None = None,
         rights_printdisabled: bool | None = None,
         rights_note: str | None = None,
+        license_url: str | None = None,
+        rights_statement: str | None = None,
         dismiss: bool = False,
         actor: dict | None = None,
     ) -> dict:
@@ -2468,6 +2477,10 @@ class Station:
             incoming["rights_printdisabled"] = rights_printdisabled
         if rights_note is not None:
             incoming["rights_note"] = rights_note
+        if license_url is not None:
+            incoming["license_url"] = license_url
+        if rights_statement is not None:
+            incoming["rights_statement"] = rights_statement
 
         clean = self._check_book_fields(incoming) if incoming else {}
         if not clean:

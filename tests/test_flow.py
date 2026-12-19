@@ -1318,20 +1318,33 @@ def test_technical_page_review_and_copyright_rights_decision(tmp_path, monkeypat
     assert "<access-restricted-item>" not in meta_pd
     assert "<possible-copyright-status>NOT_IN_COPYRIGHT</possible-copyright-status>" in meta_pd
 
+    # Verify Internet Archive license presets + invalid URL rejection + meta.xml <licenseurl> & <rights>
+    assert any(p["url"] == "https://creativecommons.org/licenses/by/4.0/" for p in cfg["license_presets"])
     assert client.post(f"{b2}/reopen").status_code == 200
+    assert client.patch(b2, json={"license_url": "ftp://invalid"}).status_code == 422
+
     c_perm = client.post(
         f"{b2}/confirm-metadata",
-        json={"rights_status": "permission", "rights_note": "Written permission letter on file"},
+        json={
+            "rights_status": "permission",
+            "rights_note": "Written permission letter on file",
+            "license_url": "https://creativecommons.org/licenses/by/4.0/",
+            "rights_statement": "Digitized with publisher CC-BY 4.0 permission",
+        },
     )
     assert c_perm.status_code == 200
     assert c_perm.json()["effective_rights"]["noindex"] is False
     assert c_perm.json()["effective_rights"]["printdisabled"] is False
+    assert c_perm.json()["effective_rights"]["license_url"] == "https://creativecommons.org/licenses/by/4.0/"
+    assert "CC BY 4.0" in c_perm.json()["effective_rights"]["license_label"]
     assert client.post(f"{b2}/finish").status_code == 200
     assert client.post(f"{b2}/package").status_code == 200
     meta_perm = client.get(f"{b2}/output").json()["meta_xml"]
     assert "<noindex>" not in meta_perm
     assert "<collection>printdisabled</collection>" not in meta_perm
     assert "<rights_status>permission</rights_status>" in meta_perm
+    assert "<licenseurl>https://creativecommons.org/licenses/by/4.0/</licenseurl>" in meta_perm
+    assert "<rights>Digitized with publisher CC-BY 4.0 permission</rights>" in meta_perm
 
 
 
