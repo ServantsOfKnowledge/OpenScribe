@@ -97,7 +97,7 @@ detect_dependencies() {
   echo "=== OpenScribe System & Ubuntu Dependency Check (${OS}) ==="
   local missing_apt=()
   if [[ "${OS}" == "Linux" ]] && command -v dpkg-query >/dev/null 2>&1; then
-    local pkgs=(python3 python3-venv python3-pip gphoto2 libgphoto2-dev tesseract-ocr tesseract-ocr-eng openssl usbutils v4l-utils libgl1 libglib2.0-0 curl)
+    local pkgs=(python3 python3-venv python3-pip gphoto2 libgphoto2-dev tesseract-ocr tesseract-ocr-eng libopenjp2-7 openssl usbutils v4l-utils libgl1 libglib2.0-0 curl)
     for pkg in "${pkgs[@]}"; do
       if dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q "install ok installed"; then
         printf "  [OK]      apt:%s\n" "${pkg}"
@@ -157,7 +157,7 @@ install_ubuntu_apt_deps() {
 
   local wanted=()
   if [[ "${mode}" == "native" ]]; then
-    wanted=(python3 python3-venv python3-pip gphoto2 libgphoto2-dev tesseract-ocr tesseract-ocr-eng openssl usbutils v4l-utils libgl1 libglib2.0-0 curl)
+    wanted=(python3 python3-venv python3-pip gphoto2 libgphoto2-dev tesseract-ocr tesseract-ocr-eng libopenjp2-7 openssl usbutils v4l-utils libgl1 libglib2.0-0 curl)
   else
     # Even in Docker mode, usbutils + curl help inspect host USB ports and healthchecks cleanly.
     wanted=(usbutils curl)

@@ -319,6 +319,15 @@ def test_model_dict_supports_pydantic_v1_and_v2():
     assert _model_dict(V1Like()) == {"identifier": "sok.v1.compat", "title": "V1"}
 
 
+def test_jp2_detection_initializes_pillow():
+    import subprocess, sys
+    out = subprocess.check_output(
+        [sys.executable, "-c", "from PIL import Image; assert not Image.SAVE; from openscribe.diagnostics import _pillow_jp2_available; assert _pillow_jp2_available() is True; assert 'JPEG2000' in Image.SAVE; print('OK')"],
+        text=True,
+    )
+    assert out.strip() == "OK"
+
+
 def test_allowed_collection_sets_and_defaults(client):
     all_sets = client.get("/api/config").json()["all_collection_sets"]
     assert len(all_sets) >= 2

@@ -7,11 +7,13 @@
 FROM python:3.12-slim
 
 # gphoto2 drives USB DSLRs; tesseract-ocr enables metadata extraction & PDF/OCR;
+# libopenjp2-7 ensures OpenJPEG / JPEG 2000 encoding;
 # libgl1/libglib2.0-0 support OpenCV headless; openssl signs local LAN HTTPS for mobile cameras.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gphoto2 \
         tesseract-ocr \
         tesseract-ocr-eng \
+        libopenjp2-7 \
         libgl1 \
         libglib2.0-0 \
         openssl \

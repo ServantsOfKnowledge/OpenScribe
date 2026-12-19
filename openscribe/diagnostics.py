@@ -73,6 +73,17 @@ def _usb_bus_has_nodes() -> bool:
         return False
 
 
+def _pillow_jp2_available() -> bool:
+    """Ensure Pillow registers codecs before checking OpenJPEG / JPEG 2000 support."""
+    try:
+        from PIL import Image, features
+        if not Image.SAVE:
+            Image.init()
+        return bool(features.check("jpg_2000"))
+    except Exception:
+        return False
+
+
 def camera_troubleshoot_hint(backend: str, detail: str, os_name: str | None = None,
                              containerized: bool | None = None) -> str:
     os_name = os_name or platform.system()
@@ -624,7 +635,7 @@ def collect_system_info(station) -> dict:
         "detail": f"Blur QA, auto-crop, laser crop, skew/deskew · Dewarp: {'enabled' if processor.PAGE_DEWARP_AVAILABLE else 'unavailable'}",
     })
 
-    jp2_ok = "JPEG2000" in Image.SAVE
+    jp2_ok = _pillow_jp2_available()
     tools.append({
         "id": "pillow", "name": "Pillow (JPEG 2000)", "category": "Imaging",
         "status": "ok" if jp2_ok else "warn",
@@ -821,7 +832,7 @@ def collect_diagnostics(station) -> dict:
             "tesseract": bool(ocr_caps.get("tesseract_available")),
             "pymupdf": bool(ocr_caps.get("pymupdf_available")),
             "opencv": getattr(processor.cv2, "__version__", ""),
-            "jp2": "JPEG2000" in Image.SAVE,
+            "jp2": _pillow_jp2_available(),
             "openssl": bool(shutil.which("openssl")),
             "containerized": Path("/.dockerenv").exists(),
         },
