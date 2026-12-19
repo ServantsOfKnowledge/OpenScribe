@@ -27,6 +27,8 @@ _NON_PAGE_PREFIX_RE = re.compile(r"\b(?:simulated|shot|vol(?:ume)?|part|edition|
 
 def parse_page_number_lines(lines: list[str]) -> list[tuple[int, int]]:
     """Return scored `(candidate_number, score)` pairs from header/footer lines."""
+    if any("simulated" in str(raw or "").lower() for raw in lines):
+        return []
     scored: list[tuple[int, int]] = []
     for raw in lines:
         line = " ".join(str(raw or "").strip().split())

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from .base import Camera, CameraError, Shot
-from .gphoto2_driver import release_macos_ptp
+from .gphoto2_driver import _port_arg, capture_via_gphoto2, release_macos_ptp, release_shell_sessions
 
 
 class PtpCamera(Camera):
@@ -42,32 +42,10 @@ class PtpCamera(Camera):
             return {"role": self.role, "model": "", "port": self.port, "ok": False, "detail": str(e)}
 
     def capture(self, scene: str | None = None) -> Shot:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "shot.jpg"
-            start = time.perf_counter()
-            
-            # Try different capture methods
-            cmd = self._build_capture_cmd(target)
+        return capture_via_gphoto2(self.port, self.role, ptp_ip=self.use_ptp_ip, timeout=30)
 
-            for attempt in range(2):
-                if not self.use_ptp_ip:
-                    release_macos_ptp()
-                try:
-                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-                except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-                    raise CameraError(f"{self.role} camera: {exc}") from exc
-                if result.returncode == 0 and target.exists():
-                    break
-                err_text = (result.stderr or result.stdout)
-                if attempt == 0 and not self.use_ptp_ip and sys.platform == "darwin" and "Could not claim the USB device" in err_text:
-                    continue
-                # No fallback: downloading files already on the card could save an old
-                # photo as this page. A failed capture is reported, and the operator shoots again.
-                detail = err_text.strip().splitlines()[-1:] or ["no output"]
-                raise CameraError(f"{self.role} camera on {self.port} failed: {detail[0]}")
-
-            elapsed = time.perf_counter() - start
-            return Shot(self.role, target.read_bytes(), elapsed, f"{self.role}-{int(start)}.JPG")
+    def close(self) -> None:
+        release_shell_sessions(_port_arg(self.port, self.use_ptp_ip))
 
     def _build_capture_cmd(self, target: Path) -> list[str]:
         """Build capture command based on connection type."""
@@ -92,6 +70,7 @@ class PtpCamera(Camera):
             return self._capabilities
         
         try:
+            release_shell_sessions(_port_arg(self.port, self.use_ptp_ip))
             if self.use_ptp_ip:
                 cmd = ["gphoto2", "--port", f"ptpip:{self.port}", "--summary"]
             else:

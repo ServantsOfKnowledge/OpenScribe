@@ -988,17 +988,22 @@ function watchJp2() {
         const fresh = await api('GET', base());
         if (!item || item.identifier !== curId) return clearInterval(procTimer);
         const nowPending = (fresh.proc && fresh.proc.pending) || 0;
-        item = fresh;
-        const el = $('#jp2');
-        if (el) el.innerHTML = jp2Text();
-        if (nowPending !== lastPending || nowPending === 0) {
-          lastPending = nowPending;
-          if (nowPending === 0) clearInterval(procTimer);
-          render();
-          watchJp2();
+        if (!busy) {
+          item = fresh;
+          const el = $('#jp2');
+          if (el) el.innerHTML = jp2Text();
+          if (nowPending !== lastPending || nowPending === 0) {
+            lastPending = nowPending;
+            if (nowPending === 0) clearInterval(procTimer);
+            const curMax = shown.length ? Math.max(...shown) : -1;
+            const latestMax = item.leaves.length ? item.leaves[item.leaves.length - 1].leaf_number : -1;
+            if (curMax > latestMax) shown = defaultShownForMode();
+            render();
+            watchJp2();
+          }
         }
       } catch (e) { clearInterval(procTimer); }
-    }, 450);
+    }, 500);
   }
   if (item && item.jp2.background && item.jp2.ready < item.jp2.total && canEditLeaves()) {
     jp2Timer = setInterval(async () => {
@@ -2866,14 +2871,18 @@ async function handlePackageTrigger() {
 }
 async function run(kind, path, working, body = undefined) {
   if (busy) return;
-  const pipeWork = ['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && cfg && cfg.auto_crop_on_capture
-    ? `${working} & auto-cropping` : working;
+  const forwardShot = (kind === 'shoot' || kind === 'insert') && !(body && body.after_leaf !== undefined && body.after_leaf !== null);
+  const pipeWork = forwardShot && cfg && cfg.background_process
+    ? working
+    : (['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && cfg && cfg.auto_crop_on_capture
+      ? `${working} & auto-cropping` : working);
   busy = true; say(pipeWork + '…'); render();
-  let stepOk = false;
+  let stepOk = false, returnedList = null;
   try {
     const res = await api('POST', `${base()}/${path}`, body);
     if (kind === 'shoot' || kind === 'customInsert') {
       const list = Array.isArray(res) ? res : [res];
+      returnedList = list;
       sel = list.length === 1 ? list[0].leaf_number : null;
       shown = list.map(l => l.leaf_number);
       const qa = shotQaAlert(list);
@@ -2884,18 +2893,21 @@ async function run(kind, path, working, body = undefined) {
       if (qa.length) say(`QA Alert! ${qa.join(' | ')}`, true);
       else say(actLabel + shotCropSummary(list));
     } else if (kind === 'insert') {
+      returnedList = [res];
       sel = res.leaf_number; shown = [sel];
       const qa = shotQaAlert(res);
       const actLabel = body && body.after_leaf !== undefined ? `Inserted leaf ${res.leaf_number} (later pages shifted).` : `Insert shot as leaf ${res.leaf_number}. Set its page type below if it is not a normal page.`;
       if (qa.length) say(`QA Alert (Leaf ${res.leaf_number})! ${qa.join(' | ')}`, true);
       else say(actLabel + shotCropSummary(res));
     } else if (kind === 'retake') {
+      returnedList = [res];
       shown = [sel];
       const qa = shotQaAlert(res);
       if (qa.length) say(`QA Alert (Leaf ${sel})! ${qa.join(' | ')}`, true);
       else say('Leaf ' + sel + ' retaken.' + shotCropSummary(res));
     } else if (kind === 'retakeSpread') {
       const list = Array.isArray(res) ? res : [res];
+      returnedList = list;
       shown = list.map(l => l.leaf_number);
       sel = null;
       const qa = shotQaAlert(list);
@@ -2916,6 +2928,38 @@ async function run(kind, path, working, body = undefined) {
   if (kind === 'reopen') { activeStep = 1; if (tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; } }
   if (kind === 'package' && stepOk) { activeStep = 3; if (tab !== 'output') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/output`; return; } }
   if (kind === 'push' && stepOk) { activeStep = 4; if (tab !== 'output') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/output`; return; } }
+  if (stepOk && forwardShot && returnedList && item) {
+    // Merge newly captured leaves immediately so Space / next page is unlocked right away
+    const existingNums = new Set(item.leaves.map(l => l.leaf_number));
+    returnedList.forEach(nl => {
+      if (!existingNums.has(nl.leaf_number)) item.leaves.push(nl);
+      else item.leaves = item.leaves.map(l => l.leaf_number === nl.leaf_number ? nl : l);
+    });
+    item.leaves.sort((a, b) => a.leaf_number - b.leaf_number);
+    item.state = 'scribing';
+    item.leaf_count = item.leaves.length;
+    item.page_count = item.leaves.filter(l => l.page_type !== 'Color Card').length;
+    item.undo_label = kind === 'insert' ? 'Shoot folio' : 'Shoot spread';
+    const procPend = item.leaves.filter(l => l.processing).length;
+    item.proc = {pending: procPend, ready: Math.max(0, item.leaves.length - procPend), total: item.leaves.length, background: !!(cfg && cfg.background_process)};
+    if (item.laser_workflow && !item.laser_workflow.locked) {
+      const inside = item.leaves.filter(l => l.page_type !== 'Color Card' && l.page_type !== 'Cover');
+      if (!inside.length) item.laser_workflow.stage = 'awaiting_spread1';
+    }
+    outputData = null;
+    render();
+    watchJp2();
+    const curId = item.identifier;
+    if (procPend === 0) {
+      api('GET', base()).then(fresh => {
+        if (!item || item.identifier !== curId || busy) return;
+        item = fresh;
+        render();
+        watchJp2();
+      }).catch(() => {});
+    }
+    return;
+  }
   await reload();
   if (['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && item) {
     const al = item.alignment || {};

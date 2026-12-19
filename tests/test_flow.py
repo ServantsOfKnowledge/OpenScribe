@@ -1652,6 +1652,74 @@ def test_default_capture_pipeline_background_and_laser_crop_workflow(tmp_path):
     assert (tmp_path / "items" / "laser-bg-book" / "raw" / "0004.jpg").exists()
 
 
+def test_persistent_gphoto2_shell_and_o1_undo_and_cached_raw_info(tmp_path, monkeypatch):
+    """Persistent gphoto2 shell reuses one process per camera port; O(1) append undo and DB raw cache avoid O(N) disk I/O."""
+    import subprocess, sys, time
+    from pathlib import Path
+    from PIL import Image
+    from openscribe.cameras.gphoto2_driver import _GphotoShellSession
+
+    # 1. Persistent gphoto2 shell reuses one subprocess across multiple shots
+    fake_shell = tmp_path / "fake_gphoto2_shell.py"
+    fake_shell.write_text(
+        "import pathlib, sys\n"
+        "counter = 0\n"
+        "for raw in sys.stdin:\n"
+        "    cmd = raw.strip()\n"
+        "    if cmd == 'quit': break\n"
+        "    if cmd.startswith('lcd '):\n"
+        "        arg = cmd[4:].strip()\n"
+        "        print(f\"Local directory now '{arg}'.\", flush=True)\n"
+        "    elif cmd == 'capture-image-and-download':\n"
+        "        counter += 1\n"
+        "        out = pathlib.Path(f'shot_{counter}.jpg')\n"
+        "        out.write_bytes(b'FAKEJPEG-' + str(counter).encode())\n"
+        "        print(f'Saving file as {out.name}', flush=True)\n"
+    )
+    spawns = []
+
+    def fake_popen(cmd, **kwargs):
+        spawns.append(cmd)
+        return subprocess.Popen([sys.executable, str(fake_shell)], **kwargs)
+
+    sess = _GphotoShellSession("usb:001,009", popen_fn=fake_popen)
+    try:
+        s1 = sess.capture("left", timeout=5.0)
+        s2 = sess.capture("left", timeout=5.0)
+        assert len(spawns) == 1  # single persistent subprocess across multiple captures
+        assert s1.jpeg == b"FAKEJPEG-1"
+        assert s2.jpeg == b"FAKEJPEG-2"
+    finally:
+        sess.close()
+
+    # 2. O(1) append undo skips .jpg snapshots on forward shoot_spread & undoes cleanly
+    client = signed_in_client(tmp_path)
+    assert client.post("/api/items", json={"identifier": "o1-undo-book", "title": "Fast Book"}).status_code == 201
+    base = "/api/items/o1-undo-book"
+    assert client.post(f"{base}/shoot").status_code == 200  # Spread 0: leaves 0, 1
+    assert client.post(f"{base}/shoot").status_code == 200  # Spread 1: leaves 2, 3
+
+    undo_dir = tmp_path / "items" / "o1-undo-book" / ".undo"
+    steps = sorted(undo_dir.iterdir())
+    assert len(steps) == 2
+    assert json.loads((steps[-1] / "meta.json").read_text())["kind"] == "append"
+    assert list(steps[-1].rglob("*.jpg")) == []  # zero JPEG copies/links on append shoot!
+
+    u = client.post(f"{base}/undo")
+    assert u.status_code == 200
+    assert [l["leaf_number"] for l in u.json()["item"]["leaves"]] == [0, 1]
+    assert not (tmp_path / "items" / "o1-undo-book" / "raw" / "0002.jpg").exists()
+
+    # 3. get_item reads cached raw dimensions/bytes without calling Image.open() for every leaf
+    svc = client.app.state.station
+    monkeypatch.setattr(Image, "open", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Image.open should not run on cached get_item")))
+    cached_item = svc.get_item("o1-undo-book")
+    assert cached_item["leaves"][0]["has_raw"] is True
+    assert cached_item["leaves"][0]["raw_width"] == 200 and cached_item["leaves"][0]["raw_height"] == 300
+    assert cached_item["leaves"][0]["raw_bytes"] > 0
+
+
+
 
 
 

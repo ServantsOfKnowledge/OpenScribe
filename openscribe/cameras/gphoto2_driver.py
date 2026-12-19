@@ -9,10 +9,13 @@ when a cable is replugged, so the Settings page should always show the bound por
 """
 from __future__ import annotations
 
+import os
 import re
+import select
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -75,7 +78,8 @@ def _port_arg(port: str, ptp_ip: bool = False) -> str:
 
 
 def _run_gphoto2(args: list[str], ptp_ip: bool = False, timeout: int = 20) -> subprocess.CompletedProcess:
-    cmd = ["gphoto2", *args]
+    release_shell_sessions()
+    cmd = ["gphoto2", "--quiet", *args]
     run = None
     for attempt in range(2):
         if not ptp_ip:
@@ -92,6 +96,215 @@ def _run_gphoto2(args: list[str], ptp_ip: bool = False, timeout: int = 20) -> su
         detail = err.strip().splitlines()[-1:] or ["gphoto2 error"]
         raise CameraError(detail[0])
     return run
+
+
+_SHELL_LOCK = threading.Lock()
+_SHELL_SESSIONS: dict[str, "_GphotoShellSession"] = {}
+
+
+class _ShellCaptureError(RuntimeError):
+    pass
+
+
+class _GphotoShellSession:
+    """Persistent `gphoto2 --shell` process per port so shots skip USB/PTP cold-start."""
+
+    def __init__(self, port_arg: str, ptp_ip: bool = False, popen_fn=None):
+        self.port_arg = port_arg
+        self.ptp_ip = ptp_ip
+        self._popen = popen_fn or subprocess.Popen
+        self._proc: subprocess.Popen | None = None
+        self._tmpdir: tempfile.TemporaryDirectory | None = None
+        self._lock = threading.Lock()
+
+    def _read_until_sentinel(self, sentinel: bytes, timeout: float) -> bytes:
+        assert self._proc is not None and self._proc.stdout is not None
+        fd = self._proc.stdout.fileno()
+        buf = bytearray()
+        deadline = time.monotonic() + timeout
+        while True:
+            if sentinel in buf:
+                return bytes(buf)
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise _ShellCaptureError("gphoto2 shell timed out waiting for camera response")
+            rlist, _, _ = select.select([fd], [], [], min(0.5, rem))
+            if rlist:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    raise _ShellCaptureError(
+                        buf.decode("utf-8", errors="replace").strip() or "gphoto2 shell exited unexpectedly"
+                    )
+                buf.extend(chunk)
+            elif self._proc.poll() is not None:
+                raise _ShellCaptureError(
+                    buf.decode("utf-8", errors="replace").strip() or "gphoto2 shell exited"
+                )
+
+    def _ensure_started(self, timeout: float = 15.0) -> Path:
+        if self._proc is not None and self._proc.poll() is None and self._tmpdir is not None:
+            return Path(self._tmpdir.name)
+        self.close()
+        if not self.ptp_ip:
+            release_macos_ptp()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        wdir = Path(self._tmpdir.name)
+        env = {**os.environ, "LANG": "C", "LC_ALL": "C", "TERM": "dumb"}
+        try:
+            self._proc = self._popen(
+                ["gphoto2", "--quiet", "--port", self.port_arg,
+                 "--filename", "shot_%Y%m%d%H%M%S_%n.jpg", "--force-overwrite", "--shell"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                cwd=str(wdir),
+                bufsize=0,
+                env=env,
+            )
+        except FileNotFoundError as exc:
+            self.close()
+            raise CameraError("gphoto2 is not installed (sudo apt install gphoto2)") from exc
+        assert self._proc.stdin is not None
+        try:
+            self._proc.stdin.write(f"lcd {wdir}\n".encode("utf-8"))
+            self._proc.stdin.flush()
+            out = self._read_until_sentinel(b"Local directory now", timeout)
+            if b"*** Error" in out:
+                raise _ShellCaptureError(out.decode("utf-8", errors="replace"))
+        except Exception as exc:
+            self.close()
+            raise _ShellCaptureError(str(exc)) from exc
+        return wdir
+
+    def capture(self, role: str, timeout: float = 25.0) -> Shot:
+        with self._lock:
+            wdir = self._ensure_started()
+            for leftover in wdir.iterdir():
+                if leftover.is_file():
+                    leftover.unlink(missing_ok=True)
+            assert self._proc is not None and self._proc.stdin is not None
+            start = time.perf_counter()
+            try:
+                self._proc.stdin.write(b"capture-image-and-download\nlcd .\n")
+                self._proc.stdin.flush()
+                out_bytes = self._read_until_sentinel(b"Local directory now", timeout)
+            except Exception as exc:
+                self.close()
+                raise _ShellCaptureError(str(exc)) from exc
+            text = out_bytes.decode("utf-8", errors="replace")
+            if "*** Error" in text:
+                self.close()
+                raise _ShellCaptureError(text.strip())
+            # Prefer explicit "Saving file as ..." path; fallback to newest JPEG in wdir
+            saved_path: Path | None = None
+            m = re.search(r"Saving file as\s+(.+)", text)
+            if m:
+                cand = Path(m.group(1).strip().strip("'\""))
+                if not cand.is_absolute():
+                    cand = wdir / cand
+                if cand.exists():
+                    saved_path = cand
+            if saved_path is None:
+                files = sorted((p for p in wdir.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
+                if files:
+                    saved_path = files[-1]
+            if saved_path is None or not saved_path.exists():
+                self.close()
+                raise _ShellCaptureError("gphoto2 shell produced no downloaded image")
+            jpeg = saved_path.read_bytes()
+            saved_path.unlink(missing_ok=True)
+            elapsed = time.perf_counter() - start
+            return Shot(role, jpeg, elapsed, f"{role}-{int(start)}.JPG")
+
+    def close(self) -> None:
+        proc, tmpdir = self._proc, self._tmpdir
+        self._proc = None
+        self._tmpdir = None
+        if proc is not None:
+            try:
+                if proc.poll() is None and proc.stdin is not None:
+                    proc.stdin.write(b"quit\n")
+                    proc.stdin.flush()
+                    proc.wait(timeout=1.5)
+            except Exception:
+                pass
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            for s in (proc.stdin, proc.stdout):
+                if s is not None:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+        if tmpdir is not None:
+            try:
+                tmpdir.cleanup()
+            except Exception:
+                pass
+
+
+def _get_shell_session(port_arg: str, ptp_ip: bool = False) -> _GphotoShellSession:
+    with _SHELL_LOCK:
+        sess = _SHELL_SESSIONS.get(port_arg)
+        if sess is None:
+            sess = _GphotoShellSession(port_arg, ptp_ip=ptp_ip)
+            _SHELL_SESSIONS[port_arg] = sess
+        return sess
+
+
+def release_shell_sessions(port_arg: str | None = None) -> None:
+    """Close persistent gphoto2 shells so detect, config reads, or shutdown can claim USB."""
+    with _SHELL_LOCK:
+        if port_arg is None:
+            targets = list(_SHELL_SESSIONS.values())
+            _SHELL_SESSIONS.clear()
+        else:
+            s = _SHELL_SESSIONS.pop(port_arg, None)
+            targets = [s] if s is not None else []
+    for sess in targets:
+        sess.close()
+
+
+def capture_via_gphoto2(port: str, role: str, *, ptp_ip: bool = False, timeout: int = 30) -> Shot:
+    """Capture using persistent gphoto2 shell first, falling back to one-shot gphoto2 CLI on error."""
+    parg = _port_arg(port, ptp_ip)
+    if os.environ.get("OPENSCRIBE_GPHOTO2_PERSISTENT", "1") != "0":
+        try:
+            return _get_shell_session(parg, ptp_ip=ptp_ip).capture(role, timeout=float(timeout))
+        except CameraError:
+            raise
+        except Exception:
+            release_shell_sessions(parg)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "shot.jpg"
+        start = time.perf_counter()
+        cmd = ["gphoto2", "--quiet", "--port", parg, "--capture-image-and-download",
+               "--filename", str(target), "--force-overwrite"]
+        run = None
+        for attempt in range(2):
+            if not ptp_ip:
+                release_macos_ptp()
+            try:
+                run = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+                raise CameraError(f"{role} camera: {exc}") from exc
+            if run.returncode == 0 and target.exists():
+                break
+            err_text = (run.stderr or run.stdout)
+            if attempt == 0 and not ptp_ip and sys.platform == "darwin" and "Could not claim the USB device" in err_text:
+                continue
+            detail = err_text.strip().splitlines()[-1:] or ["no output"]
+            raise CameraError(f"{role} camera on {port} failed: {detail[0]}")
+        elapsed = time.perf_counter() - start
+        return Shot(role, target.read_bytes(), elapsed, f"{role}-{int(start)}.JPG")
 
 
 def read_camera_config(port: str, ptp_ip: bool = False) -> dict:
@@ -134,6 +347,8 @@ def detect_cameras(fresh: bool = False) -> list[tuple[str, str]]:
     global _DETECT_CACHE
     if not fresh and time.monotonic() - _DETECT_CACHE[0] < _DETECT_TTL:
         return _DETECT_CACHE[1]
+    if fresh:
+        release_shell_sessions()
     try:
         out = subprocess.run(["gphoto2", "--auto-detect"], capture_output=True, text=True, timeout=15)
     except FileNotFoundError as exc:
@@ -169,24 +384,7 @@ class Gphoto2Camera(Camera):
         }
 
     def capture(self, scene: str | None = None) -> Shot:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "shot.jpg"
-            start = time.perf_counter()
-            cmd = ["gphoto2", "--port", self.port, "--capture-image-and-download",
-                   "--filename", str(target), "--force-overwrite"]
-            run = None
-            for attempt in range(2):
-                release_macos_ptp()
-                try:
-                    run = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-                except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-                    raise CameraError(f"{self.role} camera: {exc}") from exc
-                if run.returncode == 0 and target.exists():
-                    break
-                err_text = (run.stderr or run.stdout)
-                if attempt == 0 and sys.platform == "darwin" and "Could not claim the USB device" in err_text:
-                    continue
-                detail = err_text.strip().splitlines()[-1:] or ["no output"]
-                raise CameraError(f"{self.role} camera on {self.port} failed: {detail[0]}")
-            elapsed = time.perf_counter() - start
-            return Shot(self.role, target.read_bytes(), elapsed, f"{self.role}-{int(start)}.JPG")
+        return capture_via_gphoto2(self.port, self.role, ptp_ip=False, timeout=30)
+
+    def close(self) -> None:
+        release_shell_sessions(_port_arg(self.port, False))

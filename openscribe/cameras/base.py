@@ -31,6 +31,10 @@ class Camera(ABC):
     def capture(self, scene: str | None = None) -> Shot:
         """Fire the shutter and return the JPEG. `scene` is a hint used only by the simulator."""
 
+    def close(self) -> None:
+        """Optional cleanup when camera rig is reconfigured or shut down."""
+        return None
+
 
 class CameraRig:
     """The cameras of one station, keyed by role (left, right, insert)."""
@@ -38,6 +42,15 @@ class CameraRig:
     def __init__(self, cameras: dict[str, Camera]):
         self.cameras = cameras
         self._locks = {role: threading.Lock() for role in cameras}
+
+    def close(self) -> None:
+        for role, cam in list(self.cameras.items()):
+            lock = self._locks.setdefault(role, threading.Lock())
+            with lock:
+                try:
+                    cam.close()
+                except Exception:
+                    pass
 
     def status(self) -> list[dict]:
         out: list[dict] = []

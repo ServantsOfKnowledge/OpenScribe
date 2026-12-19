@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS leaves (
     qa_notes TEXT NOT NULL DEFAULT '[]',
     width INTEGER NOT NULL DEFAULT 0,
     height INTEGER NOT NULL DEFAULT 0,
+    raw_width INTEGER NOT NULL DEFAULT 0,
+    raw_height INTEGER NOT NULL DEFAULT 0,
+    raw_bytes INTEGER NOT NULL DEFAULT 0,
+    cap_bytes INTEGER NOT NULL DEFAULT 0,
+    has_original INTEGER NOT NULL DEFAULT 0,
     UNIQUE (item_id, leaf_number)
 );
 CREATE TABLE IF NOT EXISTS operators (
@@ -141,6 +146,11 @@ LEAF_MIGRATIONS = {
     "qa_notes": "TEXT NOT NULL DEFAULT '[]'",
     "width": "INTEGER NOT NULL DEFAULT 0",
     "height": "INTEGER NOT NULL DEFAULT 0",
+    "raw_width": "INTEGER NOT NULL DEFAULT 0",
+    "raw_height": "INTEGER NOT NULL DEFAULT 0",
+    "raw_bytes": "INTEGER NOT NULL DEFAULT 0",
+    "cap_bytes": "INTEGER NOT NULL DEFAULT 0",
+    "has_original": "INTEGER NOT NULL DEFAULT 0",
 }
 OPERATOR_MIGRATIONS = {"source": "TEXT NOT NULL DEFAULT 'local'"}  # local, or portal (synced)
 EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
@@ -346,6 +356,12 @@ class Store:
                           (idx, f"{idx:04d}.jpg", row_id))
             c.execute("UPDATE items SET updated_at = ? WHERE id = ?", (time.time(), item_id))
         return [(old, new) for old, new, _ in mapping]
+
+    def delete_leaves_from(self, item_id: str, start_number: int) -> None:
+        """Delete leaves with leaf_number >= start_number (O(1) undo for forward capture)."""
+        with self.conn() as c:
+            c.execute("DELETE FROM leaves WHERE item_id = ? AND leaf_number >= ?", (item_id, start_number))
+            c.execute("UPDATE items SET updated_at = ? WHERE id = ?", (time.time(), item_id))
 
     def shift_leaves_from(self, item_id: str, start_number: int, delta: int) -> list[tuple[int, int]]:
         """Shift leaf_number >= start_number upward by `delta` cleanly; returns (old, new) sorted descending."""

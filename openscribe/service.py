@@ -13,6 +13,7 @@ There is no free-form state change.
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
 import math
@@ -101,6 +102,10 @@ class Station:
 
     def close(self) -> None:
         self.portal.stop()
+        try:
+            self.rig.close()
+        except Exception:
+            pass
         logging.getLogger("openscribe").removeHandler(self.log_buffer)
         self._pool.shutdown(wait=True)
 
@@ -128,6 +133,10 @@ class Station:
             raise WorkflowError(str(exc), 422) from exc
         self.s.save()
         if "cameras" in data or "sim_size" in data:
+            try:
+                self.rig.close()
+            except Exception:
+                pass
             self.rig = build_rig(self.s, mobile_hub=self.mobile_hub)
         if "repub_url" in data or "repub_token" in data or "local_books_dir" in data:
             self.refresh_repub_client()
@@ -219,19 +228,38 @@ class Station:
     def _jp2_path(self, identifier: str, leaf_number: int) -> Path:
         return self.item_dir(identifier) / "jp2" / f"{leaf_number:04d}.jp2"
 
-    def _write_thumbs(self, identifier: str, leaf_number: int, rotate_degree: int) -> None:
-        """Upright preview (900 px) and list thumbnail (240 px) from the camera JPEG."""
+    def _write_thumbs_from_source(self, source: Path | bytes, identifier: str, leaf_number: int, rotate_degree: int) -> None:
+        """Upright preview (900 px) and list thumbnail (240 px) written atomically from file or JPEG bytes."""
         folder = self.item_dir(identifier) / "thumbs"
         (folder / "small").mkdir(parents=True, exist_ok=True)
-        with Image.open(self._capture_path(identifier, leaf_number)) as im:
+        src_obj = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
+        with Image.open(src_obj) as im:
             im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
             im = im.convert("RGB")
             if rotate_degree:
                 im = im.rotate(-rotate_degree, expand=True)  # PIL turns counter-clockwise
             im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-            im.save(folder / f"{leaf_number:04d}.jpg", quality=80)
+            p1 = folder / f"{leaf_number:04d}.jpg"
+            t1 = p1.with_suffix(".part")
+            im.save(t1, "JPEG", quality=80)
+            t1.replace(p1)
             im.thumbnail((SMALL_SIZE, SMALL_SIZE))
-            im.save(folder / "small" / f"{leaf_number:04d}.jpg", quality=75)
+            p2 = folder / "small" / f"{leaf_number:04d}.jpg"
+            t2 = p2.with_suffix(".part")
+            im.save(t2, "JPEG", quality=75)
+            t2.replace(p2)
+
+    def _write_thumbs(self, identifier: str, leaf_number: int, rotate_degree: int) -> None:
+        """Upright preview (900 px) and list thumbnail (240 px) from the camera JPEG."""
+        cap = self._capture_path(identifier, leaf_number)
+        src = cap if cap.exists() else self._raw_path(identifier, leaf_number)
+        self._write_thumbs_from_source(src, identifier, leaf_number, rotate_degree)
+
+    @staticmethod
+    def _upright_dims_bytes(jpeg: bytes, rotate_degree: int) -> tuple[int, int]:
+        with Image.open(io.BytesIO(jpeg)) as im:
+            w, h = im.size
+        return (h, w) if (int(rotate_degree) % 180) != 0 else (w, h)
 
     def _process_on_capture(
         self,
@@ -446,14 +474,23 @@ class Station:
             rtmp = raw_path.with_suffix(".part")
             rtmp.write_bytes(jpeg)
             rtmp.replace(raw_path)
-            if not defer_process:
-                proc_jpeg, auto_actions, detected_norm = self._process_on_capture(
-                    jpeg, rotate_degree, page_type, fixed_box=fixed_box
-                )
-                if auto_actions:
-                    orig = self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg"
-                    orig.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(raw_path, orig)
+            if defer_process:
+                # Defer capture write/processing & reuse fast in-memory SOF header + draft thumb immediately
+                for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
+                    uf.unlink(missing_ok=True)
+                self._write_thumbs_from_source(jpeg, identifier, leaf_number, rotate_degree)
+                w, h = self._upright_dims_bytes(jpeg, rotate_degree)
+                op_notes = [n for n in (existing_notes or []) if n.get("source") == "operator"]
+                proc_note = {"code": "processing", "severity": "info", "source": "system",
+                             "note": "Auto-deskew & crop running in background…", "ts": round(time.time(), 2)}
+                return -1.0, w, h, -1.0, 0.0, [proc_note] + op_notes
+            proc_jpeg, auto_actions, detected_norm = self._process_on_capture(
+                jpeg, rotate_degree, page_type, fixed_box=fixed_box
+            )
+            if auto_actions:
+                orig = self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg"
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(raw_path, orig)
         elif fixed_box is not None:
             proc_jpeg, auto_actions, detected_norm = self._process_on_capture(
                 jpeg, rotate_degree, page_type, fixed_box=fixed_box
@@ -469,13 +506,9 @@ class Station:
         tmp.replace(path)
         for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
             uf.unlink(missing_ok=True)
-        self._write_thumbs(identifier, leaf_number, rotate_degree)
-        w, h = self._upright_dims(path, rotate_degree)
+        self._write_thumbs_from_source(proc_jpeg, identifier, leaf_number, rotate_degree)
+        w, h = self._upright_dims_bytes(proc_jpeg, rotate_degree)
         op_notes = [n for n in (existing_notes or []) if n.get("source") == "operator"]
-        if defer_process:
-            proc_note = {"code": "processing", "severity": "info", "source": "system",
-                         "note": "Auto-deskew & crop running in background…", "ts": round(time.time(), 2)}
-            return -1.0, w, h, -1.0, 0.0, [proc_note] + op_notes
         self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
         self._queue_jp2(identifier, leaf_number)
         if page_type != "Color Card":
@@ -550,10 +583,12 @@ class Station:
             tmp = path.with_suffix(".part")
             tmp.write_bytes(proc_jpeg)
             tmp.replace(path)
-            for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
-                uf.unlink(missing_ok=True)
-            self._write_thumbs(identifier, leaf_number, rotation)
-            w, h = self._upright_dims(path, rotation)
+            if auto_actions:
+                for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
+                    uf.unlink(missing_ok=True)
+                self._write_thumbs_from_source(proc_jpeg, identifier, leaf_number, rotation)
+            w, h = self._upright_dims_bytes(proc_jpeg, rotation)
+            raw_w, raw_h = self._upright_dims_bytes(jpeg, rotation)
             blur = self.compute_blur_score(path)
             sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(
                 path, rotation, page_type, blur, auto_actions=auto_actions
@@ -562,10 +597,13 @@ class Station:
             latest_leaf = self.store.get_leaf(cur_item["id"], leaf_number) or cur_leaf
             cur_notes = self._decode_json_field(latest_leaf.get("qa_notes"), [])
             op_notes = [n for n in (cur_notes or existing_notes or []) if n.get("source") == "operator"]
+            has_orig = 1 if (self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg").exists() else 0
             self.store.update_leaf(
                 cur_item["id"], leaf_number,
                 blur_score=blur, mean_luma=mean_luma, skew_angle=skew_angle,
                 qa_notes=json.dumps(sys_notes + op_notes), width=w, height=h,
+                raw_width=raw_w, raw_height=raw_h, raw_bytes=len(jpeg),
+                cap_bytes=len(proc_jpeg), has_original=has_orig,
             )
             self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
             self._queue_jp2(identifier, leaf_number)
@@ -634,24 +672,42 @@ class Station:
         return (h, w) if (int(rotate_degree) % 180) != 0 else (w, h)
 
     def _attach_raw_info(self, identifier: str, leaf: dict) -> dict:
-        """Populate raw/original flags, upright raw dimensions, and byte sizes for quality inspection."""
+        """Populate raw/original flags, upright raw dimensions, and byte sizes cleanly using DB cache."""
+        cached_rw = int(leaf.get("raw_width") or 0)
+        cached_rh = int(leaf.get("raw_height") or 0)
+        cached_rb = int(leaf.get("raw_bytes") or 0)
+        if cached_rb > 0 and cached_rw > 0 and cached_rh > 0:
+            leaf["has_raw"] = True
+            leaf["has_original"] = bool(leaf.get("has_original"))
+            return leaf
         n = leaf["leaf_number"]
         raw_p = self._raw_path(identifier, n)
         cap_p = self._capture_path(identifier, n)
         orig_p = self.item_dir(identifier) / "originals" / f"{n:04d}.jpg"
         has_raw = raw_p.exists()
+        has_orig = orig_p.exists()
         leaf["has_raw"] = has_raw
-        leaf["has_original"] = orig_p.exists()
+        leaf["has_original"] = has_orig
+        updates = {"has_original": 1 if has_orig else 0}
         if cap_p.exists():
             try:
-                leaf["cap_bytes"] = cap_p.stat().st_size
+                cb = cap_p.stat().st_size
+                leaf["cap_bytes"] = cb
+                updates["cap_bytes"] = cb
             except OSError:
                 pass
         if has_raw:
             try:
-                leaf["raw_bytes"] = raw_p.stat().st_size
+                rb = raw_p.stat().st_size
                 rw, rh = self._upright_dims(raw_p, leaf["rotate_degree"])
+                leaf["raw_bytes"] = rb
                 leaf["raw_width"], leaf["raw_height"] = rw, rh
+                updates.update(raw_bytes=rb, raw_width=rw, raw_height=rh)
+            except Exception:
+                pass
+        if updates and leaf.get("item_id"):
+            try:
+                self.store.update_leaf(leaf["item_id"], n, **updates)
             except Exception:
                 pass
         return leaf
@@ -685,13 +741,19 @@ class Station:
             item["identifier"], number, shot.jpeg, rotation, page_type=page_type, is_raw=True,
             fixed_box=fixed_box, side=side, defer_process=bg,
         )
+        raw_w, raw_h = self._upright_dims_bytes(shot.jpeg, rotation)
+        cap_p = self._capture_path(item["identifier"], number)
+        cap_bytes = cap_p.stat().st_size if cap_p.exists() else len(shot.jpeg)
+        has_orig = 1 if (not bg and (self.item_dir(item["identifier"]) / "originals" / f"{number:04d}.jpg").exists()) else 0
         added = self.store.add_leaf(
             item["id"], leaf_number=number, side=side, page_type=page_type,
             rotate_degree=rotation, camera_time=shot.camera_time,
             orig_file_name=f"{number:04d}.jpg", camera_file=shot.camera_file,
             captured_by=actor["username"] if actor else "", blur_score=blur_score,
             mean_luma=mean_luma, skew_angle=skew_angle, qa_notes=json.dumps(qa_notes),
-            width=width, height=height)
+            width=width, height=height,
+            raw_width=raw_w, raw_height=raw_h, raw_bytes=len(shot.jpeg),
+            cap_bytes=cap_bytes, has_original=has_orig)
         added["qa_notes"] = qa_notes
         if page_type in ("Title", "Technical"):
             self._queue_metadata_extract(item["identifier"])
@@ -732,8 +794,33 @@ class Station:
     def jp2_progress(self, identifier: str) -> dict:
         item = self._item(identifier)
         leaves = self.store.list_leaves(item["id"])
-        ready = sum(1 for l in leaves if jp2_is_fresh(self._capture_path(identifier, l["leaf_number"]),
-                                                      self._jp2_path(identifier, l["leaf_number"])))
+        folder = self.item_dir(identifier)
+        cap_dir, jp2_dir = folder / "capture", folder / "jp2"
+        if not leaves or not jp2_dir.exists() or not cap_dir.exists():
+            return {"ready": 0, "total": len(leaves), "background": self.s.background_jp2}
+        cap_mtimes: dict[str, int] = {}
+        try:
+            with os.scandir(cap_dir) as it:
+                for ent in it:
+                    if ent.is_file():
+                        cap_mtimes[ent.name] = ent.stat().st_mtime_ns
+        except OSError:
+            pass
+        jp2_mtimes: dict[str, int] = {}
+        try:
+            with os.scandir(jp2_dir) as it:
+                for ent in it:
+                    if ent.is_file():
+                        jp2_mtimes[ent.name] = ent.stat().st_mtime_ns
+        except OSError:
+            pass
+        ready = 0
+        for l in leaves:
+            n = l["leaf_number"]
+            cm = cap_mtimes.get(f"{n:04d}.jpg")
+            jm = jp2_mtimes.get(f"{n:04d}.jp2")
+            if cm is not None and jm is not None and jm >= cm:
+                ready += 1
         return {"ready": ready, "total": len(leaves), "background": self.s.background_jp2}
 
     def _queue_ocr(self, identifier: str, leaf_number: int, rotate_degree: int = 0, *, force: bool = False) -> None:
@@ -1081,27 +1168,42 @@ class Station:
         except Exception:
             return ""
 
-    def _push_undo(self, item: dict, label: str) -> None:
-        identifier = item["identifier"]
-        folder = self.item_dir(identifier)
-        root = folder / ".undo"
+    def _new_undo_dir(self, identifier: str) -> Path:
+        root = self.item_dir(identifier) / ".undo"
         root.mkdir(parents=True, exist_ok=True)
         seq = getattr(self, "_undo_seq", 0) + 1
         self._undo_seq = seq
         step_dir = root / f"{int(time.time() * 1000):016d}_{seq:04d}"
         step_dir.mkdir(parents=True, exist_ok=True)
+        return step_dir
+
+    def _trim_undo(self, identifier: str) -> None:
+        all_steps = self._undo_steps(identifier)
+        while len(all_steps) > self._UNDO_LIMIT:
+            old = all_steps.pop(0)
+            shutil.rmtree(old, ignore_errors=True)
+
+    def _push_undo_append(self, item: dict, label: str, start_leaf: int) -> None:
+        """O(1) undo record for forward append captures — no file cloning needed."""
+        identifier = item["identifier"]
+        step_dir = self._new_undo_dir(identifier)
+        meta = {"kind": "append", "label": label, "start_leaf": int(start_leaf), "state": item["state"]}
+        (step_dir / "meta.json").write_text(json.dumps(meta))
+        self._trim_undo(identifier)
+
+    def _push_undo(self, item: dict, label: str) -> None:
+        identifier = item["identifier"]
+        folder = self.item_dir(identifier)
+        step_dir = self._new_undo_dir(identifier)
         leaves = self.store.list_leaves(item["id"])
         for sub in ("capture", "raw", "originals"):
             sdir = folder / sub
             if sdir.exists():
                 for f in sdir.glob("*.jpg"):
                     self._link_or_copy(f, step_dir / sub / f.name)
-        meta = {"label": label, "item": dict(item), "leaves": leaves}
+        meta = {"kind": "snapshot", "label": label, "item": dict(item), "leaves": leaves}
         (step_dir / "meta.json").write_text(json.dumps(meta))
-        all_steps = self._undo_steps(identifier)
-        while len(all_steps) > self._UNDO_LIMIT:
-            old = all_steps.pop(0)
-            shutil.rmtree(old, ignore_errors=True)
+        self._trim_undo(identifier)
 
     def undo(self, identifier: str, actor: dict | None = None) -> dict:
         """Undo the most recent capture, insert, retake, delete, crop/skew, or edit on this book."""
@@ -1119,6 +1221,26 @@ class Station:
         self._wait_ocr(identifier)
         self._wait_meta(identifier)
         folder = self.item_dir(identifier)
+        if meta.get("kind") == "append":
+            start_leaf = int(meta.get("start_leaf", 0))
+            leaves_now = self.store.list_leaves(item["id"])
+            for lf in leaves_now:
+                n = lf["leaf_number"]
+                if n < start_leaf:
+                    continue
+                for rel in (f"capture/{n:04d}.jpg", f"raw/{n:04d}.jpg", f"originals/{n:04d}.jpg",
+                            f"thumbs/{n:04d}.jpg", f"thumbs/small/{n:04d}.jpg", f"jp2/{n:04d}.jp2",
+                            f"ocr/{n:04d}.pdf", f"ocr/{n:04d}.hocr", f"ocr/{n:04d}.txt"):
+                    (folder / rel).unlink(missing_ok=True)
+                for uf in (folder / "upright").glob(f"{n:04d}_*.jpg"):
+                    uf.unlink(missing_ok=True)
+            self.store.delete_leaves_from(item["id"], start_leaf)
+            target_state = meta.get("state") or ("identifier_assigned" if start_leaf == 0 else "scribing")
+            self.store.set_state(item["id"], target_state)
+            shutil.rmtree(step_dir, ignore_errors=True)
+            self._event(item, f"undo ({label})", actor)
+            return {"undone": label, "item": self.get_item(identifier)}
+
         for sub in ("capture", "raw", "originals", "thumbs", "upright", "jp2", "ocr"):
             target = folder / sub
             if target.exists():
@@ -1134,7 +1256,7 @@ class Station:
         self.store.restore_book_snapshot(item["id"], meta["item"], meta["leaves"])
         for leaf in self.store.list_leaves(item["id"]):
             n = leaf["leaf_number"]
-            if self._capture_path(identifier, n).exists():
+            if self._capture_path(identifier, n).exists() or self._raw_path(identifier, n).exists():
                 self._write_thumbs(identifier, n, leaf["rotate_degree"])
                 self._queue_jp2(identifier, n)
         shutil.rmtree(step_dir, ignore_errors=True)
@@ -1193,7 +1315,7 @@ class Station:
         lc = self._decode_json_field(item.get("laser_crops"), {})
         item["laser_crops"] = lc if isinstance(lc, dict) else {}
         item["laser_workflow"] = self._laser_workflow_info(item, leaves)
-        item["qc"] = self.qc(identifier) if item["leaves"] else {"errors": [], "warnings": [], "pagination_check": analyze_page_sequence([], item.get("page_progression") or "lr"), "alignment": self._alignment_summary([])}
+        item["qc"] = self.qc(identifier, leaves=leaves) if item["leaves"] else {"errors": [], "warnings": [], "pagination_check": analyze_page_sequence([], item.get("page_progression") or "lr"), "alignment": self._alignment_summary([])}
         item["alignment"] = item["qc"].get("alignment") or self._alignment_summary(leaves)
         item["pagination_check"] = item["qc"].get("pagination_check") or analyze_page_sequence(leaves, item.get("page_progression") or "lr")
         item["undo_label"] = self._peek_undo(identifier) if item["state"] in LEAF_EDITABLE else ""
@@ -1383,14 +1505,24 @@ class Station:
             self._wait_jp2(identifier)
             self._wait_ocr(identifier)
         shots = self.rig.shoot(list(SPREAD_SIDES), {"left": "color_card", "right": "cover"} if first else None)
-        self._push_undo(item, "Insert spread" if inserting else "Shoot spread")
         if inserting:
+            self._push_undo(item, "Insert spread")
             mapping = self.store.shift_leaves_from(item["id"], insert_at, 2)
             self._rename_leaf_files(identifier, mapping)
+        else:
+            self._push_undo_append(item, "Shoot spread", insert_at)
         self._begin_scribing(item, actor)
         types = {"left": "Color Card", "right": "Cover"} if first else {}
-        added = [self._add_leaf(item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
-                 for i, role in enumerate(SPREAD_SIDES)]
+        if self.s.background_process and not inserting:
+            # Write raw JPEGs + quick thumbs for Left and Right in parallel, then queue CV processing in background
+            futs = [
+                self._pool.submit(self._add_leaf, item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
+                for i, role in enumerate(SPREAD_SIDES)
+            ]
+            added = [f.result() for f in futs]
+        else:
+            added = [self._add_leaf(item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
+                     for i, role in enumerate(SPREAD_SIDES)]
         if inserting:
             self._event(item, f"spread_inserted_at_{insert_at}", actor)
         if not self.s.background_process:
@@ -1425,10 +1557,12 @@ class Station:
             self._wait_jp2(identifier)
             self._wait_ocr(identifier)
         shot = self.rig.shoot(["insert"], {"insert": "color_card"} if first_card else None)["insert"]
-        self._push_undo(item, "Insert leaf" if inserting else "Shoot folio")
         if inserting:
+            self._push_undo(item, "Insert leaf")
             mapping = self.store.shift_leaves_from(item["id"], insert_at, 1)
             self._rename_leaf_files(identifier, mapping)
+        else:
+            self._push_undo_append(item, "Shoot folio", insert_at)
         self._begin_scribing(item, actor)
         added = self._add_leaf(item, insert_at, "insert", shot, "Color Card" if first_card else "Normal", actor)
         if inserting:
@@ -1528,7 +1662,9 @@ class Station:
         leaf_number = leaf["leaf_number"]
         folder = self.item_dir(identifier)
         (folder / "retakes").mkdir(exist_ok=True)
-        self._capture_path(identifier, leaf_number).rename(folder / "retakes" / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg")
+        cap_old = self._capture_path(identifier, leaf_number)
+        if cap_old.exists():
+            cap_old.rename(folder / "retakes" / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg")
         (folder / "originals" / f"{leaf_number:04d}.jpg").unlink(missing_ok=True)
         self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
         for ext in ("pdf", "hocr", "txt"):
@@ -1540,12 +1676,18 @@ class Station:
             page_type=leaf["page_type"], is_raw=True,
             fixed_box=fixed_box, side=leaf["side"], defer_process=bg,
         )
+        raw_w, raw_h = self._upright_dims_bytes(shot.jpeg, leaf["rotate_degree"])
+        cap_p = self._capture_path(identifier, leaf_number)
+        cap_bytes = cap_p.stat().st_size if cap_p.exists() else len(shot.jpeg)
+        has_orig = 1 if (not bg and (folder / "originals" / f"{leaf_number:04d}.jpg").exists()) else 0
         updated = self.store.update_leaf(item["id"], leaf_number, camera_time=shot.camera_time,
                                          camera_file=shot.camera_file, retakes=leaf["retakes"] + 1,
                                          captured_at=time.time(), captured_by=actor["username"] if actor else "",
                                          blur_score=blur_score, mean_luma=mean_luma, skew_angle=skew_angle,
                                          printed_page=None,
-                                         qa_notes=json.dumps(qa_notes), width=width, height=height)
+                                         qa_notes=json.dumps(qa_notes), width=width, height=height,
+                                         raw_width=raw_w, raw_height=raw_h, raw_bytes=len(shot.jpeg),
+                                         cap_bytes=cap_bytes, has_original=has_orig)
         updated["qa_notes"] = qa_notes
         self._attach_raw_info(identifier, updated)
         if item["state"] == "under_correction":
@@ -1615,6 +1757,9 @@ class Station:
             cap = self._capture_path(identifier, leaf_number)
             if cap.exists():
                 fields["width"], fields["height"] = self._upright_dims(cap, rotate_degree)
+            raw_p = self._raw_path(identifier, leaf_number)
+            if raw_p.exists():
+                fields["raw_width"], fields["raw_height"] = self._upright_dims(raw_p, rotate_degree)
         if clear_printed_page:
             fields["printed_page"] = None
         elif printed_page is not None:
@@ -1677,8 +1822,8 @@ class Station:
                              actor: dict | None = None) -> dict:
         identifier = item["identifier"]
         remove_nums = sorted({int(n) for n in remove_nums})
-        self._push_undo(item, "Delete spread" if len(remove_nums) == 2 and event_name == "spread_deleted" else (f"Delete {len(remove_nums)} leaves" if len(remove_nums) > 1 else f"Delete leaf {remove_nums[0]}"))
         self._wait_processing(identifier)
+        self._push_undo(item, "Delete spread" if len(remove_nums) == 2 and event_name == "spread_deleted" else (f"Delete {len(remove_nums)} leaves" if len(remove_nums) > 1 else f"Delete leaf {remove_nums[0]}"))
         self._wait_jp2(identifier)
         self._wait_ocr(identifier)
         self._wait_meta(identifier)
@@ -1743,6 +1888,8 @@ class Station:
         item = self._item(identifier)
         leaf = self.store.get_leaf(item["id"], leaf_number)
         src = self._capture_path(identifier, leaf_number)
+        if not src.exists():
+            src = self._raw_path(identifier, leaf_number)
         if not leaf or not src.exists():
             raise WorkflowError("No image for that leaf", 404)
         rotation = leaf["rotate_degree"] % 360
@@ -1822,7 +1969,8 @@ class Station:
             op_notes = [n for n in existing_notes if n.get("source") == "operator"]
             self.store.update_leaf(item["id"], leaf_number, captured_at=time.time(),
                                    blur_score=rblur, mean_luma=mean_luma, skew_angle=skew_angle,
-                                   qa_notes=json.dumps(sys_notes + op_notes), width=rw, height=rh)
+                                   qa_notes=json.dumps(sys_notes + op_notes), width=rw, height=rh,
+                                   cap_bytes=src.stat().st_size, has_original=0)
             self._event(item, "leaf_reset", actor)
             return {"changed": True, "detail": f"Leaf {leaf_number} restored to original capture",
                     "item": self.get_item(identifier)}
@@ -1925,13 +2073,17 @@ class Station:
         ok, buf = cv2.imencode(".jpg", out_raw, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
         if not ok:
             raise WorkflowError("Failed to encode adjusted image", 500)
+        out_bytes = buf.tobytes()
         blur_score, width, height, mean_luma, skew_angle, qa_notes = self._save_shot(
-            identifier, leaf_number, buf.tobytes(), leaf["rotate_degree"],
+            identifier, leaf_number, out_bytes, leaf["rotate_degree"],
             page_type=leaf["page_type"], is_raw=False, existing_notes=existing_notes,
         )
+        rw, rh = self._upright_dims(raw_p, leaf["rotate_degree"])
         self.store.update_leaf(item["id"], leaf_number, captured_at=time.time(), blur_score=blur_score,
                                mean_luma=mean_luma, skew_angle=skew_angle,
-                               qa_notes=json.dumps(qa_notes), width=width, height=height)
+                               qa_notes=json.dumps(qa_notes), width=width, height=height,
+                               raw_width=rw, raw_height=rh, raw_bytes=raw_p.stat().st_size,
+                               cap_bytes=len(out_bytes), has_original=1)
         self._event(item, f"leaf_{action}", actor)
         if action in ("auto_crop", "auto_all", "auto_crop_laser", "crop"):
             self._maybe_auto_size(identifier, actor=actor)
@@ -2806,9 +2958,10 @@ class Station:
         return {"item": updated, "size": updated["book_size"]}
 
     # ---- finish and QC ---------------------------------------------------
-    def qc(self, identifier: str) -> dict:
+    def qc(self, identifier: str, *, leaves: list[dict] | None = None) -> dict:
         item = self._item(identifier)
-        leaves = self.store.list_leaves(item["id"])
+        if leaves is None:
+            leaves = self.store.list_leaves(item["id"])
         errors, warnings = [], []
         mode = self._item_scan_mode(item)
         spreads = [l for l in leaves if l["side"] in SPREAD_SIDES]
@@ -2875,14 +3028,21 @@ class Station:
             left_spread = [l for l in leaves if l["side"] == "left"]
             right_spread = [l for l in leaves if l["side"] == "right"]
             if left_spread and right_spread:
-                ln, rn = left_spread[-1]["leaf_number"], right_spread[-1]["leaf_number"]
-                lp = self._raw_path(identifier, ln) if self._raw_path(identifier, ln).exists() else self._capture_path(identifier, ln)
-                rp = self._raw_path(identifier, rn) if self._raw_path(identifier, rn).exists() else self._capture_path(identifier, rn)
-                if lp.exists() and rp.exists():
-                    with Image.open(lp) as li, Image.open(rp) as ri:
-                        ls, rs = li.size, ri.size
-                    if ls != rs and (ls[1], ls[0]) != rs:
-                        warnings.append(f"Left ({ls[0]}×{ls[1]}) and Right ({rs[0]}×{rs[1]}) camera image sizes differ")
+                ll_leaf, rl_leaf = left_spread[-1], right_spread[-1]
+                lw, lh = int(ll_leaf.get("raw_width") or 0), int(ll_leaf.get("raw_height") or 0)
+                rw, rh = int(rl_leaf.get("raw_width") or 0), int(rl_leaf.get("raw_height") or 0)
+                if lw > 0 and lh > 0 and rw > 0 and rh > 0:
+                    ls, rs = (lw, lh), (rw, rh)
+                else:
+                    ln, rn = ll_leaf["leaf_number"], rl_leaf["leaf_number"]
+                    lp = self._raw_path(identifier, ln) if self._raw_path(identifier, ln).exists() else self._capture_path(identifier, ln)
+                    rp = self._raw_path(identifier, rn) if self._raw_path(identifier, rn).exists() else self._capture_path(identifier, rn)
+                    ls = rs = None
+                    if lp.exists() and rp.exists():
+                        with Image.open(lp) as li, Image.open(rp) as ri:
+                            ls, rs = li.size, ri.size
+                if ls and rs and ls != rs and (ls[1], ls[0]) != rs:
+                    warnings.append(f"Left ({ls[0]}×{ls[1]}) and Right ({rs[0]}×{rs[1]}) camera image sizes differ")
                 ll, rl = left_spread[-1].get("mean_luma", -1), right_spread[-1].get("mean_luma", -1)
                 if ll >= 0 and rl >= 0 and abs(ll - rl) >= 45.0:
                     warnings.append(f"Exposure differs between Left ({ll:.0f}) and Right ({rl:.0f}) pages — check lamps")
