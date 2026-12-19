@@ -89,9 +89,9 @@ answer), `collection_sets.json` (sets from the portal).
 
 | Scope | Edited on | Stored in | Examples |
 | --- | --- | --- | --- |
-| Station: applies to every book (admin) | **Station** page (header), or the portal when connected | `<data>/station.json` (cameras only when connected) | Scanner name, scanning center, sign-in length, camera per role and its default rotation, JP2 compression and workers, background conversion, page-type rules, new-book defaults |
+| Station: applies to every book (admin) | **Station** page (header), or the portal when connected | `<data>/station.json` (local rig/camera & pipeline keys stay local) | Scanner name, scanning center, sign-in length, camera per role and default rotation, default scanning type (`book` / `folio` / `book_folio`), allowed collections (`allowed_collection_sets`), JP2 compression and workers, PDF identifier QR, page-type rules, new-book defaults |
 | Agents: who may use the station (admin) | **Station → Agents**, or the portal's People page when connected | `station.db` | Name, username, role, password, active |
-| Book: one book | **New book** form, then the book's **Details** tab | `station.db` | Identifier, title, creator, language, collection set, page progression, ppi, publisher, date, volume, ISBN, notes; operator is the signed-in agent |
+| Book: one book | **New book** form (`Identifier`, `Title`, `Creator`, `Publisher`, `Date`, `ISBN`, `Language`, allowed `Collection set`, `Page progression`, `Scanning type`; `PPI` inherited from station), then **Details** / **Metadata & Rights (`M`)** | `station.db` | Bibliographic fields, `rights_status` (`noindex` / `printdisabled`), IA `licenseurl`, `<rights>`, inferred book size |
 | Leaf: one page image | Book's **Capture** and **Pages** tabs | `station.db` | Page type, rotation, retake |
 
 - A new book copies the station's **New book defaults**. Changing the defaults later does not touch
@@ -108,21 +108,12 @@ answer), `collection_sets.json` (sets from the portal).
 
 ## Workflow
 
-The step bar on each book shows where it is and offers the next action.
+The interactive 4-step bar on each book tracks the active stage (`1 Capture` → `2 Review` → `3 Package` → `4 Send to Repub`) and triggers each transition on click.
 
-1. **Capture.** **Shoot spread** (Space) fires the left and right cameras together. The first spread
-   is typed Color Card (left) and Cover (right). **Shoot insert** (I) fires only the insert camera;
-   the insert takes the next leaf number and is an ordinary page.
-2. **Review.** Select a leaf to retype it (keys `1` to `9`, including **Title** `3`, **Technical** `4`, **Index** `5`), rotate it, or retake it (`R`). Marking **Title** or **Technical** pages automatically runs local OCR and optional **Open Library / Google Books** ISBN lookup so staff can confirm bibliographic metadata right away or before packaging (`M`). The **Pages** tab lists every page with a preview. Hover any shot for the
-   magnifier: it loads the full-resolution image and shows it at 10%–200% (`Z` switches).
-   **Finish capture** types the last spread Cover (left) and Color Card (right) and runs QC.
-3. **Package.** Converts to JP2, writes `scandata.json`, `_meta.xml` and checksums, and zips.
-   With background conversion on, each leaf is already converted right after it was shot, so
-   packaging mostly zips. **Reopen capture** returns the book to Capture and discards the package.
-4. **Send to Repub.** Submits `<identifier>_preimage.zip` (with `identifier.txt` and `metadata.xml`
-   for Repub's `Scandir`) to Repub (`POST /submit/`) or copies it to `<data>/outbox/<identifier>/`
-   if `repub_url` is blank. **Check Repub** refreshes status and pulls `under_correction` leaf notes;
-   after retaking flagged leaves, **Submit corrections** uploads `<identifier>_corrections.zip`.
+1. **Calibrate & Configure Station.** Set **Default scanning type** (`Book`, `Folio alone`, or `Book + Folio`) in **Station → Settings** or **Cameras** (saved immediately on click), restrict **Allowed collections** & pick a **Default collection** under **Station → Collection sets** (or in OpenScribe-Portal), and test/rotate **Test shot** previews. In **Calibrate**, live camera sample previews (`POST /api/cameras/{role}/preview`) rotate visually (`↻ 90°`) with a `TOP ↑` guide before shooting.
+2. **Capture.** Start a book (`N`) with direct `Title`, `Creator`, `Publisher`, `Date`, `ISBN`, and allowed `Collection set` (station `PPI` & `Scanning type` default automatically). **Shoot spread** (`Space`) fires Left & Right together; in **Folio alone** mode, capture stays strictly single-page (`1` camera); in **Book + Folio**, the Folio camera live preview opens only inside **Insert folio… (`I`)** and hides automatically when returning to the next normal spread. First spread auto-types Left `Color Card` and Right `Cover`.
+3. **Review.** **Finish capture** automatically transitions to the **Pages** review view. Tag key pages (`3` Title, `4` Technical, `5` Index), use the always-visible **Metadata & Rights (`M`)** button to confirm OCR + ISBN lookups and copyright/IA license settings, apply non-destructive 1:1 crop/deskew/skew, or inspect full-res zoom (`10%–200%`, `Z`).
+4. **Package & Send to Repub.** Converts to JP2, builds `scandata.json`, `_meta.xml`, and cryptographic checksums. When deliverable PDF + OCR generation is enabled, opening and closing **Color Card** pages remain in `<identifier>_preimage.zip` and `raw/` while being excluded from `<identifier>.pdf`, and page 2 (after Cover) optionally embeds a compact book identifier QR badge (`pdf_identifier_qr` + `pdf_qr_url_prefix`). Click **4 Send to Repub** (or `Shift+Enter`) to submit to Repub or stage in `scribe_books/<identifier>/`.
 
 QC blocks packaging when leaf 0 is not a Color Card, the last spread has no Color Card, leaf
 numbers have gaps, or there are fewer than two spreads. It warns when leaf 1 is not a Cover or a
@@ -177,10 +168,12 @@ Every route below except `/api/auth/*` needs a signed-in agent; `/api/station*` 
 | `POST /api/auth/login`, `/logout` | Sign in and out (session cookie) |
 | `POST /api/auth/password` | Change your own password |
 | `GET` / `POST /api/agents`, `PATCH /api/agents/{id}` | List, add and change agents (admin) |
-| `GET /api/config` | Page types, rotations, collection sets, new-book defaults, camera status |
-| `GET` / `PUT /api/station` | Station settings (PUT takes a partial update, validates, saves, rebinds cameras) |
-| `GET /api/station/cameras/detect` | Cameras found by gphoto2 and PTP/IP |
-| `POST /api/station/cameras/test` | One test shot with an unsaved camera binding |
+| `GET /api/config` | Page types, rotations, allowed `collection_sets` (plus `all_collection_sets`), scanning type default, new-book defaults, camera status |
+| `GET` / `PUT /api/station` | Station settings (PUT takes a partial update including `allowed_collection_sets`, validates, saves, rebinds cameras) |
+| `GET /api/station/cameras/detect`, `POST /api/station/release-usb` | Camera discovery (`gphoto2`, `ptp`, `v4l2`, `mobile`) and macOS USB PTP lock recovery |
+| `POST /api/station/cameras/test` | Rotated test shot with unsaved camera config + sharpness (`rotation`, `width`, `height`) |
+| `POST /api/cameras/{role}/preview` | Operator-accessible live calibration sample frame (`jpeg_base64`, dimensions, blur score) |
+| `POST /api/station/capture-pipeline`, `GET /api/station/system-info`, `/scribe-check` | Pipeline toggles + `scan_mode`, dependency health matrix, and Scribe Guide live check |
 | `GET` / `POST /api/items` | List books / create a book |
 | `GET` / `PATCH /api/items/{id}` | One book with leaves, QC and JP2 progress / edit book details |
 | `POST /api/items/{id}/shoot`, `/shoot-insert` | Capture |
@@ -200,16 +193,9 @@ selected leaf. The logo and the Inter font ship in `openscribe/static/assets/` s
 
 ## Known gaps
 
-- Real-camera backends are untested on hardware.
-- JP2 conversion costs about 15 s of CPU per 24 MP page; background conversion spreads it over
-  the capture session but a slow station can still fall behind on a fast operator.
-- The page type list is provisional (Normal, Cover, Title, Index, Color Card, Foldout, Map, Insert).
-- `vijaya-evening-college` is missing from the collection sets: its collection string was not
-  visible in the Scribe3 screenshot.
-- `_meta.xml` omits `rcs_key` and `repub_state` (the station tracks `repub_job_id` and `repub_state`
-  in `station.db` and syncs them to the portal).
-- `openscribe/processor.py` (crop, deskew, dewarp vendored from Repub) is kept for upcoming station-side
-  processing; nothing calls it yet. It needs `opencv-python-headless` (and `page-dewarp` for dewarping).
+- JP2 conversion costs about 15 s of CPU per 24 MP page on older CPUs; background conversion spreads it over the capture session cleanly on multi-core stations.
+- Optional platenless `page_dewarp` requires optional `page-dewarp` dependencies when enabled.
+- `_meta.xml` omits `rcs_key` and `repub_state` (the station tracks `repub_job_id` and `repub_state` in `station.db` and syncs them to the portal).
 
 ## Repub integration
 

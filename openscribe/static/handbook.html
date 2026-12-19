@@ -426,23 +426,23 @@ python -m openscribe install-desktop</pre>
     <section class="chapter" id="ch9">
       <div class="part-tag">Part IV &middot; Role Manuals</div>
       <h2>Chapter 9: Scribe Operator's Complete Field Guide</h2>
-      <p><b>Startup:</b> Sign in, confirm green header dots, click <b>Calibrate rig once</b> (Book or Folio profile) to lock orientations and optical scale, then create a volume (<code>N</code>).</p>
+      <p><b>Station Modes, Allowed Collections &amp; Live Calibration:</b> Set <b>Default scanning type</b> (<code>Book 2-cam</code>, strict 1-page <code>Folio alone</code>, or <code>Book + Folio</code> with insert-only Folio live preview) under <b>Station &rarr; Settings</b> or <b>Cameras</b>; restrict <b>Allowed collections</b> and set the station default collection under <b>Station &rarr; Collection sets</b> (or centrally in Portal). In <b>Calibrate</b>, active cameras shoot live sample frames (<code>TOP ↑</code> + <code>↻ 90°</code>) before spread 0, and Settings <b>Test shot</b> previews match Default rotation.</p>
       <figure class="shot">
         <img src="/assets/handbook/02-books-home.png" alt="OpenScribe Books Home">
         <figcaption><b>Figure 4:</b> Books home screen showing the Startup Rig Calibration status bar, quick filter (<code>/</code>), New book shortcut (<code>N</code>), and book workflow badges.</figcaption>
       </figure>
-      <p><b>Opening Spread &amp; Live Capture:</b> Place physical <b>Color Card on Left</b> and <b>Cover on Right</b> and press <code>Space</code>. Dual <code>cm/in</code> rulers, 24-patch reference bar, <code>0% DPI loss</code> crop stats, and floating lighting QA alerts appear live.</p>
+      <p><b>New Book (<code>N</code>) &amp; Opening Spread:</b> Fill direct <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> right inside the <b>New book</b> dialog (station PPI &amp; scanning type inherit automatically; pick any allowed collection). Place physical <b>Color Card on Left</b> and <b>Cover on Right</b> and press <code>Space</code>. Dual <code>cm/in</code> rulers, 24-patch reference bar, <code>0% DPI loss</code> crop stats, and floating lighting QA alerts appear live.</p>
       <figure class="shot">
         <img src="/assets/handbook/03-capture-view.png" alt="OpenScribe Live Capture Workspace">
         <figcaption><b>Figure 5:</b> Capture view with Left Color Card + Right Cover, 1:1 crop telemetry strip, quick Title/Tech/Index tags, and bottom-right exposure balance alert.</figcaption>
       </figure>
-      <p><b>Title (<code>3</code>), Technical (<code>4</code>) &amp; Index (<code>5</code>) — Review, Metadata &amp; Publishing Rights:</b> Tagging Title or Technical pages triggers local Tesseract OCR, Open Library / Google Books ISBN lookup, and a guided 3-step prompt (<code>M</code>): <b>1. Review Technical Page first</b> (colophon/copyright OCR), <b>2. Confirm Metadata</b>, and <b>3. Choose Publishing Rights</b> (<b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b>). Choosing <b>In Copyright</b> or <b>Not Sure</b> automatically marks <code>noindex</code> and <code>printdisabled</code> in <code>_meta.xml</code>.</p>
+      <p><b>Title (<code>3</code>), Technical (<code>4</code>), Index (<code>5</code>) &amp; Always-Visible Metadata &amp; Rights (<code>M</code>):</b> Tagging Title or Technical pages—or clicking header <b>Metadata &amp; Rights (<code>M</code>)</b>—lets staff edit bibliographic fields directly, compare local Tesseract OCR vs Open Library / Google Books ISBN lookups, review the Technical page first, and choose <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (<code>noindex</code> &amp; <code>printdisabled</code> + IA <code>licenseurl</code>).</p>
       <figure class="shot">
         <img src="/assets/handbook/04-metadata-confirm.png" alt="Confirm Extracted Book Metadata Dialog">
         <figcaption><b>Figure 6:</b> Staff metadata confirmation modal comparing OCR extractions against Open Library &amp; Google Books catalog records before saving.</figcaption>
       </figure>
       <p><b>Real-Time Alignment HUD, Condition Scan Log &amp; Page Sequence Guard:</b> Capture shows a non-blocking <b>Alignment HUD</b> (plus toggleable <b>Align grid</b> and gentle tilt <b>Tone</b>) so operators notice a tilted cradle immediately without interrupting shooting; <b><code>T</code> / Condition notes</b> (<code>+ Torn page</code>, <code>+ Tight gutter</code>, <code>+ Ink/Stain</code>, <code>+ Scan note…</code>) log physical damage straight into the <b>Scan Log</b> and <code>scandata.json</code>; and continuous margin OCR tracks printed <code>p. N</code> numbers to catch missing in-between pages with 1-click <b>Insert spread after Leaf X</b>.</p>
-      <p><b>Review, Mid-Book Inserts &amp; 10-Step Undo:</b> Review pages with <code>10%–200%</code> zoom, Full View (<code>F</code>), Auto-Deskew (<code>W</code>), Auto-Crop (<code>K</code>), single/spread Delete (<code>Del</code>), and 10-step Undo (<code>Ctrl/⌘+Z</code>), then click <b>Finish &amp; Package (<code>⇧↵</code>)</b>.</p>
+      <p><b>Interactive 4-Step Pipeline, Review &amp; PDF Deliverables:</b> Click <b>Finish capture (<code>⇧↵</code>)</b> to transition automatically to <b>2 Review</b> (<b>Pages</b>), click <b>3 Package</b> to build JP2s and deliverables (generated <code>&lt;id&gt;.pdf</code> omits opening/closing Color Cards while keeping them in <code>raw/</code> and <code>_preimage.zip</code>, and stamps an identifier QR code on page 2 after Cover), then click <b>4 Send to Repub</b>. Use <code>10%–200%</code> zoom, Full View (<code>F</code>), Auto-Deskew (<code>W</code>), Auto-Crop (<code>K</code>), single/spread Delete (<code>Del</code>), and 10-step Undo (<code>Ctrl/⌘+Z</code>).</p>
       <figure class="shot">
         <img src="/assets/handbook/05-pages-review.png" alt="Pages Review Workspace">
         <figcaption><b>Figure 7:</b> Pages Review view displaying Color Card, Cover, Title, Technical, and Index classifications, archival metrology rulers, and non-destructive editing controls.</figcaption>
@@ -496,7 +496,7 @@ python -m openscribe install-desktop</pre>
         <thead><tr><th>Area</th><th>Endpoints</th></tr></thead>
         <tbody>
           <tr><td><b>Auth &amp; Portal</b></td><td><code>GET /api/auth/status</code>, <code>POST /api/auth/{setup,login,logout,password,enroll}</code>, <code>POST /api/portal/{enroll,sync,disconnect}</code></td></tr>
-          <tr><td><b>Station &amp; Cameras</b></td><td><code>GET /api/config</code>, <code>PATCH /api/station</code>, <code>GET /api/station/{diagnostics,cameras/detect}</code>, <code>POST /api/station/{calibrate,release-usb,cameras/{test,config,check-parity,sync-config,optimize}}</code></td></tr>
+          <tr><td><b>Station &amp; Cameras</b></td><td><code>GET /api/config</code>, <code>PUT /api/station</code>, <code>GET /api/station/{diagnostics,cameras/detect}</code>, <code>POST /api/station/{calibrate,release-usb,cameras/{test,config,config/set,check-parity,sync-config,optimize}}</code>, <code>POST /api/cameras/{role}/preview</code></td></tr>
           <tr><td><b>Books &amp; Metadata</b></td><td><code>GET/POST /api/items</code>, <code>POST /api/items/{id}/{shoot,shoot-insert,insert,undo,extract-metadata,confirm-metadata,ocr-pdf,finish,reopen,package,push}</code></td></tr>
           <tr><td><b>Leaves &amp; Output</b></td><td><code>PATCH/DELETE /api/items/{id}/leaves/{leaf}</code>, <code>POST .../leaves/{leaf}/{retake,retake-spread,process,qa-notes}</code>, <code>GET /api/items/{id}/{output,history,output/download/{kind}}</code></td></tr>
         </tbody>
@@ -529,8 +529,8 @@ python -m openscribe install-desktop</pre>
           <tr><td><b>1:1 Lossless Crop &amp; Raw Retention</b></td><td>Ch. 2, 4, 9</td><td><b>Alignment HUD &amp; Align Grid</b></td><td>Ch. 2, 9</td></tr>
           <tr><td><b>Archival Standards (FADGI / IA / Metamorfoze)</b></td><td>Ch. 2</td><td><b>Auth, RBAC &amp; CLI Password Recovery</b></td><td>Ch. 4, 11</td></tr>
           <tr><td><b>Backends (gphoto2, PTP, v4l2, HTTP, Mobile)</b></td><td>Ch. 6, 7</td><td><b>Blur &amp; Sharpness Threshold</b></td><td>Ch. 2, 9</td></tr>
-          <tr><td><b>Book Size Classification</b></td><td>Ch. 2, 9</td><td><b>Calibration (Book vs Folio, Optics)</b></td><td>Ch. 6, 9</td></tr>
-          <tr><td><b>Camera Parity &amp; Auto-Optimize</b></td><td>Ch. 7, 10</td><td><b>Colophon, Technical Page &amp; Licensing</b></td><td>Technical</td></tr>
+          <tr><td><b>Allowed Collections &amp; Defaults</b></td><td>Ch. 6, 9, 11</td><td><b>Book Size Classification</b></td><td>Ch. 2, 9</td></tr>
+          <tr><td><b>Calibration (Live Preview, Book vs Folio)</b></td><td>Ch. 6, 9</td><td><b>Camera Parity &amp; Auto-Optimize</b></td><td>Ch. 7, 10</td></tr>
           <tr><td><b>Color Card HSV Validation</b></td><td>Ch. 2, 9, B</td><td><b>Condition Scan Log (T / Torn page)</b></td><td>Ch. 9</td></tr>
           <tr><td><b>Copyright, <code>noindex</code> &amp; IA Licenses</b></td><td>Ch. 9</td><td><b>Desktop App &amp; Docker Installers</b></td><td>Ch. 5</td></tr>
           <tr><td><b>Error -5 / Error -53 USB Recovery</b></td><td>Ch. 7, B</td><td><b>Inbuilt Scribe Guide (<code>#/guide</code>)</b></td><td>Ch. 9, A</td></tr>
@@ -540,6 +540,7 @@ python -m openscribe install-desktop</pre>
           <tr><td><b>Mobile Phone Camera (<code>/camera</code>)</b></td><td>Ch. 6, B</td><td><b>Offline Queue (<code>scribe_books/</code>)</b></td><td>Preface, 1, 10</td></tr>
           <tr><td><b>OpenScribe-Portal Fleet Sync</b></td><td>Ch. 1, 5, 11</td><td><b>Page Sequence &amp; Missing-Page Guard</b></td><td>Ch. 9</td></tr>
           <tr><td><b>Preimage ZIP, <code>scandata.json</code> &amp; <code>_meta.xml</code></b></td><td>Ch. 2, 4</td><td><b>Repub &amp; <code>under_correction</code></b></td><td>Ch. 1, 10</td></tr>
+          <tr><td><b>Colophon, Technical Page &amp; Licensing</b></td><td>Technical</td><td><b>PDF Identifier QR &amp; Color Card Rules</b></td><td>Ch. 3, 4, 9</td></tr>
           <tr><td><b>Searchable PDF, hOCR &amp; djvu.txt</b></td><td>Ch. 3, 4, 9</td><td><b>Undo Stack (10-Step <code>.undo/</code>)</b></td><td>Ch. 4, 9</td></tr>
         </tbody>
       </table>

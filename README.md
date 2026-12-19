@@ -1,6 +1,6 @@
 # SOK OpenScribe
 
-Archival book capture station — developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) (Publisher: Servants of Knowledge; Lead Architect & Maintainer: Omshivaprakash). Shoot left and right pages and inserts with two or three cameras, review non-destructively, run self-QA and OCR, select copyright/rights & Internet Archive licensing, package archival preimages, and sync to [OpenScribe-Portal](https://github.com/ServantsOfKnowledge/OpenScribe-Portal) and Repub.
+Archival book capture station — developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) (Publisher: Servants of Knowledge; Lead Architect & Maintainer: Omshivaprakash). Shoot left/right spreads and single-camera folios (`Book`, `Folio alone`, or `Book + Folio` with insert-only folio preview), preview live calibrated camera angles & rotated test shots, run non-destructive 1:1 crop/deskew and Self-QA, run OCR + ISBN metadata lookup with **Metadata & Rights (`M`)**, enforce station-allowed collections & default scanning type, build archival preimages + deliverable searchable PDFs (with page-2 identifier QR and Color Cards kept archival-only), and sync to [OpenScribe-Portal](https://github.com/ServantsOfKnowledge/OpenScribe-Portal) and Repub.
 
 ## Architecture: Local Station + Central Portal
 

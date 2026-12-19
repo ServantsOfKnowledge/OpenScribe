@@ -329,13 +329,13 @@ python -m openscribe install-desktop
 ## Chapter 6: Camera Recommendations, Backends & Rig Modes
 
 ### 6.1 Choosing a Scanning Mode
-Configure your rig topology on **Station -> Cameras** or per volume under **Book Details -> Scanning type**:
+Configure your default rig topology on **Station -> Cameras** or **Station -> Settings -> Default scanning type** (saved immediately across the station, with optional per-book override under **New book** or **Book Details -> Scanning type**):
 
-| Mode | Active Cameras | Physical Hardware Setup | Book Start Rule |
+| Mode | Active Cameras | Physical Hardware & Capture Behavior | Book Start Rule |
 | :--- | :--- | :--- | :--- |
 | **`book`** | `left` + `right` | Dual-camera V-cradle or flat twin copy stand | Leaf 0 Left = `Color Card`, Leaf 1 Right = `Cover` |
-| **`folio`** | `insert` only | Single overhead stand for loose sheets, maps, broadsides, or fragile bindings | Leaf 0 = `Color Card` |
-| **`book_folio`** *(default)* | `left` + `right` + `insert` | Twin cradle bodies plus dedicated 3rd overhead camera for foldouts/inserts | Leaf 0 Left = `Color Card`, Leaf 1 Right = `Cover`; Insert (`I`) shoots 3rd camera |
+| **`folio`** | `insert` only | Single overhead stand; **strict 1-page capture layout** (and 1-camera calibration card) so spread views never appear | Leaf 0 = `Color Card` |
+| **`book_folio`** *(default)* | `left` + `right` + `insert` | Twin cradle bodies (`Left` + `Right`) with **insert-only Folio preview**: the Folio camera preview appears only when clicking **Insert folio (`I`)** (or inspecting an inserted leaf) and hides automatically when advancing to the next normal spread | Leaf 0 Left = `Color Card`, Leaf 1 Right = `Cover`; **Insert (`I`)** shows live Folio preview & captures 3rd camera |
 
 ### 6.2 Recommended Camera Hardware Tiers
 
@@ -414,26 +414,25 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 
 ## Chapter 9: Scribe Operator's Complete Field Guide
 
-### 9.1 Startup & One-Time Calibration
-1. **Sign In** and verify green dots in the header (**Left**, **Right**, **Insert**, and **Portal** if connected).
-2. Click the header **`Calibrate Book rig`** / **`Calibrate Folio rig`** pill once at shift start (or when switching between Book and Folio modes), verify Left (`-90°`) / Right (`90°`) / Insert (`90°`) orientation, run **Optimize cameras**, and set physical scale (Book Size or 2-point Color Card 280 mm ruler).
+### 9.1 Startup, Station Policies & Live Camera Calibration
+1. **Sign In & Verify Station Defaults**: Confirm green header dots (**Left**, **Right**, **Insert**, and **Portal** if connected). Under **Station -> Collection sets**, administrators can restrict **Allowed collections** (`allowed_collection_sets`) so only authorized collections appear on that station, pick the **Default collection**, and set the **Default scanning type** (`Book`, `Folio`, or `Book + Folio`) under **Station -> Settings**.
+2. **Live Orientation Calibration & Test Shots**: Click the header **`Calibrate Book rig`** / **`Calibrate Folio rig`** pill once at shift start (or **`Calibrate`** inside a book). OpenScribe automatically shoots live sample previews (`POST /api/cameras/{role}/preview`) with a **`TOP ↑`** indicator and **`↻ 90°`** quick-rotate control so you visually orient Left (`-90°`), Right (`90°`), and Folio (`90°`) cameras *before* shooting spread 0. In **Station -> Cameras**, **Test shot** also rotates previews to match **Default rotation** cleanly.
 
 ![Books Home Screen](../openscribe/static/assets/handbook/02-books-home.png)
 *Figure 4: Books home view showing the live Book/Folio rig calibration banner, search filter (`/`), New book shortcut (`N`), and volume state chips.*
 
 ### 9.2 Capture, Tagging & Metadata Confirmation Workflow
-1. **Start Book (`N`)**: Enter the archive identifier and tentative title, set Language / Page Progression (`lr`/`rl`), and click **Start capturing**.
+1. **Start Book (`N`)**: Enter `Identifier` and `Title`, optionally fill `Creator`, `Publisher`, `Date`, and `ISBN` directly in the main popup (no **More details** click needed), and verify or override the pre-selected **Collection set** (from this station's allowed list). `PPI` and `Scanning type` default automatically from station settings.
 2. **Opening Spread (`Space`)**: Place the physical **Color Card on Left** and **Cover on Right**, then press **`Space`**. OpenScribe types Leaf 0 `Color Card` and Leaf 1 `Cover` automatically and runs visual HSV verification on the Color Card.
 
 ![Capture Workspace](../openscribe/static/assets/handbook/03-capture-view.png)
 *Figure 5: Live Capture workspace with Left Color Card + Right Cover, dual cm/in rulers, 24-patch reference bar, `0% DPI loss · 360 PPI` Crop Activity indicator, quick Title/Tech/Index tags, and floating bottom-right lighting check alert.*
 
-3. **Mark Title (`3`), Technical (`4`) & Index (`5`) Pages -> Technical Page Review, Metadata & Rights Decision**:
-   - Press **`3`** (`Title`), **`4`** (`Technical`), or **`5`** (`Index`) or click the **`Title` / `Tech` / `Index`** quick-tag pills as you capture those key front/back-matter pages.
-   - OpenScribe automatically extracts bibliographic candidates via Tesseract OCR and queries **Open Library** & **Google Books** for any valid ISBN, prompting **Review Technical Page · Metadata · Publishing Rights** (`M`):
+3. **Always-Visible `Metadata & Rights (M)`, Title (`3`), Technical (`4`) & Index (`5`)**:
+   - Press **`3`** (`Title`), **`4`** (`Technical`), or **`5`** (`Index`) or click the quick-tag pills during capture, or click the header **`Metadata & Rights (M)`** button anytime to edit bibliographic metadata, trigger OCR / **Open Library & Google Books** ISBN lookup, and confirm publishing rights:
      - **Step 1 — Technical Page Review First**: inspect scanned Technical leaf thumbnails & OCR notice text side by side (`©`, publisher, year, permission notice).
-     - **Step 2 — Metadata Confirmation**: review OCR vs external ISBN catalog fields and click **Confirm & Save** (never overwrites silently).
-     - **Step 3 — Copyright & Publishing Status**: choose **Public Domain**, **Permission to Publish**, **In Copyright**, or **Not Sure**. Whenever **In Copyright** or **Not Sure** is selected (or when no Technical determination exists where restricted), OpenScribe automatically sets **`noindex` + `printdisabled`** (`<noindex>true</noindex>`, `<collection>printdisabled</collection>`, `<access-restricted-item>true</access-restricted-item>`) in `_meta.xml`.
+     - **Step 2 — Metadata Confirmation**: edit/verify fields directly or compare OCR vs external ISBN catalog fields and click **Confirm & Save**.
+     - **Step 3 — Copyright & Publishing Status**: choose **Public Domain**, **Permission to Publish**, **In Copyright**, or **Not Sure** (auto-sets `noindex` + `printdisabled` for In Copyright / Not Sure) plus Internet Archive `<licenseurl>`.
 
 ![Confirm Extracted Book Metadata](../openscribe/static/assets/handbook/04-metadata-confirm.png)
 *Figure 6: Confirm Extracted Book Metadata modal reconciling local Title/Technical OCR with Open Library & Google Books ISBN lookups and one-click alternative selection.*
@@ -448,9 +447,10 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 ![Pages Review Workspace](../openscribe/static/assets/handbook/05-pages-review.png)
 *Figure 7: Pages Review tab displaying Color Card, Cover, Title, Technical, and Index tags, quick-tag pills, manual/auto crop & deskew actions, Resolution & Quality verification (`360 PPI vs 360 target ✓`), and 10-step Undo (`Ctrl/⌘+Z`).*
 
-5. **Finish & Package (`⇧↵`)**:
-   - Close with Cover + Color Card and press **`Shift+Enter`** (**Finish capture**). Fix any edge-popup blockers.
-   - Click **Package (`⇧↵`)**: if unconfirmed `Title` / `Technical` / ISBN updates remain, OpenScribe offers one final **Confirm Metadata & Package** dialog before building `<id>_preimage.zip`, `_meta.xml`, `_checksums.json`, and optional Searchable PDF / OCR files (Figure 1).
+5. **Interactive 4-Step Pipeline (`Capture` → `Review` → `Package` → `Send to Repub`) (`⇧↵`)**:
+   - **Step 1 -> Step 2 (Finish Capture)**: Close with Cover + Color Card and click **Finish capture (`Shift+Enter`)**; OpenScribe validates QC and opens **2 Review** (**Pages** tab) automatically.
+   - **Step 3 (Package) & Searchable PDF**: Builds `<id>_preimage.zip`, `_meta.xml`, `_checksums.json`, and optional Searchable PDF / OCR files (Figure 1). Deliverable `<id>.pdf` automatically excludes opening and closing **Color Card** pages (while keeping them safely in `raw/` and `<id>_preimage.zip`) and optionally stamps a compact book **identifier QR code** on page 2 (after Cover, configurable with `pdf_qr_url_prefix`).
+   - **Step 4 (Send to Repub)**: Click **`4 Send to Repub`** (highlighted active step) to push directly to Repub or stage locally in `scribe_books/<identifier>/`.
 
 ### 9.3 Complete Operator Keyboard Shortcuts
 
@@ -503,7 +503,7 @@ Authenticated endpoints require a session cookie; mutating requests require head
 | :--- | :--- | :--- |
 | **Auth & Portal** | `GET /api/auth/status`, `POST /api/auth/{setup,login,logout,password,enroll}`, `POST /api/portal/{enroll,sync,disconnect}` | Setup, shift login, portal enrollment & sync |
 | **Station & Hardware** | `GET /api/config`, `GET/PATCH /api/station`, `POST /api/station/{calibrate,laser,capture-pipeline,release-usb}` | Config, Book/Folio calibration, laser, USB lock release |
-| **Camera Diagnostics** | `GET /api/station/cameras/detect`, `GET /api/station/diagnostics`, `POST /api/station/cameras/{test,config,config/set,check-parity,sync-config,optimize}` | Camera discovery, widget inspection, parity check, Left->Right sync, archival optimization |
+| **Camera Diagnostics & Previews** | `GET /api/station/cameras/detect`, `GET /api/station/diagnostics`, `POST /api/station/cameras/{test,config,config/set,check-parity,sync-config,optimize}`, `POST /api/cameras/{role}/preview` | Camera discovery, rotated test shots, calibration sample previews, widget parity, archival optimization |
 | **Books & Capture** | `GET/POST /api/items`, `GET/PATCH /api/items/{id}`, `POST /api/items/{id}/{shoot,shoot-insert,insert,undo,finish,reopen}` | Book CRUD, spread/folio/custom capture, 10-step undo, workflow transitions |
 | **Metadata & OCR** | `POST /api/items/{id}/extract-metadata`, `POST /api/items/{id}/confirm-metadata`, `POST /api/items/{id}/ocr-pdf` | Title/Technical OCR + ISBN lookup, staff confirmation, Searchable PDF & IA OCR |
 | **Leaves & QA** | `PATCH/DELETE /api/items/{id}/leaves/{leaf}`, `POST /api/items/{id}/leaves/{leaf}/{retake,retake-spread,process,qa-notes}`, `POST /api/items/{id}/leaves/delete` | Retype (`1–9`), rotate, retake single/spread, 1:1 crop/deskew/skew/dewarp/reset, batch delete, QA notes |
@@ -537,7 +537,8 @@ Authenticated endpoints require a session cookie; mutating requests require head
 | **Backends (`gphoto2`, `ptp`, `v4l2`, `http`, `mobile`, `simulated`)** | Ch. 6 · Ch. 7 · App. B |
 | **Blur Threshold & Laplacian Sharpness** | Ch. 2.2 · Ch. 9 |
 | **Book Size Detection (`classify_book_size`)** | Ch. 2.2 · Ch. 9.1 |
-| **Calibration (Book 2-cam vs Folio 1-cam & EXIF Optics)** | Ch. 6 · Ch. 9.1 |
+| **Allowed Collections & Station Default (`allowed_collection_sets`)** | Ch. 6.1 · Ch. 9.1 · Ch. 11 |
+| **Calibration (Book 2-cam vs Folio 1-cam, Live Previews & Optics)** | Ch. 6 · Ch. 9.1 |
 | **Camera Parity & Auto-Optimization** | Ch. 7 · Ch. 10 |
 | **Colophon, Technical Page & Licensing (CC BY-SA 4.0 / MIT)** | Technical Page |
 | **Color Card Validation (HSV Chromatic Check & Closing Rule)** | Ch. 2.2 · Ch. 9.1 · App. B |
@@ -558,7 +559,7 @@ Authenticated endpoints require a session cookie; mutating requests require head
 | **Mid-Book Capture, Insert Modal (`I`) & Recapture Spread** | Ch. 9.2 |
 | **Mobile Phone Browser Camera (`/camera`)** | Ch. 6 · App. B |
 | **Offline Mode (`scribe_books/`, `pending_online`, Cached Auth)** | Preface · Ch. 1 · Ch. 10 |
-| **On-Station Searchable PDF, `hOCR` & `djvu.txt`** | Ch. 3 · Ch. 4 · Ch. 9.2 |
+| **On-Station Searchable PDF (Color Cards Excluded, Page-2 Identifier QR), `hOCR` & `djvu.txt`** | Ch. 3 · Ch. 4 · Ch. 9.2 |
 | **OpenScribe-Portal Fleet Management & 30s Sync** | Ch. 1 · Ch. 5 · Ch. 11 |
 | **Page Sequence Guard & Missing In-Between Page Detection** | Ch. 9.2 |
 | **Raw Master Preservation (`raw/`, `originals/`, Restore Raw)** | Ch. 2.2 · Ch. 4 · Ch. 9.2 |

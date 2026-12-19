@@ -68,18 +68,18 @@ flowchart LR
 | Component | Module | Responsibility |
 | :--- | :--- | :--- |
 | Station CLI & App Mode | `openscribe/__main__.py` | HTTP/HTTPS startup, desktop window (`app`), macOS `.app` / Linux `.desktop` installer (`install-desktop`), CLI password/admin recovery |
-| Station Web & API | `openscribe/app.py` | FastAPI endpoints, CSRF `X-OpenScribe`, session auth, mobile pairing, mid-book insert/recapture, undo, OCR/PDF generation, scale & station calibration, live `/guide` docs |
+| Station Web & API | `openscribe/app.py` | FastAPI endpoints, CSRF `X-OpenScribe`, session auth, mobile pairing, live calibration preview (`POST /api/cameras/{role}/preview`), rotated `Test shot`, `allowed_collection_sets` filtering, mid-book insert/recapture, undo, OCR/PDF generation, live `/guide` docs |
 | Workflow Engine | `openscribe/service.py` | Book lifecycle state machine, Book/Folio calibration profiles, Left=Color Card / Right=Cover start checks, Self-QA (blur/lighting/glare/Color Card), 10-step undo, background JP2/OCR queues |
 | Image Processing | `openscribe/processor.py` | 1:1 lossless pixel slicing (`crop_image`), rotation, grayscale thresholding, border contour detection, and optional `page_dewarp` |
-| On-Station OCR & PDF | `openscribe/ocr_pdf.py` | Single-pass Tesseract OCR per leaf (`pdf` + `hocr` + `txt`) with PyMuPDF multi-page searchable PDF, `<id>_hocr.html[.gz]`, and `<id>_djvu.txt` assembly |
+| On-Station OCR & PDF | `openscribe/ocr_pdf.py` | Single-pass Tesseract OCR per leaf (`pdf` + `hocr` + `txt`), PyMuPDF multi-page searchable `<id>.pdf` (excluding opening/closing Color Cards from PDF while adding a compact identifier QR badge on page 2 after Cover), `<id>_hocr.html[.gz]`, and `<id>_djvu.txt` assembly |
 | Metadata & ISBN Extractor | `openscribe/metadata_extract.py` | Extracts Title, Creator, Publisher, Date, Volume, Language & ISBN from `Title` and `Technical` page OCR, pulls Open Library & Google Books metadata, and stages proposals for staff confirmation |
 | Camera Abstraction | `openscribe/cameras/__init__.py` | Unified `CameraRig` for `gphoto2` (with macOS `ptpcamerad` recovery), `ptp`, `http`, `v4l2`, LAN `mobile`, and `simulated` drivers |
 | Packaging & Checksums | `openscribe/packager.py` | Archival JP2 encoding, `scandata.json` (calibrated PPI & bibliographic dimensions), `*_meta.xml`, `*_preimage.zip`, MD5/SHA1/SHA256/CRC32 digests |
 | Repub Integration | `openscribe/repub.py` | `RepubApiClient` submission/polling, `under_correction` retake round-trips, and `OutboxClient` offline staging into `scribe_books/` |
 | Diagnostics & Parity | `openscribe/diagnostics.py` | Camera discovery, live widget pull/set, automated archival camera optimization (ISO/f/8/WB/JPEG), cross-camera parity check & sync, ring logs |
 | Persistence & Config | `openscribe/store.py`, `openscribe/config.py` | Thread-safe SQLite store (contiguous renumber, mid-book shift, snapshot restore) and layered `station.json` config |
-| Station UI / PWA | `openscribe/static/index.html`, `camera.html`, `guide.html`, `sw.js` | Single-screen workstation + PWA, edge check popup stack, insert/recapture dialogs, undo (`Ctrl/⌘+Z`), dual cm/in canvas rulers, 10%–200% zoom lens, Output viewer |
-| Central Portal | `OpenScribe-Portal/portal/app.py` | [servantsofknowledge.in](https://servantsofknowledge.in) central portal: center/station/agent/collection governance, enrollment codes, remote hardware diagnostics, and central book tracking |
+| Station UI / PWA | `openscribe/static/index.html`, `camera.html`, `guide.html`, `sw.js` | Single-screen workstation + PWA: direct New Book (`Publisher`/`Date`/`ISBN`, station-inherited PPI & allowed collections), interactive Step 1–4 bar, live Calibration & Insert-only Folio previews, strict 1-page Folio view, `Metadata & Rights (M)` button, 10-step Undo, dual cm/in rulers, 10%–200% zoom lens |
+| Central Portal | `OpenScribe-Portal/portal/app.py` | [servantsofknowledge.in](https://servantsofknowledge.in) central portal: center/station/agent/collection governance (`allowed_collection_sets` & PDF QR prefix), enrollment codes, remote hardware diagnostics, and central book tracking |
 
 ---
 
@@ -119,4 +119,4 @@ stateDiagram-v2
 - **Spatial Resolution & Zero-Loss Crop**: Targets $\ge 300\text{–}360\text{ PPI}$ with `crop_image()` performing strict 1:1 NumPy slices (no downsampling) while keeping raw masters intact.
 - **Color & Metrology**: Enforces opening Left `Color Card` + Right `Cover`, visual HSV chromatic patch validation, dual `cm/mm` + `in` calibrated canvas scales, and standard bibliographic dimensions in `scandata.json` & `*_meta.xml`.
 - **Self-QA & Edge Alerts**: Live checks for blur, under/overexposure, uneven illumination gradients, specular glare hotspots, Left/Right lamp imbalance, skew, and missing Color Cards with per-spread attention banners and floating edge popups.
-- **Test Verification & Benchmark Study**: `OpenScribe` (**91 passing automated tests**) + `OpenScribe-Portal` (**20 passing automated tests**). See the [Market & Competitive Feature Comparison Study](market_comparison.md) (`/guide#compare`) for a side-by-side analysis against BookDrive Capture, IA Scribe3, ScanTailor, and enterprise suites (Zeutschel OmniScan, i2S LIMB, Treventus ScanGate).
+- **Test Verification & Benchmark Study**: `OpenScribe` (**92 passing automated tests**) + `OpenScribe-Portal` (**21 passing automated tests**). See the [Market & Competitive Feature Comparison Study](market_comparison.md) (`/guide#compare`) for a side-by-side analysis against BookDrive Capture, IA Scribe3, ScanTailor, and enterprise suites (Zeutschel OmniScan, i2S LIMB, Treventus ScanGate).

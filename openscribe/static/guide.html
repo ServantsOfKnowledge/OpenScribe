@@ -67,7 +67,7 @@
     <div class="hero">
       <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
       <div>
-        <span class="pill">Live Documentation · Station v0.2 · 104 Automated Tests Verified</span>
+        <span class="pill">Live Documentation · Station v0.2 · 92 Station + 21 Portal Tests Verified</span>
         <h1>SOK OpenScribe — Product &amp; System Architecture</h1>
         <p>Open-source archival digitization station (<code>openscribe</code>) paired with central fleet governance (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener"><code>OpenScribe-Portal · servantsofknowledge.in</code></a>), engineered for offline resilience, zero-loss image pipelines, and automated Self-QA.</p>
       </div>
@@ -166,8 +166,8 @@
       <h2>2. Complete Station Workflow &amp; Capabilities</h2>
       <div class="grid2">
         <div class="card-mini">
-          <b>Startup &amp; Mode-Switch Calibration</b>
-          <p>Separate <code>book</code> and <code>folio</code> calibration profiles store orientations, optical scale PPI, and units. Calibrate once at startup (`Calibrate rig once`) or when switching between Book and Folio rigs.</p>
+          <b>Startup, Rig Modes &amp; Live Calibration Previews</b>
+          <p>Set <b>Default scanning type</b> (<code>Book 2-cam</code>, strict 1-page <code>Folio alone</code>, or <code>Book + Folio</code> with insert-only Folio live preview), restrict <b>Allowed collections</b> + default collection per station, and rotate live <code>POST /api/cameras/{role}/preview</code> &amp; Settings <b>Test shot</b> previews with <code>TOP ↑</code> before spread 0.</p>
         </div>
         <div class="card-mini">
           <b>Camera Hardware Optimization &amp; Parity</b>
@@ -186,12 +186,12 @@
           <p>Atomic snapshots inside <code>.undo/</code> revert captures, inserts, retakes, deletes, crops, skew adjustments, and metadata changes cleanly.</p>
         </div>
         <div class="card-mini">
-          <b>On-Station OCR &amp; Searchable PDF</b>
-          <p><code>ocr_pdf.py</code> runs background single-pass Tesseract + PyMuPDF to output <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>.</p>
+          <b>On-Station OCR, Searchable PDF &amp; Identifier QR</b>
+          <p><code>ocr_pdf.py</code> outputs <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>—automatically excluding opening/closing Color Cards from PDF deliverables while stamping an identifier QR code on page 2 after Cover.</p>
         </div>
         <div class="card-mini">
-          <b>Title / Technical / Index Metadata &amp; Rights Decision</b>
-          <p><code>metadata_extract.py</code> OCRs <b>Title</b> &amp; <b>Technical</b> leaves (<code>3</code> / <code>4</code>, plus <b>Index</b> <code>5</code>), pulls Open Library / Google Books records, shows the Technical page first for copyright review, and prompts staff to mark <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (auto-applying <code>noindex</code> &amp; <code>printdisabled</code> for In Copyright / Not Sure).</p>
+          <b>Direct New Book &amp; Metadata &amp; Rights (M)</b>
+          <p>Enter <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> directly in <b>New book</b> (station PPI &amp; scanning type inherit automatically), click always-visible <b>Metadata &amp; Rights (M)</b> or tag <code>Title</code>/<code>Technical</code>/<code>Index</code> for OCR + ISBN lookup, and apply <code>noindex</code> / <code>printdisabled</code> + IA licenses cleanly.</p>
         </div>
       </div>
     </div>
@@ -215,10 +215,10 @@
       <table>
         <thead><tr><th>Stage</th><th>Automated Assistance</th><th>Operator Effort</th></tr></thead>
         <tbody>
-          <tr><td><b>1. Rig Startup &amp; Calibration</b></td><td>Header pill tracks active <b>Book</b> / <b>Folio</b> baseline; <b>Optimize cameras</b> locks base ISO, f/8, WB, JPEG; dual <code>cm/mm</code> + <code>in</code> scales calibrate from <b>Book Size</b>, <b>Color Card</b>, or <b>EXIF</b>.</td><td>&lt; 15 s once at shift start</td></tr>
-          <tr><td><b>2. Guarded High-Speed Capture</b></td><td>Single-key shooting (<code>Space</code> spread/folio, <code>I</code> Insert Page/Spread/Color Card); quick tags for <b>Title</b> (<code>3</code>), <b>Technical</b> (<code>4</code>), and <b>Index</b> (<code>5</code>) trigger OCR + external ISBN metadata extraction with staff confirmation; immediate Self-QA alerts warn before page turns.</td><td>No-scroll full-view screen</td></tr>
-          <tr><td><b>3. Precision Review &amp; Undo</b></td><td>Optical magnifier (10%–200%), full screen (<code>F</code>), instant <b>Raw vs Cropped</b> compare, spread/leaf <b>Attention</b> banners with 1-click Retake/Deskew, single/spread/batch delete, 10-step Undo (<code>Ctrl/⌘+Z</code>).</td><td>Zero-guesswork fixes</td></tr>
-          <tr><td><b>4. Preservation Handoff</b></td><td>Pre-package metadata confirmation prompt (if Title/Technical/ISBN updates wait), background JPEG 2000 conversion, <code>scandata.json</code> + bibliographic dimensions, Dublin Core <code>_meta.xml</code>, MD5/SHA1/SHA256/CRC32 digests, optional <b>Searchable PDF &amp; OCR</b>, Repub or <code>scribe_books/</code>.</td><td>Single keypress (<code>⇧↵</code>)</td></tr>
+          <tr><td><b>1. Rig Startup &amp; Live Calibration</b></td><td>Header pill + <b>Settings</b> set <b>Default scanning type</b> &amp; <b>Allowed collections</b>; live <code>TOP ↑</code> sample previews rotate before shooting; <b>Optimize cameras</b> locks ISO/f/8/WB/JPEG; dual <code>cm/mm</code> + <code>in</code> rulers calibrate cleanly.</td><td>&lt; 15 s once at shift start</td></tr>
+          <tr><td><b>2. Guarded High-Speed Capture</b></td><td>Direct <code>Publisher</code>/<code>Date</code>/<code>ISBN</code> in <b>New book</b> (automatic station PPI); single-key shooting (<code>Space</code> spread/folio; <code>I</code> Insert shows live Folio preview in Book+Folio &amp; hides on next spread); <b>Metadata &amp; Rights (<code>M</code>)</b> + Self-QA alerts.</td><td>No-scroll full-view screen</td></tr>
+          <tr><td><b>3. Interactive Review &amp; Undo</b></td><td><b>Finish capture</b> opens <b>Pages</b> (Step 2) automatically; optical magnifier (10%–200%), full screen (<code>F</code>), <b>Raw vs Cropped</b> compare, single/spread/batch delete, 10-step Undo (<code>Ctrl/⌘+Z</code>).</td><td>Zero-guesswork fixes</td></tr>
+          <tr><td><b>4. Preservation Handoff</b></td><td>Background JP2, <code>scandata.json</code>, <code>_meta.xml</code>, checksums, deliverable <code>&lt;id&gt;.pdf</code> (Color Cards excluded from PDF, page-2 identifier QR embedded) + OCR; click <b>4 Send to Repub</b> or stage in <code>scribe_books/</code>.</td><td>Single click / <code>⇧↵</code></td></tr>
         </tbody>
       </table>
     </div>

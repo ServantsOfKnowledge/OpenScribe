@@ -4714,11 +4714,11 @@ async function showGuide(section) {
         <h2>Daily Capture Workflow</h2>
         <div class="guide-grid">
           <div class="guide-card" data-gsearch>
-            <h3>1. Start Book &amp; Calibrate</h3>
+            <h3>1. Start Book &amp; Live Calibration</h3>
             <ol>
-              <li>Press <b>N</b> on Books home to create the item (choose <b>Book 2-cam</b> or <b>Folio 1-cam</b>).</li>
-              <li>Put the <b>Color Card on Left</b> and <b>Front Cover on Right</b> on Spread 0, then shoot (<kbd>Space</kbd>).</li>
-              <li>Click <b>Calibrate</b> once per book/rig change to lock orientation and physical dimensions (in / cm).</li>
+              <li>Admins set <b>Allowed collections</b>, <b>Default collection</b>, and <b>Default scanning type</b> under <b>Station</b> (<b>Folio alone</b> enforces 1-page capture; <b>Book + Folio</b> keeps Folio preview hidden until Insert).</li>
+              <li>Press <kbd>N</kbd> on Books home and enter optional <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> directly (PPI &amp; scanning type inherit automatically).</li>
+              <li>Click <b>Calibrate</b> for live sample previews (<code>TOP ↑</code> + <code>↻ 90°</code>), place <b>Color Card on Left</b> and <b>Cover on Right</b> on Spread 0, and shoot (<kbd>Space</kbd>).</li>
             </ol>
           </div>
           <div class="guide-card" data-gsearch>
@@ -4747,8 +4747,8 @@ async function showGuide(section) {
             <h3>5. Key Pages, Rights &amp; Packaging (<kbd>⇧↵</kbd>)</h3>
             <ul>
               <li>Mark <kbd>3</kbd> <b>Title</b>, <kbd>4</kbd> <b>Technical</b>, and <kbd>5</kbd> <b>Index</b> cleanly during capture.</li>
-              <li>Press <kbd>M</kbd> on Technical/Title review to verify OCR + ISBN metadata and choose <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (<code>noindex</code> &amp; <code>printdisabled</code>).</li>
-              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; Package (or stage offline in <code>scribe_books/</code>).</li>
+              <li>Press <kbd>M</kbd> (or click header <b>Metadata &amp; Rights</b> anytime) to edit metadata, reconcile OCR + ISBN lookups, and choose <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (<code>noindex</code> &amp; <code>printdisabled</code>).</li>
+              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; auto-open <b>Pages</b> review, click <b>3 Package</b> (deliverable PDF excludes Color Cards and embeds page-2 identifier QR), then click <b>4 Send to Repub</b>.</li>
             </ul>
           </div>
         </div>
