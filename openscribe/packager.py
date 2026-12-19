@@ -263,30 +263,33 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
     workers = settings.worker_count() if hasattr(settings, "worker_count") else (os.cpu_count() or 1)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(lambda job: convert_to_jp2(job[0], job[1], settings.jp2_ratio), jobs))
-    shutil.rmtree(cache, ignore_errors=True)
-    log("image_stack_created")
+        shutil.rmtree(cache, ignore_errors=True)
+        log("image_stack_created")
 
-    scandata_path = stack_dir / "scandata.json"
-    scandata_path.write_text(json.dumps(
-        build_scandata(leaves, ppi, settings.omit_orig_name_on_first_leaf, item=item), indent=1))
+        scandata_path = stack_dir / "scandata.json"
+        scandata_path.write_text(json.dumps(
+            build_scandata(leaves, ppi, settings.omit_orig_name_on_first_leaf, item=item), indent=1))
 
-    log("create_preimage_zip")
-    zip_path = pkg_dir / f"{identifier}_preimage.zip"
-    members = [stack_dir / f"{leaf['leaf_number']:04d}.jp2" for leaf in leaves] + [scandata_path]
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:  # JP2 does not compress further
-        for member in members:
-            zf.write(member, arcname=member.name)
-    log("preimage_zip_created")
+        log("create_preimage_zip")
+        zip_path = pkg_dir / f"{identifier}_preimage.zip"
+        members = [stack_dir / f"{leaf['leaf_number']:04d}.jp2" for leaf in leaves] + [scandata_path]
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:  # JP2 does not compress further
+            for member in members:
+                zf.write(member, arcname=member.name)
+        log("preimage_zip_created")
 
-    meta_path = pkg_dir / f"{identifier}_meta.xml"
-    meta_path.write_bytes(build_meta_xml(item, cset, settings, len(leaves), camera))
+        meta_path = pkg_dir / f"{identifier}_meta.xml"
+        meta_path.write_bytes(build_meta_xml(item, cset, settings, len(leaves), camera))
 
-    checksums = {
-        "identifier": identifier,
-        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "files": {zip_path.name: digests(zip_path), meta_path.name: digests(meta_path)},
-        "zip_members": {m.name: digests(m) for m in members},
-    }
+        f_zip = pool.submit(digests, zip_path)
+        f_meta = pool.submit(digests, meta_path)
+        member_hashes = list(pool.map(digests, members))
+        checksums = {
+            "identifier": identifier,
+            "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "files": {zip_path.name: f_zip.result(), meta_path.name: f_meta.result()},
+            "zip_members": {m.name: h for m, h in zip(members, member_hashes)},
+        }
     (pkg_dir / f"{identifier}_checksums.json").write_text(json.dumps(checksums, indent=1))
 
     log("clean_imagestack")

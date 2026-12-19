@@ -116,6 +116,7 @@ class _GphotoShellSession:
         self._proc: subprocess.Popen | None = None
         self._tmpdir: tempfile.TemporaryDirectory | None = None
         self._lock = threading.Lock()
+        self._last_used = 0.0
 
     def _read_until_sentinel(self, sentinel: bytes, timeout: float) -> bytes:
         assert self._proc is not None and self._proc.stdout is not None
@@ -214,7 +215,21 @@ class _GphotoShellSession:
             jpeg = saved_path.read_bytes()
             saved_path.unlink(missing_ok=True)
             elapsed = time.perf_counter() - start
+            self._last_used = time.monotonic()
             return Shot(role, jpeg, elapsed, f"{role}-{int(start)}.JPG")
+
+    def prewarm(self, keepalive_idle_s: float = 45.0, timeout: float = 12.0) -> bool:
+        """Start persistent shell ahead of first shot, or send lightweight keep-alive if idle."""
+        with self._lock:
+            already_up = self._proc is not None and self._proc.poll() is None and self._tmpdir is not None
+            self._ensure_started(timeout=timeout)
+            if already_up and (time.monotonic() - self._last_used) >= keepalive_idle_s:
+                assert self._proc is not None and self._proc.stdin is not None
+                self._proc.stdin.write(b"lcd .\n")
+                self._proc.stdin.flush()
+                self._read_until_sentinel(b"Local directory now", timeout)
+            self._last_used = time.monotonic()
+            return True
 
     def close(self) -> None:
         proc, tmpdir = self._proc, self._tmpdir
@@ -388,3 +403,9 @@ class Gphoto2Camera(Camera):
 
     def close(self) -> None:
         release_shell_sessions(_port_arg(self.port, False))
+
+    def prewarm(self) -> bool:
+        if os.environ.get("OPENSCRIBE_GPHOTO2_PERSISTENT", "1") == "0":
+            return False
+        _get_shell_session(_port_arg(self.port, False), ptp_ip=False).prewarm()
+        return True

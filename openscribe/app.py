@@ -519,6 +519,12 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "blur_score": blur_score,
         }
 
+    @app.post("/api/cameras/prewarm")
+    def prewarm_cameras(body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        roles = (body or {}).get("roles") if isinstance(body, dict) else None
+        station._pool.submit(station.prewarm_cameras, roles)
+        return {"ok": True, "queued": True}
+
     @app.post("/api/cameras/{role}/preview")
     def preview_camera_role(role: str, op: dict = Depends(current_agent)):
         """Shoot one live sample frame from an active station camera role for calibration preview."""
@@ -707,6 +713,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             actor=op,
         )
 
+    @app.get("/api/items/{identifier}/progress")
+    def item_progress(identifier: str, op: dict = Depends(current_agent)):
+        return station.item_progress(identifier)
+
     @app.get("/api/items/{identifier}/qc")
     def qc(identifier: str, op: dict = Depends(current_agent)):
         return station.qc(identifier)
@@ -726,6 +736,15 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/items/{identifier}/package")
     def package(identifier: str, op: dict = Depends(current_agent)):
         return station.package(identifier, op)
+
+    @app.post("/api/items/{identifier}/package-async")
+    def package_async(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body or {}
+        return station.package_async(identifier, send_to_repub=bool(b.get("send_to_repub", False)), actor=op)
+
+    @app.get("/api/items/{identifier}/package-status")
+    def package_status(identifier: str, op: dict = Depends(current_agent)):
+        return station.package_job_status(identifier)
 
     @app.get("/api/items/{identifier}/output")
     def inspect_output(identifier: str, op: dict = Depends(current_agent)):

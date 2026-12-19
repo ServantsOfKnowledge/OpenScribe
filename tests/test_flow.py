@@ -1814,6 +1814,125 @@ def test_station_auto_updater_and_portal_fleet_sync(tmp_path, monkeypatch):
     assert any(c.get("trigger") == "auto" and c.get("requested_by") == "portal-auto" and c.get("target_commit") == "new9999" for c in applied)
 
 
+def test_performance_pipeline_prewarm_progress_and_async_package(tmp_path):
+    import hashlib, io, os, subprocess, sys, time
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.gphoto2_driver import _GphotoShellSession
+
+    # 1. Persistent shell prewarm() spawns shell once and reuses it on capture()
+    fake_shell = tmp_path / "fake_prewarm_shell.py"
+    fake_shell.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "wdir = Path('.')\n"
+        "idx = 0\n"
+        "for raw in sys.stdin:\n"
+        "    cmd = raw.strip()\n"
+        "    if cmd == 'quit': break\n"
+        "    if cmd.startswith('lcd '):\n"
+        "        target = cmd[4:].strip()\n"
+        "        if target != '.': wdir = Path(target)\n"
+        "        print(f'Local directory now {wdir}', flush=True)\n"
+        "    elif cmd == 'capture-image-and-download':\n"
+        "        idx += 1\n"
+        "        out = wdir / f'shot_{idx}.jpg'\n"
+        "        out.write_bytes(b'PREWARMED-' + str(idx).encode())\n"
+        "        print(f'Saving file as {out.name}', flush=True)\n",
+        encoding="utf-8",
+    )
+    spawns = []
+    sess = _GphotoShellSession("usb:001,010", popen_fn=lambda cmd, **kw: spawns.append(cmd) or subprocess.Popen([sys.executable, str(fake_shell)], **kw))
+    try:
+        assert sess.prewarm() is True
+        s1 = sess.capture("left", timeout=5.0)
+        assert len(spawns) == 1
+        assert s1.jpeg == b"PREWARMED-1"
+    finally:
+        sess.close()
+
+    # 2. Fast DCT thumbnail path (>= 2400px), hardlink originals/, delta /progress, laser preset reuse & package-async
+    client = signed_in_client(tmp_path, background_process=True, auto_crop_on_capture=True, auto_deskew_on_capture=True)
+    svc = client.app.state.station
+
+    # Verify /api/cameras/prewarm succeeds
+    assert client.post("/api/cameras/prewarm", json={"roles": ["left", "right"]}).status_code == 200
+
+    # Generate large 2400x3200 bordered JPEG to exercise DCT 1/4 thumbnail path + hardlink originals
+    big = Image.new("RGB", (2400, 3200), (20, 20, 24))
+    ImageDraw.Draw(big).rectangle([320, 320, 2080, 2880], fill=(242, 238, 228))
+    buf = io.BytesIO()
+    big.save(buf, "JPEG", quality=90)
+    big_bytes = buf.getvalue()
+    svc._write_thumbs_from_source(big_bytes, "fast-book-1" if False else "dct-test", 0, 0)
+    with Image.open(svc.item_dir("dct-test") / "thumbs" / "0000.jpg") as t1:
+        assert max(t1.size) <= 900
+    with Image.open(svc.item_dir("dct-test") / "thumbs" / "small" / "0000.jpg") as t2:
+        assert max(t2.size) <= 240
+
+    # Capture Book 1, lock laser preset, test /progress + package-async
+    assert client.post("/api/items", json={"identifier": "perf-book-1", "title": "Perf 1"}).status_code == 201
+    assert client.post("/api/items/perf-book-1/shoot").status_code == 200
+    assert client.post("/api/items/perf-book-1/shoot").status_code == 200
+    svc._wait_processing("perf-book-1")
+
+    # Lock laser outline on Book 1 -> saves last_laser_crops.json preset
+    lk = client.post("/api/items/perf-book-1/laser-crop", json={
+        "boxes": {"left": [0.1, 0.1, 0.9, 0.9], "right": [0.1, 0.1, 0.9, 0.9]},
+        "locked": True,
+        "apply": True,
+    })
+    assert lk.status_code == 200
+    svc._wait_processing("perf-book-1")
+
+    # Lightweight /progress endpoint
+    prog = client.get("/api/items/perf-book-1/progress")
+    assert prog.status_code == 200
+    pj = prog.json()
+    assert pj["identifier"] == "perf-book-1"
+    assert len(pj["leaves"]) == 4
+
+    assert client.post("/api/items/perf-book-1/finish").status_code == 200
+
+    # Queue packaging + Repub staging in background
+    apkg = client.post("/api/items/perf-book-1/package-async", json={"send_to_repub": True})
+    assert apkg.status_code == 200
+    assert apkg.json()["queued"] is True
+
+    deadline = time.time() + 15.0
+    final_st = None
+    while time.time() < deadline:
+        cur = client.get("/api/items/perf-book-1/progress").json()
+        if (cur.get("package_job") or {}).get("state") in ("done", "error"):
+            final_st = cur
+            break
+        time.sleep(0.05)
+    assert final_st is not None and final_st["package_job"]["state"] == "done"
+    assert final_st["state"] == "upload_queued"
+
+    # Verify parallel checksums manifest matches actual zip file SHA-256
+    pkg_dir = svc.item_dir("perf-book-1") / "package"
+    chk = json.loads((pkg_dir / "perf-book-1_checksums.json").read_text())
+    actual_sha = hashlib.sha256((pkg_dir / "perf-book-1_preimage.zip").read_bytes()).hexdigest()
+    assert chk["files"]["perf-book-1_preimage.zip"]["sha256"] == actual_sha
+    assert "0000.jp2" in chk["zip_members"] and "scandata.json" in chk["zip_members"]
+
+    # Book 2 sees Book 1's laser preset and can apply it in 1 click (use_preset=True)
+    assert client.post("/api/items", json={"identifier": "perf-book-2", "title": "Perf 2"}).status_code == 201
+    b2 = client.get("/api/items/perf-book-2").json()
+    assert b2["laser_workflow"]["preset"]["saved_from"] == "perf-book-1"
+    reused = client.post("/api/items/perf-book-2/laser-crop", json={"use_preset": True})
+    assert reused.status_code == 200
+    assert reused.json()["laser_crops"]["locked"] is True
+
+    # Check hardlink on same filesystem when _hardlink_or_copy runs
+    src_f = tmp_path / "hl_src.bin"
+    dst_f = tmp_path / "hl_dst.bin"
+    src_f.write_bytes(b"hello")
+    svc._hardlink_or_copy(src_f, dst_f)
+    assert os.stat(src_f).st_ino == os.stat(dst_f).st_ino
+
+
+
 
 
 

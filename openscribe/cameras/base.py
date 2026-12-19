@@ -35,6 +35,10 @@ class Camera(ABC):
         """Optional cleanup when camera rig is reconfigured or shut down."""
         return None
 
+    def prewarm(self) -> bool:
+        """Optional non-capturing warm-up / keep-alive for tethered cameras."""
+        return False
+
 
 class CameraRig:
     """The cameras of one station, keyed by role (left, right, insert)."""
@@ -51,6 +55,26 @@ class CameraRig:
                     cam.close()
                 except Exception:
                     pass
+
+    def prewarm(self, roles: list[str] | None = None) -> dict[str, bool]:
+        """Warm up active camera sessions in parallel so the first shot skips USB/shell startup."""
+        targets = [r for r in (roles or list(self.cameras.keys())) if r in self.cameras]
+        if not targets:
+            return {}
+        out: dict[str, bool] = {}
+
+        def _warm(role: str) -> tuple[str, bool]:
+            lock = self._locks.setdefault(role, threading.Lock())
+            with lock:
+                try:
+                    return role, bool(self.cameras[role].prewarm())
+                except Exception:
+                    return role, False
+
+        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            for r, ok in pool.map(_warm, targets):
+                out[r] = ok
+        return out
 
     def status(self) -> list[dict]:
         out: list[dict] = []

@@ -821,6 +821,9 @@ async function showBooks() {
     : '';
   const rowBadges = i => {
     const parts = [];
+    if (i.state === 'packaging' || (i.package_job && i.package_job.state === 'running')) {
+      parts.push(`<span class="chip">${esc((i.package_job && i.package_job.detail) || 'Packaging in background…')}</span>`);
+    }
     const pend = Array.isArray(i.pending_online) ? i.pending_online : [];
     if (pend.length) parts.push(`<span class="chip warn" title="${esc(pend.map(p => p.reason || p.label).join('; '))}">Open · ${esc(pend.map(p => p.label || p.type).join(', '))}</span>`);
     else if (i.kept_open) parts.push(`<span class="chip warn">Open · awaiting upload</span>`);
@@ -989,6 +992,9 @@ async function openBook(id, which) {
   render();
   watchJp2();
   if (tab === 'output') loadOutput();
+  if (isOpen() && tab === 'capture') {
+    api('POST', '/api/cameras/prewarm', {roles: activeRoles(bookMode())}).catch(() => {});
+  }
 }
 async function reload() { item = await api('GET', base()); outputData = null; render(); watchJp2(); if (tab === 'output') loadOutput(); }
 async function loadOutput() {
@@ -1002,39 +1008,74 @@ async function loadOutput() {
   outLoading = false;
   if (tab === 'output' && item && item.identifier === curId) render();
 }
+function mergeProgressSnapshot(fresh) {
+  if (!item || !fresh || item.identifier !== fresh.identifier) return;
+  item.state = fresh.state;
+  item.leaf_count = fresh.leaf_count;
+  item.page_count = fresh.page_count;
+  item.jp2 = fresh.jp2;
+  item.proc = fresh.proc;
+  item.metadata_extracting = fresh.metadata_extracting;
+  item.package_job = fresh.package_job;
+  if (Array.isArray(fresh.leaves) && fresh.leaves.length === item.leaves.length) {
+    const byNum = new Map(fresh.leaves.map(l => [l.leaf_number, l]));
+    item.leaves = item.leaves.map(l => {
+      const upd = byNum.get(l.leaf_number);
+      return upd ? {...l, ...upd} : l;
+    });
+  }
+}
 function watchJp2() {
   clearInterval(jp2Timer);
   clearInterval(procTimer);
-  if (item && item.proc && item.proc.pending > 0) {
+  const pkgRunning = item && (item.state === 'packaging' || (item.package_job && item.package_job.state === 'running'));
+  if (item && ((item.proc && item.proc.pending > 0) || pkgRunning)) {
     const curId = item.identifier;
-    let lastPending = item.proc.pending;
+    let lastPending = (item.proc && item.proc.pending) || 0;
     procTimer = setInterval(async () => {
       if (!item || item.identifier !== curId) return clearInterval(procTimer);
       try {
-        const fresh = await api('GET', base());
+        const fresh = await api('GET', `${base()}/progress`);
         if (!item || item.identifier !== curId) return clearInterval(procTimer);
         const nowPending = (fresh.proc && fresh.proc.pending) || 0;
+        const jobState = (fresh.package_job && fresh.package_job.state) || '';
+        const jobDone = jobState === 'done' || jobState === 'error' || (pkgRunning && fresh.state !== 'packaging');
         if (!busy) {
-          item = fresh;
+          mergeProgressSnapshot(fresh);
           const el = $('#jp2');
           if (el) el.innerHTML = jp2Text();
-          if (nowPending !== lastPending || nowPending === 0) {
-            lastPending = nowPending;
-            if (nowPending === 0) clearInterval(procTimer);
+          if (jobDone || (lastPending > 0 && nowPending === 0)) {
+            clearInterval(procTimer);
+            const full = await api('GET', base());
+            if (!item || item.identifier !== curId) return;
+            item = full;
             const curMax = shown.length ? Math.max(...shown) : -1;
             const latestMax = item.leaves.length ? item.leaves[item.leaves.length - 1].leaf_number : -1;
             if (curMax > latestMax) shown = defaultShownForMode();
+            if (jobDone && item.package_job && item.package_job.detail) {
+              say(item.package_job.detail, item.package_job.state === 'error');
+            }
             render();
             watchJp2();
+          } else if (nowPending !== lastPending) {
+            lastPending = nowPending;
+            render();
           }
         }
       } catch (e) { clearInterval(procTimer); }
-    }, 500);
+    }, 550);
   }
   if (item && item.jp2.background && item.jp2.ready < item.jp2.total && canEditLeaves()) {
     jp2Timer = setInterval(async () => {
       if (!item) return clearInterval(jp2Timer);
-      try { const fresh = await api('GET', base()); item.jp2 = fresh.jp2; const el = $('#jp2'); if (el) el.innerHTML = jp2Text(); if (item.jp2.ready >= item.jp2.total) clearInterval(jp2Timer); } catch (e) { clearInterval(jp2Timer); }
+      try {
+        const fresh = await api('GET', `${base()}/progress`);
+        if (fresh && fresh.jp2) {
+          item.jp2 = fresh.jp2;
+          const el = $('#jp2'); if (el) el.innerHTML = jp2Text();
+          if (item.jp2.ready >= item.jp2.total) clearInterval(jp2Timer);
+        }
+      } catch (e) { clearInterval(jp2Timer); }
     }, 2000);
   }
   watchMetaExtract();
@@ -1091,7 +1132,8 @@ const jp2Text = () => {
 
 function stageActionHtml() {
   if (isOpen()) return `<button class="primary ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
-  if (item.state === 'ready_for_packaging') return `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button>`;
+  if (item.state === 'ready_for_packaging') return `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book now (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button><button class="ico" id="pkgBgBtn" ${busy ? 'disabled' : ''} title="Queue packaging + Repub upload in the background and immediately start the next book">${ico('upload')}<span>Package &amp; Next book</span></button>`;
+  if (item.state === 'packaging') return `<span class="chip">${esc((item.package_job && item.package_job.detail) || 'Packaging in background…')}</span> <a class="sm button" href="#/" style="text-decoration:none;border:1px solid var(--line2);padding:4px 9px;border-radius:7px;font-size:12.5px;color:var(--ink)">Start next book →</a>`;
   if (item.state === 'packaging_completed') return `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
   if (item.state === 'upload_queued') return `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
   if (item.state === 'under_correction') return `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
@@ -1397,6 +1439,7 @@ function laserWorkflowBannerHtml() {
     return `<div class="calib-banner" style="background:#eef4ff;border-color:#bfd2f2">
       <div><strong>${adjustLaserOpen ? 'Adjust Locked Laser Outline' : 'Step 2 · Fix Laser Crop Outline (Spread 1)'}</strong> <span class="small">Drag the red laser lines on the full frames below to hug the page borders, then lock it — all subsequent spreads crop &amp; deskew automatically in the background.</span></div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${lw.preset && !adjustLaserOpen ? `<button type="button" class="sm" id="reuseLaserBtn" ${busy ? 'disabled' : ''} title="Reuse locked laser outline from ${esc(lw.preset.saved_from || 'previous book')}">Reuse last preset</button>` : ''}
         ${adjustLaserOpen ? `<button type="button" class="sm" id="cancelLaserAdjustBtn" ${busy ? 'disabled' : ''}>Cancel</button>` : ''}
         <button type="button" class="sm primary" id="lockLaserBtn" ${busy ? 'disabled' : ''}>Apply &amp; Lock Laser Outline</button>
       </div>
@@ -1405,6 +1448,7 @@ function laserWorkflowBannerHtml() {
   if (stage === 'prep' || stage === 'awaiting_spread1') {
     return `<div class="calib-banner" style="background:var(--soft)">
       <div><strong>${stage === 'prep' ? 'Step 1 · Book Prep' : 'Book Prep Done'}</strong> <span class="small">${esc(lw.message || '')}</span></div>
+      ${lw.preset ? `<button type="button" class="sm" id="reuseLaserBtn" ${busy ? 'disabled' : ''} title="Apply &amp; lock laser crop outline from ${esc(lw.preset.saved_from || 'previous book')}">Reuse last laser preset</button>` : ''}
     </div>`;
   }
   if (stage === 'locked') {
@@ -1949,7 +1993,8 @@ function bindBook() {
     }
   });
   bind('reopen', () => { if (item.state !== 'packaging_completed' || confirm('Reopen capture? The package built for this book will be discarded and built again later.')) run('reopen', 'reopen', 'Reopening'); });
-  bind('package', () => handlePackageTrigger());
+  bind('package', () => handlePackageTrigger(false));
+  bind('pkgBgBtn', () => handlePackageTrigger(true));
   bind('reviewMetaBtn', () => openMetadataConfirmModal());
   bind('quickMetaBtn', () => openMetadataConfirmModal());
   bind('reviewRightsBtn', () => openMetadataConfirmModal());
@@ -2226,6 +2271,16 @@ function bindBook() {
       say(`Calibrated from book size (${res.item.book_size?.label || ''}) → ${res.measurement.ppi} PPI.`);
       render();
     } catch (err) { say(err.message, true); }
+  };
+  if ($('#reuseLaserBtn')) $('#reuseLaserBtn').onclick = async () => {
+    if (!item || busy) return;
+    busy = true; say('Applying last saved laser crop preset…'); render();
+    try {
+      const res = await api('POST', `${base()}/laser-crop`, {use_preset: true, locked: true, apply: true});
+      adjustLaserOpen = false; laserDraft = {}; item = res.item;
+      say('Reused laser preset — Spread 2+ will auto-crop & straighten in the background.');
+    } catch (err) { say(err.message, true); }
+    busy = false; render(); watchJp2();
   };
   if ($('#lockLaserBtn')) $('#lockLaserBtn').onclick = async () => {
     if (!item || busy) return;
@@ -2883,9 +2938,25 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
     }
   };
 }
-async function handlePackageTrigger() {
+async function handlePackageTrigger(inBackground = false) {
   if (!item || busy) return;
-  const doPkg = () => run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)');
+  const doPkg = async () => {
+    if (!inBackground) return run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)');
+    busy = true; say('Queueing background Package & Repub hand-off…'); render();
+    try {
+      const r = await api('POST', `${base()}/package-async`, {send_to_repub: true});
+      item = r.item;
+      busy = false;
+      render();
+      watchJp2();
+      say('Packaging & Repub upload queued in background — you can start the next book now (N) or open Books (#/).', false, {
+        label: 'Books home (N)',
+        onClick: () => { location.hash = '#/'; },
+      });
+    } catch (err) {
+      busy = false; render(); say(err.message, true);
+    }
+  };
   const ms = item.metadata_suggestion || {};
   const er = item.effective_rights || {};
   const hasTT = item.leaves.some(x => x.page_type === 'Title' || x.page_type === 'Technical');
@@ -4457,7 +4528,7 @@ document.addEventListener('keydown', e => {
     if (stageBtn && !stageBtn.disabled) { e.preventDefault(); stageBtn.click(); }
     return;
   }
-  if (key === ' ' && isOpen() && tab === 'capture') { e.preventDefault(); $('#shoot')?.click(); }
+  if ((key === ' ' || key === 'F13') && isOpen() && tab === 'capture') { e.preventDefault(); $('#shoot')?.click(); }
   else if ((key === 'i' || key === 'I') && isOpen() && tab === 'capture') $('#insert')?.click();
   else if ((key === 'o' || key === 'O') && $('#reopen')) $('#reopen').click();
   else if ((key === 'c' || key === 'C') && $('#repubStatus')) $('#repubStatus').click();
