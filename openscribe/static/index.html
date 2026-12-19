@@ -558,9 +558,9 @@ function renderCalibBtn() {
   const prof = calibProfileFor(activeMode);
   const cal = stationCalib(activeMode);
   btn.className = 'calib-pill' + (cal ? ' ok' : '');
-  const label = prof === 'folio' ? 'Folio' : 'Book';
+  const label = activeMode === 'folio' ? 'Folio' : (activeMode === 'book_folio' ? 'Book + Folio' : 'Book');
   btn.innerHTML = `<i class="dot ${cal ? 'ok' : ''}"></i><span>${cal ? `${label} calibrated` : `Calibrate ${label} rig`}</span>`;
-  btn.onclick = () => openScaleCalib(sel, {stationProfile: prof});
+  btn.onclick = () => openScaleCalib(sel, {stationMode: activeMode});
 }
 function say(text, err = false, action = null) {
   message = {text, err};
@@ -817,7 +817,7 @@ async function showBooks() {
         ${items.length ? '' : '<p class="empty">No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.</p>'}
       </div>
     </div>`;
-  if ($('#startupCalibBtn')) $('#startupCalibBtn').onclick = () => openScaleCalib(null, {stationProfile: activeProf});
+  if ($('#startupCalibBtn')) $('#startupCalibBtn').onclick = () => openScaleCalib(null, {stationMode: activeMode});
   if ($('#skipStartupCalibBtn')) $('#skipStartupCalibBtn').onclick = () => { sessionStorage.skipStartupCalib = '1'; $('#startupCalibBanner')?.remove(); };
   if ($('#filterOpenBtn')) $('#filterOpenBtn').onclick = () => {
     openOnlyFilter = !openOnlyFilter;
@@ -3136,8 +3136,10 @@ async function openScaleCalib(leafNum, opts = {}) {
     const pref = item.leaves.find(x => x.has_original) || item.leaves.find(x => x.page_type !== 'Color Card') || item.leaves[item.leaves.length - 1];
     targetLeaf = pref.leaf_number;
   }
-  const hasBook = !!item && !opts.stationProfile;
-  let activeProf = opts.stationProfile || calibProfileFor(hasBook ? bookMode() : ((cfg && cfg.scan_mode) || 'book_folio'));
+  const hasBook = !!item && !opts.stationProfile && !opts.stationMode;
+  let activeMode = opts.stationMode || (opts.stationProfile === 'folio' ? 'folio' : ((hasBook ? bookMode() : ((cfg && cfg.scan_mode) || 'book_folio'))));
+  if (opts.stationProfile === 'book' && activeMode === 'folio') activeMode = 'book';
+  let activeProf = calibProfileFor(activeMode);
   let opt = null;
   if (hasBook && targetLeaf !== null && targetLeaf !== undefined) {
     try { opt = await api('GET', `${base()}/leaves/${targetLeaf}/optics`); } catch (err) { opt = null; }
@@ -3166,8 +3168,9 @@ async function openScaleCalib(leafNum, opts = {}) {
   };
   const renderModal = () => {
     const stationOnly = !hasBook;
+    activeProf = calibProfileFor(activeMode);
     const calProf = stationCalib(activeProf);
-    const m = stationOnly ? (activeProf === 'folio' ? 'folio' : 'book_folio') : bookMode();
+    const m = stationOnly ? activeMode : bookMode();
     const isAdmin = !!(me && me.role === 'admin');
     const stepNum = n => stationOnly ? n + 1 : n;
     const baseRots = stationOnly
@@ -3195,7 +3198,7 @@ async function openScaleCalib(leafNum, opts = {}) {
       : null;
     const roleCardHtml = (r, title, selId) => {
       const active = roleActive(r);
-      return `<div data-calcard="${r}" style="border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--card);display:grid;gap:6px;${active ? '' : 'opacity:.48'}">
+      return `<div data-calcard="${r}" style="border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff;display:grid;gap:6px;${active ? '' : 'opacity:.48'}">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
           <strong style="font-size:12.5px">${title}</strong>
           <span class="small muted" data-calbadge="${r}" style="font-size:11px">${active ? 'Ready' : 'Inactive'}</span>
@@ -3218,9 +3221,10 @@ async function openScaleCalib(leafNum, opts = {}) {
       <div class="modal-head"><h2 id="calibTitle">${stationOnly ? 'Station Rig Calibration' : 'Book Orientation &amp; Scale Calibration'}</h2><button type="button" class="icon sm" id="calibClose" aria-label="Close">${ico('close')}</button></div>
       <div style="display:grid;gap:12px">
         ${stationOnly ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--soft);padding:8px 10px;border-radius:8px">
-          <span class="seg" role="group" aria-label="Rig setup profile">
-            <button type="button" data-calprof="book" aria-pressed="${activeProf === 'book'}">Book rig (2 cam) ${bCal ? '✓' : ''}</button>
-            <button type="button" data-calprof="folio" aria-pressed="${activeProf === 'folio'}">Folio rig (1 cam) ${fCal ? '✓' : ''}</button>
+          <span class="seg" role="group" aria-label="Rig setup mode">
+            <button type="button" data-calmode="book" aria-pressed="${activeMode === 'book'}">Book (2 cam) ${bCal && activeMode === 'book' ? '✓' : ''}</button>
+            <button type="button" data-calmode="book_folio" aria-pressed="${activeMode === 'book_folio'}">Book + Folio (3 cam) ${bCal && activeMode === 'book_folio' ? '✓' : ''}</button>
+            <button type="button" data-calmode="folio" aria-pressed="${activeMode === 'folio'}">Folio / Insert (1 cam) ${fCal ? '✓' : ''}</button>
           </span>
           <span class="small muted">${calProf ? `Saved${calProf.scale_ppi ? ` · ${calProf.scale_ppi} PPI` : ''}` : 'Not yet calibrated for this rig'}</span>
         </div>` : ''}
@@ -3232,20 +3236,26 @@ async function openScaleCalib(leafNum, opts = {}) {
             <h3 style="margin:0">1. Detect &amp; assign cameras</h3>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               ${isAdmin ? `<button type="button" class="sm primary ico" id="scDetectCams" ${detectRunning ? 'disabled' : ''}>${ico('refresh')}<span>${detectRunning ? 'Detecting…' : 'Detect cameras'}</span></button>` : ''}
+              ${isAdmin && detectedCams && detectedCams.some(c => !c.unsupported) ? `<button type="button" class="sm" id="scAutoAssign" title="Assign each detected camera to a distinct role without duplicates">Auto-assign</button>` : ''}
+              ${isAdmin && activeMode !== 'folio' ? `<button type="button" class="sm" id="scSwapLR" title="Swap Left and Right camera bindings">Swap L ↔ R</button>` : ''}
               ${isAdmin ? `<button type="button" class="sm" id="scReleaseUsb">Release USB</button>` : ''}
               ${isAdmin ? `<a class="btn sm" href="#/station/cameras" id="scOpenCamSettings" style="text-decoration:none">Camera setup →</a>` : ''}
             </div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px">
-            ${(activeProf === 'folio' ? ['insert'] : (m === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right'])).map(r => {
+            ${(activeMode === 'folio' ? ['insert'] : (activeMode === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right'])).map(r => {
               const ci = camInfoFor(r);
-              const lbl = r === 'insert' && activeProf === 'folio' ? 'Folio camera' : (SIDE[r] || r);
-              return `<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--soft);font-size:12px">
+              const lbl = r === 'insert' && activeMode === 'folio' ? 'Folio / Insert camera' : (r === 'insert' ? 'Insert / Folio' : (SIDE[r] || r));
+              const activePorts = (activeMode === 'folio' ? ['insert'] : (activeMode === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right']))
+                .map(x => camInfoFor(x)).filter(x => !isCamSim(x) && x.port === ci.port);
+              const dup = !isCamSim(ci) && activePorts.length > 1;
+              return `<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid ${dup ? '#e5a9a2' : 'var(--line)'};border-radius:6px;background:${dup ? 'var(--bad-soft)' : 'var(--soft)'};font-size:12px">
                 <i class="dot ${camDotClass(ci)}"></i>
                 <div style="min-width:0;flex:1">
-                  <div style="font-weight:600">${esc(lbl)}</div>
+                  <div style="font-weight:600">${esc(lbl)}${dup ? ' <span style="color:var(--bad);font-weight:500">(duplicate port)</span>' : ''}</div>
                   <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(camBindingLabel(r))}</div>
                 </div>
+                ${isAdmin && !isCamSim(ci) ? `<button type="button" class="sm" data-scclear="${r}" title="Unassign ${esc(lbl)} camera" style="padding:2px 6px;font-size:11px">Clear</button>` : ''}
               </div>`;
             }).join('')}
           </div>
@@ -3346,7 +3356,29 @@ async function openScaleCalib(leafNum, opts = {}) {
 
     $('#calibClose', back).onclick = close;
     back.onclick = e => { if (e.target === back) close(); };
-    $$('[data-calprof]', back).forEach(b => b.onclick = () => { activeProf = b.dataset.calprof; Object.keys(rotDraft).forEach(k => delete rotDraft[k]); renderModal(); });
+    $$('[data-calmode]', back).forEach(b => b.onclick = async () => {
+      const nextMode = b.dataset.calmode;
+      if (nextMode === activeMode) return;
+      activeMode = nextMode;
+      activeProf = calibProfileFor(nextMode);
+      Object.keys(rotDraft).forEach(k => delete rotDraft[k]);
+      if (isAdmin) {
+        try {
+          await api('POST', '/api/station/capture-pipeline', {scan_mode: nextMode});
+          cfg.scan_mode = nextMode;
+          if (st) st.scan_mode = nextMode;
+          renderCalibBtn();
+          if (location.hash.startsWith('#/station')) {
+            const inp = $('[data-k="scan_mode"]'); if (inp) inp.value = nextMode;
+            $$('[data-scanmode]').forEach(sb => sb.setAttribute('aria-pressed', String(sb.dataset.scanmode === nextMode)));
+            if ($('#stDefaultScanMode')) $('#stDefaultScanMode').value = nextMode;
+            const roles = activeRoles(nextMode);
+            $$('.camcard').forEach(c => { c.hidden = !roles.includes(c.dataset.role); });
+          }
+        } catch (err) { say(err.message, true); }
+      }
+      renderModal();
+    });
 
     const syncRolePreview = r => {
       const selEl = $(`[data-calrot-sel="${r}"]`, back);
@@ -3431,7 +3463,31 @@ async function openScaleCalib(leafNum, opts = {}) {
       syncRolePreview(r);
     };
 
-    const assignRoles = activeProf === 'folio' ? ['insert'] : (m === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right']);
+    const assignRoles = activeMode === 'folio' ? ['insert'] : (activeMode === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right']);
+    const applyCamAssignments = async (camPatch, rolesToShoot, noticeMsg) => {
+      try {
+        await api('PUT', '/api/station', {cameras: camPatch});
+        if (modalClosed || !document.body.contains(back)) return;
+        cfg = await api('GET', '/api/config');
+        renderCams(cfg.cameras);
+        Object.entries(camPatch).forEach(([r, val]) => {
+          if (st && st.cameras && st.cameras[r]) st.cameras[r] = {...st.cameras[r], ...val};
+          delete liveShots[r];
+          delete liveState[r];
+          autoTried[r] = true;
+        });
+        if (noticeMsg) say(noticeMsg);
+        renderModal();
+        for (const r of rolesToShoot) {
+          if (modalClosed || !document.body.contains(back)) return;
+          if (!isCamSim(camInfoFor(r))) await shootCalRole(r);
+        }
+      } catch (err) {
+        say(err.message, true);
+        renderModal();
+      }
+    };
+
     const renderFoundCams = () => {
       const box = $('#scFoundCams', back);
       if (!box) return;
@@ -3444,7 +3500,7 @@ async function openScaleCalib(leafNum, opts = {}) {
         return;
       }
       if (detectedCams === null) {
-        box.innerHTML = '<span class="muted">Click <b>Detect cameras</b> to scan USB/video/mobile cameras and bind them to Left / Right / Folio.</span>';
+        box.innerHTML = '<span class="muted">Click <b>Detect cameras</b> to scan USB/video/mobile cameras and bind each to Left / Right / Insert.</span>';
         return;
       }
       const prob = detectProblems.length ? `<div class="small" style="color:var(--bad);margin-bottom:4px">${esc(detectProblems.join(' '))}</div>` : '';
@@ -3457,7 +3513,7 @@ async function openScaleCalib(leafNum, opts = {}) {
         const btns = assignRoles.map(r => {
           const cur = camInfoFor(r);
           const already = !isCamSim(cur) && cur.port === c.port;
-          const lbl = r === 'insert' && activeProf === 'folio' ? 'Folio' : (SIDE[r] || r);
+          const lbl = r === 'insert' && activeMode === 'folio' ? 'Folio' : (SIDE[r] || r);
           return `<button type="button" class="sm ${already ? 'primary' : ''}" data-scassign="${i}" data-scrole="${r}">${already ? `✓ ${esc(lbl)}` : `Assign ${esc(lbl)}`}</button>`;
         }).join(' ');
         return `<li style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -3468,24 +3524,14 @@ async function openScaleCalib(leafNum, opts = {}) {
       $$('[data-scassign]', box).forEach(btn => btn.onclick = async () => {
         const cam = detectedCams[+btn.dataset.scassign], role = btn.dataset.scrole;
         btn.disabled = true;
-        try {
-          await api('PUT', '/api/station', {cameras: {[role]: {backend: cam.backend, port: cam.port, ptp_ip: !!cam.ptp_ip}}});
-          if (modalClosed || !document.body.contains(back)) return;
-          cfg = await api('GET', '/api/config');
-          renderCams(cfg.cameras);
-          if (st && st.cameras && st.cameras[role]) {
-            st.cameras[role] = {...st.cameras[role], backend: cam.backend, port: cam.port, ptp_ip: !!cam.ptp_ip};
+        const patch = {[role]: {backend: cam.backend, port: cam.port, ptp_ip: !!cam.ptp_ip}};
+        ['left', 'right', 'insert'].forEach(other => {
+          if (other !== role) {
+            const cur = camInfoFor(other);
+            if (!isCamSim(cur) && cur.port === cam.port) patch[other] = {backend: 'simulated', port: null, ptp_ip: false};
           }
-          delete liveShots[role];
-          delete liveState[role];
-          autoTried[role] = true;
-          say(`${cam.model} assigned to ${role === 'insert' && activeProf === 'folio' ? 'Folio' : role} camera (${cam.port}).`);
-          renderModal();
-          shootCalRole(role);
-        } catch (err) {
-          btn.disabled = false;
-          say(err.message, true);
-        }
+        });
+        await applyCamAssignments(patch, [role], `${cam.model} assigned to ${role === 'insert' && activeMode === 'folio' ? 'Folio' : role} camera (${cam.port}).`);
       });
     };
 
@@ -3507,9 +3553,7 @@ async function openScaleCalib(leafNum, opts = {}) {
       } finally {
         detectRunning = false;
         if (!modalClosed && document.body.contains(back)) {
-          const b2 = $('#scDetectCams', back);
-          if (b2) b2.disabled = false;
-          renderFoundCams();
+          renderModal();
         }
       }
     };
@@ -3517,6 +3561,35 @@ async function openScaleCalib(leafNum, opts = {}) {
     if (stationOnly) {
       renderFoundCams();
       if ($('#scDetectCams', back)) $('#scDetectCams', back).onclick = runDetectCams;
+      if ($('#scAutoAssign', back)) $('#scAutoAssign', back).onclick = async () => {
+        const avail = (detectedCams || []).filter(c => !c.unsupported);
+        if (!avail.length) return;
+        const patch = {};
+        if (activeMode === 'folio') {
+          patch.insert = {backend: avail[0].backend, port: avail[0].port, ptp_ip: !!avail[0].ptp_ip};
+          ['left', 'right'].forEach(other => {
+            const cur = camInfoFor(other);
+            if (!isCamSim(cur) && cur.port === avail[0].port) patch[other] = {backend: 'simulated', port: null, ptp_ip: false};
+          });
+        } else {
+          patch.left = {backend: avail[0].backend, port: avail[0].port, ptp_ip: !!avail[0].ptp_ip};
+          patch.right = avail[1] ? {backend: avail[1].backend, port: avail[1].port, ptp_ip: !!avail[1].ptp_ip} : {backend: 'simulated', port: null, ptp_ip: false};
+          patch.insert = (activeMode === 'book_folio' && avail[2])
+            ? {backend: avail[2].backend, port: avail[2].port, ptp_ip: !!avail[2].ptp_ip}
+            : {backend: 'simulated', port: null, ptp_ip: false};
+        }
+        const shoot = Object.entries(patch).filter(([, v]) => v.backend !== 'simulated').map(([r]) => r);
+        await applyCamAssignments(patch, shoot, `Auto-assigned ${shoot.length} unique camera${shoot.length === 1 ? '' : 's'} for ${activeMode === 'folio' ? 'Folio' : activeMode === 'book_folio' ? 'Book + Folio' : 'Book'} mode.`);
+      };
+      if ($('#scSwapLR', back)) $('#scSwapLR', back).onclick = async () => {
+        const l = camInfoFor('left'), r = camInfoFor('right');
+        const toPatch = c => isCamSim(c) ? {backend: 'simulated', port: null, ptp_ip: false} : {backend: c.backend || 'gphoto2', port: c.port, ptp_ip: !!c.ptp_ip};
+        await applyCamAssignments({left: toPatch(r), right: toPatch(l)}, ['left', 'right'], 'Swapped Left and Right camera bindings.');
+      };
+      $$('[data-scclear]', back).forEach(b => b.onclick = async () => {
+        const r = b.dataset.scclear;
+        await applyCamAssignments({[r]: {backend: 'simulated', port: null, ptp_ip: false}}, [], `Cleared ${r} camera binding.`);
+      });
       if ($('#scReleaseUsb', back)) $('#scReleaseUsb', back).onclick = async () => {
         try { await api('POST', '/api/station/release-usb'); say('Released desktop USB camera locks.'); runDetectCams(); }
         catch (err) { say(err.message, true); }
@@ -3642,7 +3715,7 @@ async function openScaleCalib(leafNum, opts = {}) {
     const postCalibrate = async payload => {
       if (stationOnly) {
         return api('POST', '/api/station/calibrate', {
-          scan_mode: activeProf === 'folio' ? 'folio' : 'book',
+          scan_mode: activeMode,
           scale_unit: $('#scUnit', back).value,
           ...payload,
         });
@@ -3740,7 +3813,7 @@ async function openScaleCalib(leafNum, opts = {}) {
       box.textContent = 'Reading connected camera controls…';
       try {
         const url = stationOnly ? '/api/station/cameras/optimize' : `${base()}/optimize-cameras`;
-        const body = stationOnly ? {apply: false, roles: activeProf === 'folio' ? ['insert'] : ['left', 'right']} : {apply: false};
+        const body = stationOnly ? {apply: false, roles: activeMode === 'folio' ? ['insert'] : (activeMode === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right'])} : {apply: false};
         const res = await api('POST', url, body);
         const plans = Object.values(res.plans || {});
         const hasEditable = plans.some(p => p.editable && (p.recommendations || []).some(r => !r.readonly && r.choices && r.choices.length));
@@ -3779,7 +3852,7 @@ async function openScaleCalib(leafNum, opts = {}) {
       try {
         const url = stationOnly ? '/api/station/cameras/optimize' : `${base()}/optimize-cameras`;
         const body = stationOnly
-          ? {apply: true, roles: activeProf === 'folio' ? ['insert'] : ['left', 'right'], overrides, sync_to_left: !!($('#scOptSync', back) && $('#scOptSync', back).checked)}
+          ? {apply: true, roles: activeMode === 'folio' ? ['insert'] : (activeMode === 'book_folio' ? ['left', 'right', 'insert'] : ['left', 'right']), overrides, sync_to_left: !!($('#scOptSync', back) && $('#scOptSync', back).checked)}
           : {apply: true, overrides, sync_to_left: !!($('#scOptSync', back) && $('#scOptSync', back).checked)};
         const res = await api('POST', url, body);
         const nChg = (res.changes || []).length;
@@ -4738,7 +4811,7 @@ function bindStation() {
   };
   if ($('#calibRig')) $('#calibRig').onclick = () => {
     const mode = $('[data-k="scan_mode"]')?.value || (st && st.scan_mode) || 'book_folio';
-    openScaleCalib(null, {stationProfile: calibProfileFor(mode)});
+    openScaleCalib(null, {stationMode: mode});
   };
   $('#detect').onclick = async () => {
     $('#detectmsg').textContent = 'Looking for cameras…';
@@ -4751,12 +4824,23 @@ function bindStation() {
         ? `<li>${esc(c.model)} <span class="muted num">${esc(c.port)}</span> — <span class="small">${esc(c.note)}</span></li>`
         : `<li>${esc(c.model)} <span class="muted num">${esc(c.port)}</span> ${cfg.roles.map(r => `<button type="button" class="link" data-use="${i}" data-role="${r}">use as ${r}</button>`).join(' · ')}</li>`).join('');
       $$('[data-use]').forEach(b => b.onclick = () => {
-        const c = detected[+b.dataset.use], card = $(`.camcard[data-role="${b.dataset.role}"]`);
+        const c = detected[+b.dataset.use], role = b.dataset.role, card = $(`.camcard[data-role="${role}"]`);
+        cfg.roles.forEach(other => {
+          if (other !== role) {
+            const oc = $(`.camcard[data-role="${other}"]`);
+            if (oc && oc.querySelector('[data-cam="backend"]').value !== 'simulated' && oc.querySelector('[data-cam="port"]').value.trim() === c.port) {
+              oc.querySelector('[data-cam="backend"]').value = 'simulated';
+              oc.querySelector('[data-cam="port"]').value = '';
+              oc.querySelector('[data-cam="ptp_ip"]').checked = false;
+              showCamFields(oc);
+            }
+          }
+        });
         card.querySelector('[data-cam="backend"]').value = c.backend;
         card.querySelector('[data-cam="port"]').value = c.port;
         card.querySelector('[data-cam="ptp_ip"]').checked = !!c.ptp_ip;
         showCamFields(card); stDirty = true; $('#stsave').textContent = 'Save station settings •';
-        say(`${c.model} set as the ${b.dataset.role} camera. Test it, then save.`);
+        say(`${c.model} set as the ${role} camera (cleared from other roles). Test it, then save.`);
       });
     } catch (err) { $('#detectmsg').textContent = err.message; }
   };

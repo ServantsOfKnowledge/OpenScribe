@@ -153,6 +153,8 @@ class Store:
         self.db_path = str(db_path)
         self._lock = threading.RLock()
         with self.conn() as c:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA busy_timeout=10000")
             c.executescript(SCHEMA)
             for table, columns in (("items", ITEM_MIGRATIONS), ("leaves", LEAF_MIGRATIONS),
                                    ("status_history", EVENT_MIGRATIONS), ("operators", OPERATOR_MIGRATIONS)):
@@ -164,9 +166,10 @@ class Store:
     @contextmanager
     def conn(self):
         with self._lock:
-            c = sqlite3.connect(self.db_path)
+            c = sqlite3.connect(self.db_path, timeout=30.0)
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA foreign_keys=ON")
+            c.execute("PRAGMA busy_timeout=10000")
             try:
                 yield c
                 c.commit()

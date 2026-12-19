@@ -799,8 +799,8 @@ class Station:
         if actor:  # the signed-in agent is the book's operator
             given["operator"] = actor["username"]
         values = self._check_book_fields({**defaults, **given, "title": title})
-        item = self.store.create_item(identifier=identifier, state="identifier_assigned", **values)
         self.item_dir(identifier).mkdir(parents=True, exist_ok=True)
+        item = self.store.create_item(identifier=identifier, state="identifier_assigned", **values)
         eff_mode = values.get("scan_mode") or self.s.scan_mode
         profile = "folio" if eff_mode == "folio" else "book"
         cal = (self.s.calibration or {}).get(profile)

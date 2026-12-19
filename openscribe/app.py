@@ -274,6 +274,11 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         logging.getLogger("openscribe.app").warning("Camera problem: %s", exc)
         return JSONResponse({"detail": f"Camera problem: {exc}"}, status_code=502)
 
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception):
+        logging.getLogger("openscribe.app").exception("Unhandled server error on %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": f"Server error ({exc.__class__.__name__}): {exc}"}, status_code=500)
+
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")

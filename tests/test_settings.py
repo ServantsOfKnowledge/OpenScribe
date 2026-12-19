@@ -291,6 +291,22 @@ def test_station_system_info_and_scanner_env(client, tmp_path, monkeypatch):
     assert "Detect cameras" in native_hint
 
 
+def test_unhandled_server_error_returns_json_detail(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from tests.conftest import ADMIN
+    app = create_app(Settings(data_dir=tmp_path / "err", sim_size=(300, 200)))
+    with TestClient(app, headers={"X-OpenScribe": "1"}, raise_server_exceptions=False) as c:
+        c.post("/api/auth/setup", json=ADMIN)
+        def boom(*a, **kw):
+            raise RuntimeError("simulated disk failure")
+        app.state.station.create_item = boom
+        r = c.post("/api/items", json={"identifier": "sok.err.test", "title": "Err"})
+        assert r.status_code == 500
+        assert "Server error (RuntimeError): simulated disk failure" in r.json()["detail"]
+
+
 def test_allowed_collection_sets_and_defaults(client):
     all_sets = client.get("/api/config").json()["all_collection_sets"]
     assert len(all_sets) >= 2
