@@ -2539,6 +2539,8 @@ class Station:
                     dest_dirs=[self.item_dir(identifier) / "package"],
                     lang=self.s.ocr_language or "eng",
                     workers=self.s.worker_count(),
+                    qr_enabled=bool(self.s.pdf_identifier_qr),
+                    qr_url_prefix=str(self.s.pdf_qr_url_prefix or ""),
                 )
                 summary["ocr_pdf"] = ocr_summary
         except Exception:
@@ -2572,6 +2574,8 @@ class Station:
                 dest_dirs=dest_dirs,
                 lang=use_lang,
                 workers=self.s.worker_count(),
+                qr_enabled=bool(self.s.pdf_identifier_qr),
+                qr_url_prefix=str(self.s.pdf_qr_url_prefix or ""),
             )
         except RuntimeError as exc:
             raise WorkflowError(str(exc), 422) from exc

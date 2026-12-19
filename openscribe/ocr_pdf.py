@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gzip
 import html
+import io
 import os
 import re
 import shutil
@@ -20,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
+import segno
 
 
 def _import_pymupdf():
@@ -113,6 +115,66 @@ def _extract_hocr_pages(raw_hocr: str, leaf_number: int) -> str:
     return inner
 
 
+def build_identifier_qr_png(payload: str, *, scale: int = 4) -> bytes:
+    """Render a compact monochrome QR PNG encoding a book identifier or URL."""
+    qr = segno.make(str(payload or "").strip() or "openscribe", error="m")
+    buf = io.BytesIO()
+    qr.save(buf, kind="png", scale=scale, border=2, dark="#171717", light="#ffffff")
+    return buf.getvalue()
+
+
+def _qr_target_page_index(leaves: list[dict]) -> int:
+    """Locate 2nd page after Cover (fallback to inside-cover / page 2 if book is short)."""
+    if not leaves:
+        return 0
+    cover_idx = next((i for i, l in enumerate(leaves) if l.get("page_type") == "Cover"), None)
+    if cover_idx is not None:
+        if cover_idx + 2 < len(leaves):
+            return cover_idx + 2
+        return min(len(leaves) - 1, cover_idx + 1)
+    return 2 if len(leaves) >= 3 else min(len(leaves) - 1, 1)
+
+
+def _stamp_identifier_qr(page, fitz_mod, identifier: str, payload: str) -> None:
+    """Embed a small unobtrusive identifier QR badge in the bottom-right margin of a PDF page."""
+    rect = page.rect
+    short_side = max(120.0, min(float(rect.width), float(rect.height)))
+    qr_size = max(38.0, min(58.0, short_side * 0.085))
+    lbl_text = str(identifier or payload)
+    card_w = max(qr_size + 10.0, min(148.0, len(lbl_text) * 3.6 + 12.0))
+    lbl_h = 11.0
+    card_h = qr_size + lbl_h + 8.0
+    margin = 12.0
+    x1 = float(rect.x1) - margin
+    y1 = float(rect.y1) - margin
+    x0 = max(float(rect.x0) + margin, x1 - card_w)
+    y0 = max(float(rect.y0) + margin, y1 - card_h)
+    card_rect = fitz_mod.Rect(x0, y0, x1, y1)
+    qr_x0 = x0 + ((x1 - x0) - qr_size) / 2.0
+    qr_rect = fitz_mod.Rect(qr_x0, y0 + 4.0, qr_x0 + qr_size, y0 + 4.0 + qr_size)
+    lbl_rect = fitz_mod.Rect(x0 + 3.0, qr_rect.y1 + 1.0, x1 - 3.0, y1 - 2.0)
+
+    page.draw_rect(
+        card_rect,
+        color=(0.76, 0.76, 0.76),
+        fill=(1.0, 1.0, 1.0),
+        width=0.5,
+        fill_opacity=0.94,
+        overlay=True,
+    )
+    qr_png = build_identifier_qr_png(payload, scale=4)
+    page.insert_image(qr_rect, stream=qr_png, keep_proportion=True, overlay=True)
+    page.insert_textbox(
+        lbl_rect,
+        lbl_text,
+        fontname="cour",
+        fontsize=5.5,
+        color=(0.12, 0.12, 0.12),
+        align=fitz_mod.TEXT_ALIGN_CENTER,
+        overlay=True,
+    )
+
+
 def assemble_book_ocr_pdf(
     *,
     identifier: str,
@@ -122,6 +184,8 @@ def assemble_book_ocr_pdf(
     dest_dirs: list[Path],
     lang: str = "eng",
     workers: int = 0,
+    qr_enabled: bool = True,
+    qr_url_prefix: str = "",
 ) -> dict:
     """Ensure all leaves have OCR artifacts, then build <id>.pdf, _hocr.html[.gz], and _djvu.txt."""
     caps = ocr_capabilities()
@@ -173,6 +237,19 @@ def assemble_book_ocr_pdf(
         "creator": f"OpenScribe OCR ({lang})",
     })
 
+    qr_info: dict = {"enabled": False}
+    if qr_enabled and len(merged) > 0:
+        qr_idx = _qr_target_page_index(leaves)
+        prefix = str(qr_url_prefix or "").strip()
+        qr_payload = f"{prefix}{identifier}" if prefix else identifier
+        _stamp_identifier_qr(merged[qr_idx], fitz, identifier, qr_payload)
+        qr_info = {
+            "enabled": True,
+            "payload": qr_payload,
+            "page_number_1based": qr_idx + 1,
+            "leaf_number": leaves[qr_idx]["leaf_number"],
+        }
+
     hocr_doc = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" '
@@ -217,6 +294,7 @@ def assemble_book_ocr_pdf(
         "language": lang,
         "ocr_reused": reused,
         "ocr_generated": len(leaves) - reused,
+        "identifier_qr": qr_info,
         "seconds": round(time.perf_counter() - started, 2),
         "files": out_summary,
     }

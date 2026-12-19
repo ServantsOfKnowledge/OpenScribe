@@ -945,6 +945,12 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
     pkg = client.post(f"{base}/package")
     assert pkg.status_code == 200, pkg.text
     assert pkg.json()["ocr_pdf"]["pages"] == 4
+    assert pkg.json()["ocr_pdf"]["identifier_qr"] == {
+        "enabled": True,
+        "payload": "ocr-pdf-book",
+        "page_number_1based": 4,  # Leaf 0=Color Card, Leaf 1=Cover -> Leaf 3 (page 4) is 2nd page after Cover
+        "leaf_number": 3,
+    }
 
     out = client.get(f"{base}/output").json()
     kinds = {f["kind"] for f in out["files"]}
@@ -957,6 +963,21 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
     assert len(doc) == 4
     extracted = "\n".join(pg.get_text() for pg in doc)
     assert "ServantsOfKnowledge" in extracted
+    # 2nd page after Cover (index 3) contains the identifier text + embedded QR PNG image overlay
+    assert "ocr-pdf-book" in doc[3].get_text()
+    assert len(doc[3].get_images()) >= 2  # scanned page image + identifier QR PNG
+    assert "ocr-pdf-book" not in doc[1].get_text()  # Cover page itself stays untouched
+
+    # Verify custom QR URL prefix provision and disabled flag cleanly
+    assert client.put("/api/station", json={"pdf_qr_url_prefix": "ftp://bad"}).status_code == 422
+    assert client.put("/api/station", json={"pdf_qr_url_prefix": "https://archive.org/details/"}).status_code == 200
+    qr_pref = client.post(f"{base}/ocr-pdf").json()
+    assert qr_pref["identifier_qr"]["payload"] == "https://archive.org/details/ocr-pdf-book"
+    assert client.put("/api/station", json={"pdf_identifier_qr": False}).status_code == 200
+    qr_off = client.post(f"{base}/ocr-pdf").json()
+    assert qr_off["identifier_qr"]["enabled"] is False
+    doc_off = pymupdf.open(stream=client.get(f"{base}/output/download/pdf").content, filetype="pdf")
+    assert "ocr-pdf-book" not in doc_off[3].get_text()
 
     hocr_gz = client.get(f"{base}/output/download/hocr_gz")
     assert hocr_gz.status_code == 200

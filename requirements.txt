@@ -5,3 +5,4 @@ httpx                 # talks to the central portal
 opencv-python-headless
 numpy
 pymupdf
+segno

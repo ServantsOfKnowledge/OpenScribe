@@ -46,6 +46,7 @@ DEFAULT_COLLECTION_SETS = Path(__file__).with_name("collection_sets.json")
 STATION_FILE = "station.json"
 # Set in the central portal when the station is connected to one; cameras stay local.
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
+                "pdf_identifier_qr", "pdf_qr_url_prefix",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours",
                 "repub_url", "repub_token")
 
@@ -124,6 +125,8 @@ class Settings:
     generate_pdf_ocr: bool = False      # optionally generate searchable <id>.pdf, _hocr.html[.gz], and _djvu.txt
     background_ocr: bool = False        # run per-leaf OCR on a background thread while capturing
     ocr_language: str = "eng"           # tesseract language spec (e.g. 'eng' or 'eng+kan')
+    pdf_identifier_qr: bool = True      # embed small identifier QR on 2nd page after Cover in generated PDF
+    pdf_qr_url_prefix: str = ""         # optional base URL prefix (blank = identifier string only)
     omit_orig_name_on_first_leaf: bool = True  # leaf 0 has no origFileName in the sample
     # page-type rules
     auto_assert_first: bool = True      # first spread: Color Card (left), Cover (right)
@@ -152,6 +155,7 @@ class Settings:
 
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
                 "background_jp2", "generate_pdf_ocr", "background_ocr", "ocr_language",
+                "pdf_identifier_qr", "pdf_qr_url_prefix",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours",
                 "repub_url", "repub_token", "local_books_dir", "blur_threshold", "auto_crop_on_capture",
                 "auto_deskew_on_capture", "auto_qa", "require_same_camera_config", "laser_guide", "calibration")
@@ -211,6 +215,8 @@ class Settings:
             raise SettingsError("Sign-in length must be between 1 and 72 hours")
         if self.repub_url and not self.repub_url.startswith(("http://", "https://")):
             raise SettingsError("Repub URL must start with http:// or https://")
+        if self.pdf_qr_url_prefix and not self.pdf_qr_url_prefix.startswith(("http://", "https://")):
+            raise SettingsError("PDF QR URL prefix must start with http:// or https://")
         if not str(self.local_books_dir or "").strip():
             raise SettingsError("Local books folder cannot be empty")
         b = self.book_defaults
@@ -293,10 +299,12 @@ class Settings:
                     value = float(value)
                 elif key in ("jp2_workers", "session_hours"):
                     value = int(value)
-                elif key in ("background_jp2", "generate_pdf_ocr", "background_ocr", "auto_assert_first",
-                             "auto_assert_last", "auto_crop_on_capture", "auto_deskew_on_capture",
-                             "auto_qa", "require_same_camera_config"):
+                elif key in ("background_jp2", "generate_pdf_ocr", "background_ocr", "pdf_identifier_qr",
+                             "auto_assert_first", "auto_assert_last", "auto_crop_on_capture",
+                             "auto_deskew_on_capture", "auto_qa", "require_same_camera_config"):
                     value = bool(value)
+                elif key == "pdf_qr_url_prefix":
+                    value = str(value or "").strip()
                 elif key == "ocr_language":
                     value = str(value or "eng").strip() or "eng"
                 elif key in ("scanner", "scanning_center", "scan_mode"):

@@ -22,6 +22,7 @@ _MAX_PAGE_NUM = 4000
 _EXPLICIT_PAGE_RE = re.compile(r"\b(?:page|p\.?|folio)\s*[:#-]?\s*(\d{1,4})\b", re.IGNORECASE)
 _BRACKET_NUM_RE = re.compile(r"^[\[\(\-–—•·\s]*([1-9]\d{0,3})[\]\)\-–—•·\s]*$")
 _EDGE_NUM_RE = re.compile(r"(?:^([1-9]\d{0,3})(?:\s{1,}.*)?$|^.*?\s{1,}([1-9]\d{0,3})$)")
+_NON_PAGE_PREFIX_RE = re.compile(r"\b(?:simulated|shot|vol(?:ume)?|part|edition|ed\.|fig(?:ure)?|table)\s+\d{1,4}$", re.IGNORECASE)
 
 
 def parse_page_number_lines(lines: list[str]) -> list[tuple[int, int]]:
@@ -29,7 +30,7 @@ def parse_page_number_lines(lines: list[str]) -> list[tuple[int, int]]:
     scored: list[tuple[int, int]] = []
     for raw in lines:
         line = " ".join(str(raw or "").strip().split())
-        if not line:
+        if not line or "simulated" in line.lower():
             continue
         m_br = _BRACKET_NUM_RE.match(line)
         if m_br:
@@ -45,6 +46,8 @@ def parse_page_number_lines(lines: list[str]) -> list[tuple[int, int]]:
             continue
         m_edge = _EDGE_NUM_RE.match(line)
         if m_edge:
+            if m_edge.group(2) and _NON_PAGE_PREFIX_RE.search(line):
+                continue
             grp = m_edge.group(1) or m_edge.group(2)
             if grp:
                 n = int(grp)
