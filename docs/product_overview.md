@@ -3,7 +3,7 @@
 # SOK OpenScribe — Product & Architecture Document
 
 **Open-Source Archival Book Digitization Station & Central Fleet Operations Portal**  
-*Built for [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in)*
+*Publisher & Developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) · Architecture & Engineering: Omshivaprakash*
 
 ---
 

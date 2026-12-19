@@ -2,4 +2,6 @@ fastapi
 uvicorn
 pillow
 httpx                 # talks to the central portal
-# Optional: opencv-python-headless for the v4l2 video-device camera backend.
+opencv-python-headless
+numpy
+pymupdf

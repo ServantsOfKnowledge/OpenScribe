@@ -5,7 +5,8 @@
 ### *Archival Book & Manuscript Digitization — Architecture & System Guide, Archival Standards & Best Practices, Installation, Camera Optics, Light Sources & Fleet Operations*
 
 **Edition:** OpenScribe Station v0.2 · OpenScribe-Portal v0.2 · 5.5 × 8.5 in Digest Handbook & EPUB Edition  
-**Developed for:** [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in)  
+**Publisher & Developed By:** [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in)  
+**Architecture & Author:** Omshivaprakash (Lead Architect & Maintainer)  
 **Target Readers:** Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers, and System Administrators  
 
 ---
@@ -242,17 +243,33 @@ python -m openscribe install-desktop
 ![First Run Station Setup](../openscribe/static/assets/handbook/01-first-run-setup.png)
 *Figure 2: First-start screen offering either one-code Central Portal enrollment (`portal.servantsofknowledge.in`) or standalone single-station admin bootstrap.*
 
-### 5.3 Containerized Deployment (Docker)
-Run `docker compose up --build -d` with `./data:/app/data` mounted persistently. On Linux hosts with physical USB DSLRs, uncomment `devices: [/dev/bus/usb:/dev/bus/usb]` and `privileged: true` inside `docker-compose.yml`.
+### 5.3 Containerized Deployment (Docker & One-Command Installers)
+- **Central Portal on Main Server (Domain + Automatic HTTPS via Caddy)**:
+  ```bash
+  git clone https://github.com/ServantsOfKnowledge/OpenScribe-Portal.git
+  cd OpenScribe-Portal
+  ./scripts/install-portal.sh --domain portal.servantsofknowledge.in
+  ```
+  Prompts for or takes `--domain`, installs Docker if missing, puts **Caddy** in front of the single-worker Portal container for automatic Let's Encrypt TLS on `:443`, mounts `./portal-data` persistently, and exposes `docker compose exec portal python -m portal reset-password <username>` for admin recovery.
+- **Capture Station at the Cradle (Docker on Linux / Native App on macOS USB DSLRs)**:
+  ```bash
+  git clone https://github.com/ServantsOfKnowledge/OpenScribe.git
+  cd OpenScribe
+  ./scripts/install-station.sh --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
+  ```
+  Installs `gphoto2`, `tesseract-ocr`, OpenCV, and PyMuPDF, mounts `./data` and `./scribe_books`, exposes `:8001` (HTTP UI) + `:8443` (LAN HTTPS for mobile phone cameras), masks host `gvfs-gphoto2` conflicts on Linux, and auto-detects `/dev/bus/usb` passthrough via `docker-compose.usb.yml`.
 
-### 5.4 Enrolling into OpenScribe-Portal (Optional Central Fleet Server)
-```bash
-git clone https://github.com/ServantsOfKnowledge/OpenScribe-Portal.git
-cd OpenScribe-Portal
-pip install -r requirements.txt
-python -m portal   # Listens on http://127.0.0.1:8100, stores portal-data/
-```
-Create your global Admin and Scanning Center, generate a station enrollment code (**Stations -> Add station**), and enter it on OpenScribe's first-run screen (Figure 2) or **Station -> Central portal**. Once connected, `CENTRAL_KEYS`, collection sets, and operator logins synchronize automatically every 30 seconds while camera ports stay local.
+### 5.4 Docker Architecture Bottlenecks & Where Each Component Must Run
+| Component | Where It Runs | Real Bottleneck / Constraint & Mitigation |
+| :--- | :--- | :--- |
+| **OpenScribe-Portal** | Main cloud/HQ server behind Caddy HTTPS | SQLite WAL expects **single-writer (`--workers 1`)**. Handles ~100–150 stations (~3 syncs/s); migrate to PostgreSQL beyond that fleet size. Portal stores metadata/events/rights only (~5–20 KB per sync), **never** raw page images. |
+| **OpenScribe Station (Linux)** | Cradle PC / mini-PC | Docker works great with `-f docker-compose.yml -f docker-compose.usb.yml` (`/dev/bus/usb` + `privileged: true`). Disable host `gvfs-gphoto2-volume-monitor` so it doesn't lock the USB DSLR (`Error -53`). |
+| **OpenScribe Station (macOS)** | Cradle Mac | **Docker Desktop VM on macOS cannot pass USB DSLRs (`gphoto2`) into containers.** Use `./scripts/install-station.sh --mode native` (or `python -m openscribe app`) for USB DSLRs on macOS, and Docker for Mobile Phone / HTTP / simulator rigs. |
+| **Offline Remote Stations** | Station w/ flaky or no internet | Capture, QA, OCR, Technical-page rights, and `scribe_books/` packaging work 100% offline. Books needing internet (`isbn_lookup`, `repub_upload`, `repub_corrections`) stay **Open · awaiting internet**, sync in full once the Portal returns, and auto-catch up in the background. |
+
+### 5.5 Password & Licensing Quick Reference
+- **Internet Archive Licensing (`<licenseurl>` & `<rights>`)**: Under **Book → Details** and **Step 3** of the Technical Review modal, choose any standard Creative Commons / Public Domain Mark (`PDM 1.0`, `CC0 1.0`, `CC BY 4.0`, `CC BY-SA 4.0`, `CC BY-ND 4.0`, `CC BY-NC*`) or a custom URL alongside copyright posture (`noindex` + `printdisabled`).
+- **Portal Password Management & Admin Reset**: Signed-in users change passwords under **Account**; admins & center admins can click **Reset password** next to any person (including another admin) in **People** to generate a one-time temporary password or set a custom password requiring change on next sign-in. For container emergency recovery, run `docker compose exec portal python -m portal reset-password <username>`.
 
 ### 5.5 Environment Variables Reference
 

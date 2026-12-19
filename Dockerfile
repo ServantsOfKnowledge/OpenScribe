@@ -1,12 +1,22 @@
 # OpenScribe capture station
-# Build: docker build -t openscribe .
-# Run:   docker run -p 8000:8000 -v $(pwd)/data:/app/data openscribe
-# Station settings are saved to /app/data/station.json, so keep /app/data on a volume.
+# Build & run (Linux USB DSLRs):
+#   docker compose -f docker-compose.yml -f docker-compose.usb.yml up -d --build
+# Build & run (mobile phone / HTTP / simulated cameras):
+#   docker compose up -d --build
 
 FROM python:3.12-slim
 
-# gphoto2 (the command line tool, not only the library) drives the cameras.
-RUN apt-get update && apt-get install -y --no-install-recommends gphoto2 \
+# gphoto2 drives USB DSLRs; tesseract-ocr enables metadata extraction & PDF/OCR;
+# libgl1/libglib2.0-0 support OpenCV headless; openssl signs local LAN HTTPS for mobile cameras.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gphoto2 \
+        tesseract-ocr \
+        tesseract-ocr-eng \
+        libgl1 \
+        libglib2.0-0 \
+        openssl \
+        usbutils \
+        v4l-utils \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -17,11 +27,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY openscribe/ ./openscribe/
 COPY openscribe.example.json ./
 
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data /app/scribe_books
 
-EXPOSE 8000
+EXPOSE 8001 8443
 ENV OPENSCRIBE_DATA=/app/data \
+    OPENSCRIBE_LOCAL_BOOKS=/app/scribe_books \
     OPENSCRIBE_HOST=0.0.0.0 \
+    OPENSCRIBE_PORT=8001 \
+    OPENSCRIBE_HTTPS_PORT=8443 \
     PYTHONUNBUFFERED=1
 
 CMD ["python", "-m", "openscribe"]

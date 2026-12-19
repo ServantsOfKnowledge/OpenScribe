@@ -1,22 +1,33 @@
-# OpenScribe
+# SOK OpenScribe
 
-Book capture station for Servants of Knowledge. Shoot left and right pages and inserts with
-two or three cameras, review, package as a preimage zip, and hand the package to Repub.
+Archival book capture station — developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) (Publisher: Servants of Knowledge; Lead Architect & Maintainer: Omshivaprakash). Shoot left and right pages and inserts with two or three cameras, review non-destructively, run self-QA and OCR, select copyright/rights & Internet Archive licensing, package archival preimages, and sync to [OpenScribe-Portal](https://github.com/ServantsOfKnowledge/OpenScribe-Portal) and Repub.
+
+## Architecture: Local Station + Central Portal
+
+- **OpenScribe (this repo)** **must run on the station machine connected to the cameras** (installed natively or via Docker on Linux) because cameras attach via local USB (`gphoto2` / `v4l2` / `ptp`), images/JP2s are processed locally at high bandwidth, and offline scanning keeps working seamlessly when internet drops.
+- **OpenScribe-Portal** runs on your **main server** at a remote HTTPS domain (`./scripts/install-portal.sh --domain portal.servantsofknowledge.in`).
+
+## Quick Deploy (Docker Preferred)
 
 ```bash
+# Linux workstation with USB DSLRs (auto-detects /dev/bus/usb and handles gvfs locks):
+./scripts/install-station.sh --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
+
+# macOS workstation with USB DSLRs (native desktop launcher, since Docker VM blocks USB DSLRs):
+./scripts/install-station.sh --mode native
+```
+
+Manual run:
+```bash
 pip install -r requirements.txt
-python -m openscribe          # http://127.0.0.1:8000, simulated cameras, data in ./data
+python -m openscribe          # http://127.0.0.1:8000 (or set OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443)
 pytest                        # after: pip install -r requirements-dev.txt
 ```
 
-Docker: `docker compose up --build -d`, then open http://localhost:8000. Keep `./data` on a volume.
+## Docker Bottlenecks & Notes
 
-On first start the station offers two ways in: **connect to a central portal**
-([openscribe-portal](https://github.com/ServantsOfKnowledge/openscribe-portal), which then manages its agents,
-collection sets and settings) or **run on its own** with a local first admin who adds scan agents on
-**Station → Agents**. Locked out? `python -m openscribe reset-password USERNAME` from a shell on the station.
+- **macOS Docker USB Limit:** Docker Desktop for macOS runs inside a Linux VM that cannot pass USB DSLRs (`gphoto2`) into containers. Use `./scripts/install-station.sh --mode native` (or `python -m openscribe app`) for USB DSLRs on macOS, or `--mode docker` for Mobile Phone LAN Cameras (`https://<ip>:8443/camera`) and Simulator testing.
+- **Linux USB Lock (`Error -53`):** Desktop `gvfs-gphoto2-volume-monitor` steals USB DSLRs before containers claim them. `scripts/install-station.sh` stops/masks it automatically and combines `docker-compose.yml` + `docker-compose.usb.yml`.
+- **Offline Remote Stations:** External ISBN lookups and Repub uploads stay flagged **Open · awaiting internet**, stage cleanly in `./scribe_books/`, and sync/catch up automatically when the Portal returns.
 
-Real cameras: install `gphoto2`, open **Station → Cameras**, press **Detect cameras**, bind one
-camera to each role, take a test shot, save.
-
-Full documentation: [docs/README.md](docs/README.md)
+Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscribe_handbook.md](docs/openscribe_handbook.md)

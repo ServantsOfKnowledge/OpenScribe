@@ -4,7 +4,7 @@
 ## Archival-Grade Book & Manuscript Digitization Without Hardware Lock-In
 
 **Turn standard cameras and V-cradles into a self-auditing, measurable, offline-resilient archival production studio.**  
-*Developed for [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) · Built for Libraries, Archives, Museums, Monasteries & Digitization Centers*
+*Publisher & Developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) · Built for Libraries, Archives, Museums, Monasteries & Digitization Centers*
 
 ---
 

@@ -1,0 +1,8 @@
+# Combine on Linux workstations with USB DSLRs / V4L2 webcams:
+#   docker compose -f docker-compose.yml -f docker-compose.usb.yml up -d --build
+# Note: Docker Desktop on macOS cannot pass USB DSLRs into containers; use native mode on macOS for USB DSLRs.
+services:
+  openscribe:
+    privileged: true
+    devices:
+      - /dev/bus/usb:/dev/bus/usb

@@ -126,10 +126,10 @@
         </div>
       </div>
       <div class="cover-meta">
-        <div><b>Published For</b><br><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a></div>
-        <div><b>Audience</b><br>Scribe Operators &middot; Managers &middot; Engineers &middot; Admins</div>
+        <div><b>Publisher &amp; Developed By</b><br><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a></div>
+        <div><b>Architecture &amp; Author</b><br>Omshivaprakash (Lead Maintainer)</div>
         <div><b>Repositories</b><br><code>OpenScribe</code> &amp; <code>OpenScribe-Portal</code></div>
-        <div><b>Verification</b><br>104 tests verified (86 Station + 18 Portal)</div>
+        <div><b>Verification</b><br>107 tests verified (88 Station + 19 Portal)</div>
       </div>
     </section>
 
@@ -312,8 +312,13 @@ python -m openscribe install-desktop</pre>
         <img src="/assets/handbook/01-first-run-setup.png" alt="OpenScribe First Run Setup Screen">
         <figcaption><b>Figure 2:</b> First-start setup screen for connecting to Central Portal (<code>portal.servantsofknowledge.in</code>) or creating a standalone local administrator.</figcaption>
       </figure>
-      <h3>5.2 Docker &amp; OpenScribe-Portal Setup</h3>
-      <p>For Docker, run <code>docker compose up --build -d</code> with <code>./data:/app/data</code> persistent (uncomment <code>/dev/bus/usb</code> + <code>privileged: true</code> on Linux for USB DSLRs). For central fleet control, run <code>python -m portal</code> (:8100) from <code>OpenScribe-Portal</code>, create a Center + Station to generate an enrollment code, and paste it in Figure 2 or <b>Station &rarr; Central portal</b>.</p>
+      <h3>5.2 One-Command Docker Deployment &amp; Bottleneck Notes</h3>
+      <pre># Central Portal on Main Server (domain + automatic HTTPS via Caddy)
+./scripts/install-portal.sh --domain portal.servantsofknowledge.in
+
+# Capture Station at the Cradle (Docker w/ USB on Linux; --mode native for USB DSLRs on macOS)
+./scripts/install-station.sh --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM</pre>
+      <p><b>Key Deployment Constraints &amp; Recovery:</b> Host <b>OpenScribe-Portal</b> centrally behind HTTPS (single worker for SQLite WAL safety; stores metadata/rights/status only, no raw page images). Run <b>OpenScribe</b> locally where cameras plug in: Linux Docker passes <code>/dev/bus/usb</code> via <code>docker-compose.usb.yml</code> (stop host <code>gvfs-gphoto2</code> to avoid USB <code>-53</code> locks); macOS Docker VMs cannot pass USB DSLRs, so use <code>--mode native</code> for USB DSLRs on macOS. Remote offline stations keep <code>isbn_lookup</code> / <code>repub_upload</code> items open and sync in full on reconnect. Portal admins can reset any user/admin password from <b>People &rarr; Reset password</b> (with optional temporary password &amp; forced change) or via <code>docker compose exec portal python -m portal reset-password &lt;user&gt;</code>.</p>
     </section>
 
     <!-- CH 6 -->
