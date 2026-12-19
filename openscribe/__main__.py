@@ -3,6 +3,7 @@
     python -m openscribe                          start on http://127.0.0.1:8000
     python -m openscribe app [--url URL]          open standalone desktop window (starts local server unless --url)
     python -m openscribe tray [--url URL]         start desktop system-tray applet
+    python -m openscribe update [--check]         check for or apply latest station release
     python -m openscribe install-desktop [options]
         [dir]                                     target Applications directory
         --url URL                                 open a running Docker station or Portal URL
@@ -15,6 +16,7 @@
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import shlex
 import shutil
@@ -274,6 +276,25 @@ def main(argv: list[str]) -> None:
             sys.exit(__doc__)
         from .tray import run_tray
         run_tray(url=url, portal_url=portal_url)
+        return
+    if argv[0] == "update":
+        check_only = "--check" in argv[1:]
+        from . import updater
+        from .config import load_settings
+        settings = load_settings()
+        repo_dir = Path(__file__).resolve().parent.parent
+        build = updater.current_build_info(repo_dir, settings.data_dir, fallback_version=settings.software)
+        if check_only:
+            st = updater.check_remote_release(repo_dir, build, data_dir=settings.data_dir)
+            print(st.get("message") or json.dumps(st))
+            return
+        res = updater.apply_update(
+            repo_dir, settings.data_dir, trigger="cli", requested_by="cli",
+            fallback_version=settings.software, restart=True,
+        )
+        print((res.get("update_state") or {}).get("message") or res.get("error") or res)
+        if not res.get("ok"):
+            sys.exit(1)
         return
     if argv[0] == "install-desktop":
         rest = list(argv[1:])

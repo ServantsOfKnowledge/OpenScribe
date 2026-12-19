@@ -259,14 +259,41 @@ class PortalLink:
                 except Exception as exc:
                     log.warning("Could not apply portal camera update: %s", exc)
             for cmd in commands:
-                if cmd == "release_usb":
+                cmd_name = cmd.get("command") if isinstance(cmd, dict) else str(cmd)
+                if cmd_name == "release_usb":
                     release_macos_ptp()
                     ran = True
-                elif cmd == "detect_cameras":
+                elif cmd_name == "detect_cameras":
                     detect_all_cameras(self.station, release_ptp=True)
                     ran = True
-                elif cmd == "pull_camera_config":
+                elif cmd_name == "pull_camera_config":
                     pull_all_camera_configs(self.station)
+                    ran = True
+                elif cmd_name == "self_update":
+                    from . import updater
+                    repo_dir = Path(__file__).resolve().parent.parent
+                    t_commit = str(cmd.get("target_commit") or "") if isinstance(cmd, dict) else ""
+                    updater.apply_update(
+                        repo_dir, self.station.root, trigger="portal",
+                        requested_by="portal", target_commit=t_commit,
+                        fallback_version=self.station.s.software, restart=True,
+                    )
+                    ran = True
+            # Auto-update when Portal advertises a newer target_release and auto_update is enabled
+            target_rel = answer.get("target_release")
+            if self.station.s.auto_update and isinstance(target_rel, dict) and target_rel.get("commit"):
+                from . import updater
+                repo_dir = Path(__file__).resolve().parent.parent
+                cur_b = updater.current_build_info(repo_dir, self.station.root, fallback_version=self.station.s.software)
+                cur_sha = cur_b.get("full_commit") or cur_b.get("commit") or ""
+                tgt_sha = str(target_rel.get("full_commit") or target_rel.get("commit") or "")
+                ust = updater.load_update_state(self.station.root)
+                if cur_sha and tgt_sha and not updater._commits_match(cur_sha, tgt_sha) and not ust.get("pending_request"):
+                    updater.apply_update(
+                        repo_dir, self.station.root, trigger="auto",
+                        requested_by="portal-auto", target_commit=tgt_sha,
+                        fallback_version=self.station.s.software, restart=True,
+                    )
                     ran = True
             if ran:
                 return self.sync_now(_run_commands=False)

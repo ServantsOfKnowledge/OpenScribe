@@ -1,6 +1,10 @@
 services:
   openscribe:
-    build: .
+    build:
+      context: .
+      args:
+        BUILD_SHA: ${OPENSCRIBE_BUILD_SHA:-}
+        BUILD_DATE: ${OPENSCRIBE_BUILD_DATE:-}
     container_name: openscribe-station
     ports:
       - "${OPENSCRIBE_PORT:-8001}:8001"

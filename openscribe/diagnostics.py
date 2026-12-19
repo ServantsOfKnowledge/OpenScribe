@@ -771,6 +771,11 @@ def collect_system_info(station) -> dict:
         "detail": f"LAN IP {lan_ip} · {'Self-signed SAN cert generated' if ssl_cert.exists() else 'Starts when OPENSCRIBE_HTTPS_PORT is set (:8443)'}",
     })
 
+    from . import updater
+    repo_dir = Path(__file__).resolve().parent.parent
+    build_info = updater.current_build_info(repo_dir, station.root, fallback_version=station.s.software)
+    update_state = updater.load_update_state(station.root)
+
     return {
         "host": {
             "os": f"{os_name} {platform.release()}",
@@ -786,7 +791,10 @@ def collect_system_info(station) -> dict:
             "disk_free_gb": disk_free_gb,
             "disk_total_gb": disk_total_gb,
             "software": station.s.software,
+            "build": build_info,
+            "auto_update": bool(station.s.auto_update),
         },
+        "update_state": update_state,
         "tools": tools,
         "services": services,
         "checked_at": time.time(),
@@ -817,9 +825,12 @@ def collect_diagnostics(station) -> dict:
             "detail": detail,
             "hint": "" if st.get("ok") else camera_troubleshoot_hint(cfg.backend, detail, os_name),
         })
-    from . import ocr_pdf, processor
+    from . import ocr_pdf, processor, updater
     from PIL import Image
     ocr_caps = ocr_pdf.ocr_capabilities()
+    repo_dir = Path(__file__).resolve().parent.parent
+    build_info = updater.current_build_info(repo_dir, station.root, fallback_version=station.s.software)
+    update_state = updater.load_update_state(station.root)
     return {
         "os": f"{os_name} {platform.release()}",
         "distro": _os_distro_label(),
@@ -827,6 +838,8 @@ def collect_diagnostics(station) -> dict:
         "python": platform.python_version(),
         "gphoto2": gphoto2_version(),
         "opencv": importlib.util.find_spec("cv2") is not None,
+        "build": build_info,
+        "update_state": update_state,
         "tools": {
             "gphoto2": gphoto2_version(),
             "tesseract": bool(ocr_caps.get("tesseract_available")),

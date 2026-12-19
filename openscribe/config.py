@@ -46,7 +46,7 @@ DEFAULT_COLLECTION_SETS = Path(__file__).with_name("collection_sets.json")
 STATION_FILE = "station.json"
 # Set in the central portal when the station is connected to one; cameras stay local.
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
-                "pdf_identifier_qr", "pdf_qr_url_prefix",
+                "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token")
 
@@ -154,10 +154,11 @@ class Settings:
     collection_sets_file: Path = DEFAULT_COLLECTION_SETS
     managed: bool = False               # True while a central portal sets the CENTRAL_KEYS
     portal_sync_seconds: int = 30       # 0 turns the background sync off (tests)
+    auto_update: bool = False           # automatically update when Portal advertises a newer release
 
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
                 "background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "ocr_language",
-                "pdf_identifier_qr", "pdf_qr_url_prefix",
+                "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",
                 "auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "require_same_camera_config",
@@ -324,7 +325,7 @@ class Settings:
                     value = float(value)
                 elif key in ("jp2_workers", "session_hours"):
                     value = int(value)
-                elif key in ("background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "pdf_identifier_qr",
+                elif key in ("background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "pdf_identifier_qr", "auto_update",
                              "auto_assert_first", "auto_assert_last", "auto_crop_on_capture",
                              "auto_deskew_on_capture", "auto_qa", "require_same_camera_config"):
                     value = bool(value)

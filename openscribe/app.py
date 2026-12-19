@@ -412,6 +412,41 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         from .diagnostics import collect_system_info
         return collect_system_info(station)
 
+    @app.get("/api/station/updates")
+    def station_updates_status(op: dict = Depends(admin)):
+        from . import updater
+        repo_dir = Path(__file__).resolve().parent.parent
+        return {
+            "build": updater.current_build_info(repo_dir, station.root, fallback_version=station.s.software),
+            "update_state": updater.load_update_state(station.root),
+            "auto_update": bool(station.s.auto_update),
+        }
+
+    @app.post("/api/station/updates/check")
+    def station_updates_check(op: dict = Depends(admin)):
+        from . import updater
+        repo_dir = Path(__file__).resolve().parent.parent
+        build = updater.current_build_info(repo_dir, station.root, fallback_version=station.s.software)
+        ust = updater.check_remote_release(repo_dir, build, data_dir=station.root)
+        return {"build": build, "update_state": ust, "auto_update": bool(station.s.auto_update)}
+
+    @app.post("/api/station/updates/apply")
+    def station_updates_apply(body: dict | None = Body(default=None), op: dict = Depends(admin)):
+        from . import updater
+        repo_dir = Path(__file__).resolve().parent.parent
+        b = body or {}
+        res = updater.apply_update(
+            repo_dir, station.root,
+            trigger="manual",
+            requested_by=op.get("username", ""),
+            target_commit=str(b.get("target_commit") or ""),
+            fallback_version=station.s.software,
+            restart=bool(b.get("restart", True)),
+        )
+        if not res.get("ok"):
+            raise WorkflowError(res.get("error") or "Update failed", 500)
+        return res
+
     @app.get("/api/station/scribe-check")
     def scribe_check(op: dict = Depends(current_agent)):
         """Operator-safe live readiness, camera diagnosis, and tool status for the inbuilt Scribe Guide."""

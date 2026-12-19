@@ -270,6 +270,13 @@ if [[ "${USB_PASSTHROUGH}" -eq 1 ]]; then
   COMPOSE_FILE_LIST="docker-compose.yml:docker-compose.usb.yml"
 fi
 
+BUILD_SHA=""
+BUILD_DATE=""
+if [[ -d "${REPO_DIR}/.git" ]] && command -v git >/dev/null 2>&1; then
+  BUILD_SHA="$(git -C "${REPO_DIR}" rev-parse --short HEAD 2>/dev/null || true)"
+  BUILD_DATE="$(git -C "${REPO_DIR}" log -1 --format=%cI 2>/dev/null || true)"
+fi
+
 cat > .env <<EOF
 COMPOSE_FILE=${COMPOSE_FILE_LIST}
 OPENSCRIBE_PORT=${PORT}
@@ -277,6 +284,8 @@ OPENSCRIBE_HTTPS_PORT=${HTTPS_PORT}
 OPENSCRIBE_DATA_DIR=${DATA_DIR}
 OPENSCRIBE_BOOKS_DIR=${BOOKS_DIR}
 OPENSCRIBE_SCANNER=${STATION_NAME}
+OPENSCRIBE_BUILD_SHA=${BUILD_SHA}
+OPENSCRIBE_BUILD_DATE=${BUILD_DATE}
 EOF
 
 if [[ "${MODE}" == "native" ]]; then
@@ -373,4 +382,6 @@ echo "SOK OpenScribe Station is running!"
 echo "  Local Station URL    : http://${STATION_NAME}:${PORT} (or http://127.0.0.1:${PORT})"
 echo "  Mobile Camera HTTPS  : https://${STATION_NAME}:${HTTPS_PORT}/camera (use station LAN IP on phones)"
 echo "  Desktop Tray Applet  : python3 -m openscribe tray --url http://127.0.0.1:${PORT}"
+echo "  Auto-Update Watcher  : ./scripts/update-station.sh --install-cron"
+echo "  Manual Update        : ./scripts/update-station.sh"
 echo "  Emergency Admin Reset: docker compose exec openscribe python -m openscribe reset-password <username>"

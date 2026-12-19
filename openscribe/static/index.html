@@ -4601,7 +4601,8 @@ function renderStation(res) {
           </div></section>
         <section id="st-rules"><h2>Page-type rules</h2>
           <label class="check"><input type="checkbox" data-k="auto_assert_first" ${st.auto_assert_first ? 'checked' : ''}><span>First spread is Color Card (left) and Cover (right)</span></label>
-          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_assert_last" ${st.auto_assert_last ? 'checked' : ''}><span>Last spread is Cover (left) and Color Card (right)</span></label></section>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_assert_last" ${st.auto_assert_last ? 'checked' : ''}><span>Last spread is Cover (left) and Color Card (right)</span></label>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_update" ${st.auto_update ? 'checked' : ''}><span>Auto-update station software when the Central Portal announces a newer target release<small>Pulls git updates (or writes a host Docker rebuild trigger) when Portal pushes a new release.</small></span></label></section>
         <section id="st-defaults"><h2>New book defaults</h2>
           <div class="fields"><label class="f">Language<input data-d="language" value="${esc(d.language)}"></label>
             <label class="f">Default collection set<select data-d="collection_set">${options(sets.map(c => c.name), d.collection_set)}</select><span class="hint">Pre-selected on new books; operators can pick another allowed collection.</span></label>
@@ -4668,9 +4669,26 @@ async function loadSystemInfo() {
     return `<span class="qa-pill ${cls}">${txt}</span>`;
   };
   try {
-    const s = await api('GET', '/api/station/system-info');
+    const [s, upd] = await Promise.all([api('GET', '/api/station/system-info'), api('GET', '/api/station/updates')]);
     const h = s.host || {};
-    box.innerHTML = `<dl class="facts" style="max-width:860px;margin-bottom:14px">
+    const bld = upd.build || {}, ust = upd.update_state || {};
+    const updPill = ust.state === 'up_to_date' ? pill('ok') : ust.update_available ? '<span class="qa-pill warn">Update available</span>' : ust.pending_request ? '<span class="qa-pill">Updating…</span>' : pill('info');
+    box.innerHTML = `<div style="border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--soft);margin-bottom:16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+          <div><h3 style="margin:0">Software Release &amp; Auto-Updater ${updPill}</h3><p class="small" style="margin:2px 0 0">${esc(ust.message || 'Check upstream git/Docker release or let the Central Portal sync updates.')}</p></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="sm" id="stUpdCheckBtn">Check for updates</button>
+            <button type="button" class="sm ${ust.update_available ? 'primary' : ''}" id="stUpdApplyBtn">${ust.pending_request ? 'Update requested…' : (ust.update_available ? 'Update now' : 'Pull / rebuild now')}</button>
+          </div>
+        </div>
+        <dl class="facts" style="max-width:860px">
+          <dt>Installed build</dt><dd class="small"><code>${esc(bld.commit || 'unknown')}</code> · ${esc(bld.version || h.software)} · <span class="qa-pill">${esc(bld.deploy_mode || (h.containerized ? 'docker' : 'git'))}</span></dd>
+          <dt>Auto-update</dt><dd class="small">${upd.auto_update ? '<span class="qa-pill ok">Enabled</span> (syncs from Portal target release)' : '<span class="qa-pill">Manual</span> (change under Station → Settings)'}</dd>
+          ${ust.latest_commit ? `<dt>Latest remote</dt><dd class="small"><code>${esc(ust.latest_commit)}</code>${ust.last_checked ? ' · checked ' + new Date(ust.last_checked * 1000).toLocaleString() : ''}</dd>` : ''}
+        </dl>
+        <div id="stUpdMsg" class="small" style="margin-top:6px"></div>
+      </div>
+      <dl class="facts" style="max-width:860px;margin-bottom:14px">
         <dt>OS / Distro</dt><dd class="small">${esc(h.distro || h.os)} (${esc(h.arch)})${h.containerized ? ' · <span class="qa-pill">Docker container</span>' : ' · <span class="qa-pill">Native host</span>'}</dd>
         <dt>Runtime</dt><dd class="small">Python ${esc(h.python)} · ${esc(h.software)}</dd>
         <dt>Station / LAN</dt><dd class="small num">${esc(h.scanner || h.hostname)} · LAN ${esc(h.lan_ip)}</dd>
@@ -4687,6 +4705,20 @@ async function loadSystemInfo() {
       </tbody></table>`;
   } catch (err) { box.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
   if ($('#sysRefreshBtn')) $('#sysRefreshBtn').onclick = loadSystemInfo;
+  if ($('#stUpdCheckBtn')) $('#stUpdCheckBtn').onclick = async () => {
+    const m = $('#stUpdMsg'); if (m) m.textContent = 'Checking remote repository…';
+    try { await api('POST', '/api/station/updates/check'); await loadSystemInfo(); }
+    catch (err) { if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; } }
+  };
+  if ($('#stUpdApplyBtn')) $('#stUpdApplyBtn').onclick = async () => {
+    const m = $('#stUpdMsg'); if (m) m.textContent = 'Applying update…';
+    try {
+      const r = await api('POST', '/api/station/updates/apply', {});
+      await loadSystemInfo();
+      const m2 = $('#stUpdMsg');
+      if (m2) { m2.textContent = (r.update_state || {}).message || 'Update triggered.'; m2.style.color = 'var(--ok)'; }
+    } catch (err) { if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; } }
+  };
 }
 async function loadDiagnostics() {
   const box = $('#diagbox'); if (!box) return;

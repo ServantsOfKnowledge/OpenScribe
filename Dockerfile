@@ -31,12 +31,17 @@ COPY openscribe.example.json ./
 
 RUN mkdir -p /app/data /app/scribe_books
 
+ARG BUILD_SHA=""
+ARG BUILD_DATE=""
+
 EXPOSE 8001 8443
 ENV OPENSCRIBE_DATA=/app/data \
     OPENSCRIBE_LOCAL_BOOKS=/app/scribe_books \
     OPENSCRIBE_HOST=0.0.0.0 \
     OPENSCRIBE_PORT=8001 \
     OPENSCRIBE_HTTPS_PORT=8443 \
+    OPENSCRIBE_BUILD_SHA=${BUILD_SHA} \
+    OPENSCRIBE_BUILD_DATE=${BUILD_DATE} \
     PYTHONUNBUFFERED=1
 
 CMD ["python", "-m", "openscribe"]

@@ -1719,6 +1719,102 @@ def test_persistent_gphoto2_shell_and_o1_undo_and_cached_raw_info(tmp_path, monk
     assert cached_item["leaves"][0]["raw_bytes"] > 0
 
 
+def test_station_auto_updater_and_portal_fleet_sync(tmp_path, monkeypatch):
+    from openscribe import updater
+
+    client = signed_in_client(tmp_path)
+    svc = client.app.state.station
+
+    # 1. GET /api/station/updates exposes build metadata & auto_update toggle
+    st = client.get("/api/station/updates")
+    assert st.status_code == 200
+    body = st.json()
+    assert "build" in body and "update_state" in body
+    assert body["auto_update"] is False
+
+    # 2. Check remote release endpoint
+    monkeypatch.setattr(
+        updater,
+        "check_remote_release",
+        lambda repo_dir, build, data_dir=None, token="": {
+            "state": "update_available",
+            "latest_commit": "beef999",
+            "update_available": True,
+            "message": "Update available: beef999",
+        },
+    )
+    chk = client.post("/api/station/updates/check")
+    assert chk.status_code == 200
+    assert chk.json()["update_state"]["update_available"] is True
+
+    # 3. Docker/no-git apply_update queues update-request.json for host watcher
+    fake_pkg_repo = tmp_path / "no_git_repo"
+    fake_pkg_repo.mkdir()
+    monkeypatch.setattr(updater, "_deploy_mode", lambda repo_dir: "docker")
+    res = updater.apply_update(fake_pkg_repo, svc.root, trigger="portal", target_commit="beef999")
+    assert res["ok"] is True
+    assert res["queued_for_host"] is True
+    req_file = svc.root / "update-request.json"
+    assert req_file.exists()
+    assert json.loads(req_file.read_text())["target_commit"] == "beef999"
+
+    # 4. PortalLink.sync_now executes explicit "self_update" command & auto_update target_release
+    req_file.unlink(missing_ok=True)
+    updater.save_update_state(svc.root, {})
+    applied = []
+    monkeypatch.setattr(
+        updater,
+        "apply_update",
+        lambda repo_dir, data_dir, **kw: applied.append(kw) or {"ok": True, "mode": "git", "update_state": {"message": "Updated"}},
+    )
+    svc.portal.state = {"url": "http://portal.test", "token": "tok", "station_id": 1, "station_name": "s1"}
+
+    def_set = svc.s.book_defaults["collection_set"]
+    csets = [{"name": def_set, "collections": [def_set], "contributor": "SoK", "sponsor": "No Sponsor"}]
+
+    # Case A: auto_update=False -> target_release alone does not trigger, explicit self_update command does
+    def fake_post_cmd(path, body, token=None):
+        return {
+            "station": {"id": 1, "name": "s1", "center": "sok", "center_name": "SoK"},
+            "settings": {"auto_update": False},
+            "collection_sets": csets,
+            "agents": [],
+            "acks": {"events_through": 0, "books_through": 0},
+            "commands": [{"command": "self_update", "target_commit": "feed111"}],
+            "target_release": {"commit": "feed111", "full_commit": "feed111"},
+        }
+
+    monkeypatch.setattr(svc.portal, "_post", fake_post_cmd)
+    out = svc.portal.sync_now()
+    assert out["enrolled"] is True
+    assert any(c.get("trigger") == "portal" and c.get("target_commit") == "feed111" for c in applied)
+
+    # Case B: auto_update=True -> differing target_release triggers automatic update even without command
+    applied.clear()
+    monkeypatch.setattr(
+        updater,
+        "current_build_info",
+        lambda repo_dir, data_dir, **kw: {"commit": "old0000", "full_commit": "old0000", "deploy_mode": "git"},
+    )
+    monkeypatch.setattr(
+        svc.portal,
+        "_post",
+        lambda path, body, token=None: {
+            "station": {"id": 1, "name": "s1", "center": "sok", "center_name": "SoK"},
+            "settings": {"auto_update": True},
+            "collection_sets": csets,
+            "agents": [],
+            "acks": {"events_through": 0, "books_through": 0},
+            "commands": [],
+            "target_release": {"commit": "new9999", "full_commit": "new9999"},
+        },
+    )
+    svc.portal.sync_now()
+    assert svc.s.auto_update is True
+    assert any(c.get("trigger") == "auto" and c.get("requested_by") == "portal-auto" and c.get("target_commit") == "new9999" for c in applied)
+
+
+
 
 
 
