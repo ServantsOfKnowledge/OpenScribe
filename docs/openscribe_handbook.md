@@ -373,9 +373,12 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 ![Capture Workspace](../openscribe/static/assets/handbook/03-capture-view.png)
 *Figure 5: Live Capture workspace with Left Color Card + Right Cover, dual cm/in rulers, 24-patch reference bar, `0% DPI loss · 360 PPI` Crop Activity indicator, quick Title/Tech/Index tags, and floating bottom-right lighting check alert.*
 
-3. **Mark Title (`3`), Technical (`4`) & Index (`5`) Pages -> Automatic OCR & ISBN Confirmation**:
+3. **Mark Title (`3`), Technical (`4`) & Index (`5`) Pages -> Technical Page Review, Metadata & Rights Decision**:
    - Press **`3`** (`Title`), **`4`** (`Technical`), or **`5`** (`Index`) or click the **`Title` / `Tech` / `Index`** quick-tag pills as you capture those key front/back-matter pages.
-   - OpenScribe automatically extracts bibliographic candidates via Tesseract OCR and queries **Open Library** & **Google Books** for any valid ISBN, prompting **`Review & confirm`** (`M`). Review OCR text, adjust fields if needed, and click **Confirm & Update Book** (never overwrites silently).
+   - OpenScribe automatically extracts bibliographic candidates via Tesseract OCR and queries **Open Library** & **Google Books** for any valid ISBN, prompting **Review Technical Page · Metadata · Publishing Rights** (`M`):
+     - **Step 1 — Technical Page Review First**: inspect scanned Technical leaf thumbnails & OCR notice text side by side (`©`, publisher, year, permission notice).
+     - **Step 2 — Metadata Confirmation**: review OCR vs external ISBN catalog fields and click **Confirm & Save** (never overwrites silently).
+     - **Step 3 — Copyright & Publishing Status**: choose **Public Domain**, **Permission to Publish**, **In Copyright**, or **Not Sure**. Whenever **In Copyright** or **Not Sure** is selected (or when no Technical determination exists where restricted), OpenScribe automatically sets **`noindex` + `printdisabled`** (`<noindex>true</noindex>`, `<collection>printdisabled</collection>`, `<access-restricted-item>true</access-restricted-item>`) in `_meta.xml`.
 
 ![Confirm Extracted Book Metadata](../openscribe/static/assets/handbook/04-metadata-confirm.png)
 *Figure 6: Confirm Extracted Book Metadata modal reconciling local Title/Technical OCR with Open Library & Google Books ISBN lookups and one-click alternative selection.*

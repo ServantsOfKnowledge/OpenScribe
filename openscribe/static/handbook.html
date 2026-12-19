@@ -396,7 +396,7 @@ python -m openscribe install-desktop</pre>
         <img src="/assets/handbook/03-capture-view.png" alt="OpenScribe Live Capture Workspace">
         <figcaption><b>Figure 5:</b> Capture view with Left Color Card + Right Cover, 1:1 crop telemetry strip, quick Title/Tech/Index tags, and bottom-right exposure balance alert.</figcaption>
       </figure>
-      <p><b>Title (`3`), Technical (`4`) &amp; Index (`5`) Metadata Extraction:</b> Tagging Title or Technical pages triggers local Tesseract OCR and Open Library / Google Books ISBN lookup, opening <b>Confirm Extracted Book Metadata</b> (<code>M</code>).</p>
+      <p><b>Title (<code>3</code>), Technical (<code>4</code>) &amp; Index (<code>5</code>) — Review, Metadata &amp; Publishing Rights:</b> Tagging Title or Technical pages triggers local Tesseract OCR, Open Library / Google Books ISBN lookup, and a guided 3-step prompt (<code>M</code>): <b>1. Review Technical Page first</b> (colophon/copyright OCR), <b>2. Confirm Metadata</b>, and <b>3. Choose Publishing Rights</b> (<b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b>). Choosing <b>In Copyright</b> or <b>Not Sure</b> automatically marks <code>noindex</code> and <code>printdisabled</code> in <code>_meta.xml</code>.</p>
       <figure class="shot">
         <img src="/assets/handbook/04-metadata-confirm.png" alt="Confirm Extracted Book Metadata Dialog">
         <figcaption><b>Figure 6:</b> Staff metadata confirmation modal comparing OCR extractions against Open Library &amp; Google Books catalog records before saving.</figcaption>

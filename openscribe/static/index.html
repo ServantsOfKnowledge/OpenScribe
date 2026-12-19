@@ -325,6 +325,16 @@ table.pages td select{padding:4px 7px;font-size:13px}
 .meta-tbl th{font-size:11.5px;text-transform:uppercase;letter-spacing:.03em;color:var(--text)}
 .meta-alt{display:inline-block;margin:3px 4px 0 0;padding:1px 6px;border:1px solid var(--line2);border-radius:4px;font-size:11px;background:var(--soft);cursor:pointer}
 .meta-alt:hover{border-color:var(--ink)}
+.tech-review{display:flex;gap:12px;align-items:flex-start;padding:10px;background:#fafaf7;border:1px solid var(--line2);border-radius:8px;margin-bottom:10px}
+.tech-thumbs{display:flex;gap:8px;flex:0 0 auto}
+.tech-thumb{padding:3px;border:1px solid var(--line2);border-radius:6px;background:#fff;cursor:pointer;text-align:center}
+.tech-thumb img{display:block;width:68px;height:90px;object-fit:contain;border-radius:4px}
+.rights-box{padding:10px 12px;border:1px solid var(--line2);border-radius:8px;background:#fbfbfa;margin-top:10px}
+.rights-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.rights-opt{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line2);border-radius:8px;background:#fff;cursor:pointer;font-size:12.5px}
+.rights-opt:hover{border-color:var(--ink)}
+.rights-opt.pick{border-color:var(--ink);background:var(--mark)}
+.rights-opt input{margin-top:2px}
 dl.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:10px 0 0;font-size:14px}
 dl.facts dt{color:var(--text)}
 dl.facts dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
@@ -820,12 +830,18 @@ function watchJp2() {
 }
 function notifyPendingMetadata() {
   const ms = item && item.metadata_suggestion;
-  if (!ms || ms.status !== 'pending' || !ms.signature || ms.signature === lastMetaNotifiedSig) return;
-  const changed = Object.values(ms.proposals || {}).filter(p => p.different).length;
-  if (!changed) return;
+  const er = item && item.effective_rights;
+  const hasTech = item && item.leaves.some(x => x.page_type === 'Technical');
+  const changed = ms ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
+  const needRights = !!(er && !er.decided && (hasTech || (ms && ms.status && ms.status !== 'dismissed')));
+  if (!ms || (ms.status !== 'pending' && !needRights) || !ms.signature || ms.signature === lastMetaNotifiedSig) return;
+  if (!changed && !needRights) return;
   lastMetaNotifiedSig = ms.signature;
   const isbnTxt = ms.chosen_isbn ? ` · ISBN ${ms.chosen_isbn}` : '';
-  say(`Book metadata extracted from Title/Technical pages (${changed} update${changed === 1 ? '' : 's'}${isbnTxt})`, false, {
+  const msg = needRights
+    ? `Technical/Metadata ready${isbnTxt} — Review & choose Copyright / Public Domain / Permission`
+    : `Book metadata extracted from Title/Technical pages (${changed} update${changed === 1 ? '' : 's'}${isbnTxt})`;
+  say(msg, false, {
     label: 'Review & confirm',
     onClick: () => openMetadataConfirmModal(),
   });
@@ -1021,14 +1037,17 @@ function bookAttentionStrip() {
   const smap = spreadMap();
   const flagged = item.leaves.filter(x => leafIssues(x).length > 0);
   const ms = item.metadata_suggestion || {};
+  const er = item.effective_rights || {};
   const pendCount = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
+  const hasTech = item.leaves.some(x => x.page_type === 'Technical');
+  const needRights = !er.decided && (hasTech || pendCount > 0 || (ms.proposals && Object.keys(ms.proposals).length > 0));
   let metaHtml = '';
   if (item.metadata_extracting) {
     metaHtml = `<div class="meta-strip"><span>Running OCR &amp; ISBN lookup on Title / Technical pages…</span></div>`;
-  } else if (pendCount > 0 && reviewing()) {
+  } else if ((pendCount > 0 || needRights) && reviewing()) {
     metaHtml = `<div class="meta-strip">
-      <b>Metadata extracted (${pendCount} update${pendCount === 1 ? '' : 's'}${ms.chosen_isbn ? ` · ISBN ${esc(ms.chosen_isbn)}` : ''}):</b>
-      <button type="button" class="primary sm" id="reviewMetaBtn">Review &amp; confirm</button>
+      <b>${needRights ? 'Technical review &amp; Copyright decision needed' : `Metadata extracted (${pendCount} update${pendCount === 1 ? '' : 's'})`}${ms.chosen_isbn ? ` · ISBN ${esc(ms.chosen_isbn)}` : ''}:</b>
+      <button type="button" class="primary sm" id="reviewMetaBtn">${needRights ? 'Review Technical &amp; Set Rights' : 'Review &amp; confirm'}</button>
       <button type="button" class="sm" id="dismissMetaBtn">Dismiss</button>
     </div>`;
   }
@@ -1304,26 +1323,37 @@ function detailsTab() {
       <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
       <div class="two">${f('volume', 'Volume')}<label class="f">ISBN or ISSN<div style="display:flex;gap:6px"><input name="isbn" value="${esc(item.isbn)}" ${can ? '' : 'disabled'} style="flex:1">${can ? `<button type="button" class="sm" id="pullIsbnBtn" ${busy ? 'disabled' : ''} title="Pull book metadata from Open Library &amp; Google Books using this ISBN">Pull ISBN</button>` : ''}</div></label></div>
       <div class="two">${me.role === 'admin' ? f('operator', 'Operator') : `<label class="f">Operator<input value="${esc(item.operator)}" disabled><span class="hint">Set to the agent who created the book</span></label>`}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
+      <div class="two">
+        <label class="f">Copyright / Publishing Rights<select name="rights_status" ${can ? '' : 'disabled'}>
+          <option value="" ${!item.rights_status ? 'selected' : ''}>Not reviewed (uses collection set)</option>
+          <option value="public_domain" ${item.rights_status === 'public_domain' ? 'selected' : ''}>Public Domain (Open)</option>
+          <option value="permission" ${item.rights_status === 'permission' ? 'selected' : ''}>Permission to Publish (Open)</option>
+          <option value="in_copyright" ${item.rights_status === 'in_copyright' ? 'selected' : ''}>In Copyright (noindex &amp; printdisabled)</option>
+          <option value="unsure" ${item.rights_status === 'unsure' ? 'selected' : ''}>Not Sure (marks noindex &amp; printdisabled)</option>
+        </select></label>
+        ${f('rights_note', 'Rights / permission note')}
+      </div>
       <label class="f">Notes<textarea name="notes" rows="3" ${can ? '' : 'disabled'}>${esc(item.notes)}</textarea></label>
       ${can ? '<div><button class="primary" type="submit">Save book details<kbd>⌘S</kbd></button></div>' : ''}
     </form>
     <aside>
-      <div class="panel" style="margin-bottom:14px"><h3>Title, Technical &amp; Index Metadata</h3>
+      <div class="panel" style="margin-bottom:14px"><h3>Publishing Rights &amp; Metadata</h3>
         ${(() => {
           const titleLeaves = item.leaves.filter(x => x.page_type === 'Title').map(x => `L${x.leaf_number}`);
           const techLeaves = item.leaves.filter(x => x.page_type === 'Technical').map(x => `L${x.leaf_number}`);
           const idxLeaves = item.leaves.filter(x => x.page_type === 'Index').map(x => `L${x.leaf_number}`);
           const ms = item.metadata_suggestion || {};
+          const er = item.effective_rights || {};
           const pend = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
           return `<dl class="facts">
-            <dt>Title page</dt><dd>${titleLeaves.length ? esc(titleLeaves.join(', ')) : '<span class="muted">Not marked</span>'}</dd>
-            <dt>Technical page</dt><dd>${techLeaves.length ? esc(techLeaves.join(', ')) : '<span class="muted">Not marked</span>'}</dd>
-            <dt>Index page(s)</dt><dd>${idxLeaves.length ? esc(idxLeaves.join(', ')) : '<span class="muted">None marked</span>'}</dd>
-            <dt>Status</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : ms.status === 'dismissed' ? '<span class="small muted">Dismissed</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
+            <dt>Rights status</dt><dd><span class="qa-pill ${er.decided ? (er.noindex || er.printdisabled ? 'warn' : 'ok') : ''}">${esc(er.label || 'Not reviewed')}</span></dd>
+            <dt>Archive flags</dt><dd>${er.noindex ? '<code>noindex</code>' : '<span class="muted">indexed</span>'} · ${er.printdisabled ? '<code>printdisabled</code>' : '<span class="muted">open access</span>'}</dd>
+            <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
+            <dt>Metadata</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
           </dl>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
-            ${pend && can ? '<button type="button" class="sm" id="reviewMetaBtn">Review &amp; confirm</button>' : ''}
+            ${can ? `<button type="button" class="sm" id="reviewRightsBtn">${pend ? 'Review &amp; Confirm' : 'Review Technical &amp; Rights'}</button>` : ''}
           </div>`;
         })()}
       </div>
@@ -1512,6 +1542,7 @@ function bindBook() {
   bind('reopen', () => { if (item.state !== 'packaging_completed' || confirm('Reopen capture? The package built for this book will be discarded and built again later.')) run('reopen', 'reopen', 'Reopening'); });
   bind('package', () => handlePackageTrigger());
   bind('reviewMetaBtn', () => openMetadataConfirmModal());
+  bind('reviewRightsBtn', () => openMetadataConfirmModal());
   bind('dismissMetaBtn', async () => {
     try { item = await api('POST', `${base()}/confirm-metadata`, {dismiss: true}); render(); say('Metadata suggestion dismissed.'); }
     catch (err) { say(err.message, true); }
@@ -2077,23 +2108,50 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
   const idxList = (item.index_leaves || ms.index_leaves || []).map(n => `L${n}`);
   const extPills = Object.values(ext).map(s => `<span class="qa-pill ${s.status === 'found' ? 'ok' : s.status === 'error' ? 'warn' : ''}">${esc(s.label)}: ${esc(s.status === 'found' ? 'Found ✓' : s.status === 'error' ? 'Offline/Error' : 'Not found')}</span>`).join(' ');
 
+  const techLeaves = item.leaves.filter(x => x.page_type === 'Technical');
+  const titleLeaves = item.leaves.filter(x => x.page_type === 'Title');
+  const previewLeaves = techLeaves.length ? [...techLeaves, ...titleLeaves.slice(0, 1)] : titleLeaves.slice(0, 2);
+  const hint = ms.rights_hint || {};
+  const curRights = item.rights_status || hint.suggested_status || 'unsure';
+  const rightsChoices = [
+    ['public_domain', 'Public Domain', 'Out of copyright / open PD notice — publishes openly (no restrictions).'],
+    ['permission', 'Permission Granted', 'Author/publisher/CC permission on file — publishes openly.'],
+    ['in_copyright', 'In Copyright', 'Copyrighted volume — automatically marks noindex & printdisabled.'],
+    ['unsure', 'Not Sure (Safe Default)', 'Uncertain copyright status — automatically marks noindex & printdisabled.'],
+  ];
+  const flagsHtml = val => (val === 'in_copyright' || val === 'unsure')
+    ? '<span class="qa-pill warn">Will mark: <code>noindex</code> + <code>printdisabled</code></span>'
+    : '<span class="qa-pill ok">Will publish openly (no <code>noindex</code> / <code>printdisabled</code>)</span>';
+
   const el = document.createElement('div');
   el.className = 'modal-back';
-  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Confirm Book Metadata" style="max-width:760px">
-    <div class="modal-head"><h2>${beforePackage ? 'Confirm Book Metadata Before Packaging' : 'Confirm Extracted Book Metadata'}</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Technical Page Review, Metadata &amp; Copyright Confirmation" style="max-width:820px;max-height:92vh;overflow:auto">
+    <div class="modal-head"><h2>${beforePackage ? 'Review Technical Page, Metadata &amp; Rights Before Packaging' : '1. Technical Page Review · 2. Metadata · 3. Publishing Rights'}</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <p class="small" style="margin:0 0 8px">
       ${srcList.length ? `<b>OCR pages:</b> ${esc(srcList.join(', '))}` : '<b>No Title/Technical pages marked</b>'}
       ${idxList.length ? ` · <b>Index:</b> ${esc(idxList.join(', '))}` : ''}
       ${ms.ocr_engines && ms.ocr_engines.includes('unavailable') ? ' · <span style="color:var(--bad)">Tesseract unavailable for OCR</span>' : ''}
     </p>
+
+    <div class="tech-review">
+      ${previewLeaves.length ? `<div class="tech-thumbs">${previewLeaves.map(pl => `<button type="button" class="tech-thumb" data-fv-tech="${pl.leaf_number}" title="Click to inspect Leaf ${pl.leaf_number} (${esc(pl.page_type)}) full size"><img src="${smallUrl(pl)}" alt=""><span class="small num">${esc(pl.page_type)} L${pl.leaf_number}</span></button>`).join('')}</div>` : ''}
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;font-weight:600;color:var(--ink)">Step 1 · Review Technical / Copyright Page First</div>
+        <p class="small" style="margin:3px 0 6px">${hint.reason ? esc(hint.reason) : (techLeaves.length ? 'Inspect the Technical (copyright verso) image and extracted notices below before confirming.' : 'Mark the copyright verso page as Technical (4) to review notices and publication year.')}</p>
+        ${(hint.evidence || []).length ? `<div class="small" style="background:#fff;border:1px solid var(--line);border-radius:6px;padding:5px 8px">${hint.evidence.map(e => `<div class="num">${esc(e)}</div>`).join('')}</div>` : ''}
+        ${(ms.ocr_pages || []).some(op => op.text) ? `<details class="more" style="margin-top:6px"><summary class="small">Read full OCR text from Technical &amp; Title pages</summary>${ms.ocr_pages.filter(op => op.text).map(op => `<div style="margin-bottom:6px"><div class="small"><b>Leaf ${op.leaf_number} (${esc(op.page_type)})</b></div><pre class="small" style="margin:3px 0;padding:6px;background:var(--soft);border-radius:6px;white-space:pre-wrap;max-height:110px;overflow:auto">${esc(op.text)}</pre></div>`).join('')}</details>` : ''}
+      </div>
+    </div>
+
     <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px;padding:8px 10px;background:var(--soft);border-radius:8px">
       <label class="f" style="flex:1;min-width:190px">ISBN for external catalog lookup<input id="metaIsbnInput" value="${esc(ms.chosen_isbn || item.isbn || '')}" placeholder="9780140328721"></label>
       <button type="button" class="sm ico" id="metaRetryIsbn">${ico('refresh')}<span>Pull Open Library &amp; Google Books</span></button>
       <div style="width:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${extPills || '<span class="small muted">Enter or OCR an ISBN to pull bibliographic records from Open Library &amp; Google Books.</span>'}</div>
     </div>
-    ${rows.length ? `<div style="max-height:46vh;overflow:auto">
+
+    ${rows.length ? `<div style="max-height:30vh;overflow:auto">
       <table class="meta-tbl">
-        <thead><tr><th style="width:28px"><input type="checkbox" id="metaChkAll" title="Select all" ${rows.some(r => r.recommended) ? 'checked' : ''}></th><th>Field</th><th>Current</th><th>Extracted / External (editable)</th></tr></thead>
+        <thead><tr><th style="width:28px"><input type="checkbox" id="metaChkAll" title="Select all" ${rows.some(r => r.recommended) ? 'checked' : ''}></th><th>Step 2 · Field</th><th>Current</th><th>Extracted / External (editable)</th></tr></thead>
         <tbody>${rows.map(p => `<tr data-mf="${esc(p.field)}">
           <td><input type="checkbox" class="meta-chk" data-mchk="${esc(p.field)}" ${p.recommended ? 'checked' : ''}></td>
           <td><b>${esc(p.label)}</b><div class="small muted">${esc(p.source || '')}</div></td>
@@ -2104,22 +2162,42 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
           </td>
         </tr>`).join('')}</tbody>
       </table>
-    </div>` : `<p class="notice warn" style="margin:6px 0">No bibliographic fields were extracted yet. Mark clear <b>Title</b> / <b>Technical</b> pages or enter an ISBN above and pull from external sources.</p>`}
-    ${(ms.ocr_pages || []).some(op => op.text) ? `<details class="more" style="margin-top:8px"><summary class="small">Inspect OCR text from Title &amp; Technical pages</summary>${ms.ocr_pages.filter(op => op.text).map(op => `<div style="margin-bottom:8px"><div class="small"><b>Leaf ${op.leaf_number} (${esc(op.page_type)})</b></div><pre class="small" style="margin:4px 0;padding:8px;background:var(--soft);border-radius:6px;white-space:pre-wrap;max-height:130px;overflow:auto">${esc(op.text)}</pre></div>`).join('')}</details>` : ''}
+    </div>` : `<p class="notice warn" style="margin:6px 0">No new bibliographic field updates detected yet. You can still confirm the publishing rights decision below.</p>`}
+
+    <div class="rights-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:13.5px;color:var(--ink)">Step 3 · Copyright &amp; Publishing Status (Operator Confirmation)</strong>
+        <span id="metaRightsFlags">${flagsHtml(curRights)}</span>
+      </div>
+      <div class="rights-grid">
+        ${rightsChoices.map(([val, lbl, desc]) => `<label class="rights-opt ${curRights === val ? 'pick' : ''}">
+          <input type="radio" name="mrights" value="${val}" ${curRights === val ? 'checked' : ''}>
+          <span><b>${esc(lbl)}</b><div class="small muted">${esc(desc)}</div></span>
+        </label>`).join('')}
+      </div>
+      <label class="f" style="margin-top:4px">Permission / copyright note (optional)<input id="metaRightsNote" value="${esc(item.rights_note || '')}" placeholder="e.g. Pre-1928 Public Domain, CC-BY 4.0, or Publisher permission letter #42"></label>
+    </div>
+
     <div id="metaMsg" class="msg" role="status" style="margin-top:8px"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px">
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:10px">
       <button type="button" id="m-cancel">Cancel</button>
       ${beforePackage
         ? `<button type="button" id="metaSkipPkgBtn">Skip &amp; Package As-Is</button>
-           <button type="button" class="primary ico" id="metaConfirmBtn">${ico('check')}<span>Confirm Metadata &amp; Package</span></button>`
+           <button type="button" class="primary ico" id="metaConfirmBtn">${ico('check')}<span>Confirm Metadata, Rights &amp; Package</span></button>`
         : `<button type="button" id="metaDismissBtn">Dismiss</button>
-           <button type="button" class="primary ico" id="metaConfirmBtn" ${rows.length ? '' : 'disabled'}>${ico('check')}<span>Confirm &amp; Update Book</span></button>`}
+           <button type="button" class="primary ico" id="metaConfirmBtn">${ico('check')}<span>Confirm &amp; Update Book</span></button>`}
     </div>
   </div>`;
   document.body.appendChild(el); modalEl = el;
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+
+  $$('[data-fv-tech]', el).forEach(b => b.onclick = () => { closeModal(); openFullView(+b.dataset.fvTech); });
+  $$('input[name="mrights"]', el).forEach(r => r.onchange = () => {
+    $$('.rights-opt', el).forEach(lbl => lbl.classList.toggle('pick', $('input', lbl).checked));
+    $('#metaRightsFlags', el).innerHTML = flagsHtml(r.value);
+  });
 
   const chkAll = $('#metaChkAll', el);
   if (chkAll) chkAll.onchange = () => $$('.meta-chk', el).forEach(c => { c.checked = chkAll.checked; });
@@ -2173,17 +2251,27 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
       const val = ($(`.meta-val[data-mval="${c.dataset.mchk}"]`, el)?.value || '').trim();
       if (val) chosen[c.dataset.mchk] = val;
     });
-    if (!Object.keys(chosen).length) {
+    const pickedRights = $('input[name="mrights"]:checked', el)?.value || '';
+    const rightsNote = ($('#metaRightsNote', el)?.value || '').trim();
+    if (!Object.keys(chosen).length && !pickedRights) {
       const m = $('#metaMsg', el);
-      if (m) { m.textContent = beforePackage ? 'Check at least one field to update, or click Skip & Package As-Is.' : 'Check at least one field to update.'; m.className = 'msg err'; }
+      if (m) { m.textContent = 'Select a Copyright/Publishing option or metadata field to confirm.'; m.className = 'msg err'; }
       return;
     }
+    const restrict = (pickedRights === 'in_copyright' || pickedRights === 'unsure');
     const btn = $('#metaConfirmBtn', el); btn.disabled = true;
     try {
-      item = await api('POST', `${base()}/confirm-metadata`, {fields: chosen});
+      item = await api('POST', `${base()}/confirm-metadata`, {
+        fields: chosen,
+        rights_status: pickedRights || null,
+        rights_noindex: pickedRights ? restrict : null,
+        rights_printdisabled: pickedRights ? restrict : null,
+        rights_note: rightsNote,
+      });
       lastMetaNotifiedSig = (item.metadata_suggestion && item.metadata_suggestion.signature) || '';
       closeModal();
-      say(`Confirmed book metadata (${Object.keys(chosen).join(', ')}).`);
+      const rightsSummary = pickedRights ? ` · Rights: ${item.effective_rights?.label || pickedRights}` : '';
+      say(`Confirmed book metadata${rightsSummary}.`);
       render();
       onAfterConfirm?.();
     } catch (err) {
@@ -2196,14 +2284,16 @@ async function handlePackageTrigger() {
   if (!item || busy) return;
   const doPkg = () => run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)');
   const ms = item.metadata_suggestion || {};
+  const er = item.effective_rights || {};
   const hasTT = item.leaves.some(x => x.page_type === 'Title' || x.page_type === 'Technical');
-  const shouldCheck = ms.status === 'pending' || item.metadata_needs_extract
+  const needRights = !er.decided && (hasTT || Object.keys(ms.proposals || {}).length > 0);
+  const shouldCheck = ms.status === 'pending' || item.metadata_needs_extract || needRights
     || (!hasTT && item.isbn && (!item.creator || !item.publisher || !item.date) && ms.status !== 'confirmed' && ms.status !== 'dismissed');
   if (!shouldCheck) return doPkg();
-  if (ms.status === 'pending' && !item.metadata_needs_extract) {
+  if ((ms.status === 'pending' || needRights) && !item.metadata_needs_extract) {
     return openMetadataConfirmModal({beforePackage: true, onAfterConfirm: doPkg, onSkipPackage: doPkg});
   }
-  busy = true; say('Extracting Title/Technical & ISBN metadata before packaging…'); render();
+  busy = true; say('Reviewing Technical page, metadata & ISBN before packaging…'); render();
   try {
     const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true});
     item = res.item;
@@ -2211,7 +2301,7 @@ async function handlePackageTrigger() {
     render();
     const pend = item.metadata_suggestion && item.metadata_suggestion.status === 'pending'
       && Object.values(item.metadata_suggestion.proposals || {}).some(p => p.different);
-    if (pend) {
+    if (pend || !(item.effective_rights && item.effective_rights.decided)) {
       return openMetadataConfirmModal({beforePackage: true, onAfterConfirm: doPkg, onSkipPackage: doPkg});
     }
     doPkg();

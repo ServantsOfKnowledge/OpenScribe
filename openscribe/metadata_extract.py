@@ -478,6 +478,67 @@ def suggestion_signature(leaves: list[dict], isbn: str = "") -> str:
     return hashlib.sha1(payload.encode()).hexdigest()[:16]
 
 
+def infer_rights_hint(pages: list[dict], parsed_fields: dict, ext_fields: dict | None = None) -> dict:
+    """Inspect Technical/Title OCR text and dates to suggest Public Domain, Permission, In Copyright, or Not Sure."""
+    tech_text = "\n".join(p.get("text", "") for p in pages if p.get("page_type") == "Technical").strip()
+    all_text = tech_text or "\n".join(p.get("text", "") for p in pages).strip()
+    ext_fields = ext_fields or {}
+    date_str = str((ext_fields.get("date") or parsed_fields.get("date") or {}).get("value") or "").strip()
+    yr_m = re.search(r"(1[4-9]\d{2}|20\d{2})", date_str)
+    year = int(yr_m.group(1)) if yr_m else None
+
+    evidence: list[str] = []
+    for line in (all_text or "").splitlines():
+        clean_ln = re.sub(r"\s+", " ", line).strip()
+        if clean_ln and re.search(r"(?i)(copyright|©|\(c\)|all rights|public domain|creative commons|cc[- ]by|cc0|permission|open access|published|isbn)", clean_ln):
+            evidence.append(clean_ln[:140])
+            if len(evidence) >= 4:
+                break
+
+    if re.search(r"(?i)\b(creative\s+commons|cc[- ]?by\b|open\s+access|permission\s+(?:is\s+)?granted|reproduced\s+(?:by|with)\s+permission)\b", all_text):
+        return {
+            "suggested_status": "permission",
+            "reason": "Technical page contains Creative Commons / open-permission wording — verify permission scope.",
+            "year": year,
+            "evidence": evidence,
+        }
+    if re.search(r"(?i)\b(public\s+domain|not\s+in\s+copyright|no\s+copyright|out\s+of\s+copyright|cc0)\b", all_text):
+        return {
+            "suggested_status": "public_domain",
+            "reason": "Technical page explicitly indicates Public Domain / no copyright restriction.",
+            "year": year,
+            "evidence": evidence,
+        }
+    if year is not None and year <= 1928:
+        return {
+            "suggested_status": "public_domain",
+            "reason": f"Publication date {year} is historical (>95 years old) — verify Public Domain rules for jurisdiction.",
+            "year": year,
+            "evidence": evidence,
+        }
+    if re.search(r"(?i)(©|\(c\)|copyright\b|all\s+rights\s+reserved|no\s+part\s+of\s+this\s+(?:book|publication)\s+may\s+be\s+reproduced)", all_text):
+        yr_lbl = f" ({year})" if year else ""
+        return {
+            "suggested_status": "in_copyright",
+            "reason": f"Technical page includes copyright notice{yr_lbl} — choose In Copyright (noindex & printdisabled) unless you hold publishing permission.",
+            "year": year,
+            "evidence": evidence,
+        }
+    if year is not None and year >= 1966:
+        return {
+            "suggested_status": "in_copyright",
+            "reason": f"Recent publication date ({year}) without explicit release — treat as In Copyright or Not Sure (noindex & printdisabled).",
+            "year": year,
+            "evidence": evidence,
+        }
+    return {
+        "suggested_status": "unsure",
+        "reason": "No conclusive copyright or permission notice detected — if unsure, select Not Sure to mark noindex & printdisabled.",
+        "year": year,
+        "evidence": evidence,
+    }
+
+
 def build_metadata_suggestion(
     *,
     item: dict,
@@ -569,16 +630,20 @@ def build_metadata_suggestion(
 
     has_changes = any(p["different"] for p in proposals.values())
     index_leaves = [l["leaf_number"] for l in leaves if l.get("page_type") == "Index"]
+    technical_leaves = [l["leaf_number"] for l in leaves if l.get("page_type") == "Technical"]
+    rights_hint = infer_rights_hint(ocr_pages, parsed["fields"], ext.get("fields"))
     return {
         "status": "pending" if has_changes else ("up_to_date" if proposals else "no_data"),
         "signature": suggestion_signature(leaves, chosen_isbn),
         "extracted_at": round(time.time(), 2),
         "ocr_engines": sorted(engines),
         "source_leaves": [{"leaf_number": l["leaf_number"], "page_type": l["page_type"]} for l in target_leaves],
+        "technical_leaves": technical_leaves,
         "index_leaves": index_leaves,
         "isbns": ocr_isbns,
         "chosen_isbn": ext.get("isbn") or chosen_isbn,
         "external_sources": ext.get("sources") or {},
         "proposals": proposals,
+        "rights_hint": rights_hint,
         "ocr_pages": parsed["ocr_pages"],
     }

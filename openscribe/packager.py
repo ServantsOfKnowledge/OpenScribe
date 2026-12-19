@@ -117,9 +117,30 @@ def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: s
     def add(tag: str, value: str) -> None:
         ET.SubElement(root, tag).text = value
 
+    r_status = str(item.get("rights_status") or "").strip()
+    r_note = str(item.get("rights_note") or "").strip()
+    collections = list(cset["collections"])
+    use_noindex = bool(cset.get("never_index"))
+    if r_status in ("in_copyright", "unsure"):
+        use_noindex = True
+        if "printdisabled" not in collections:
+            collections = ["printdisabled", *collections]
+    elif r_status in ("public_domain", "permission"):
+        use_noindex = bool(item.get("rights_noindex"))
+        if item.get("rights_printdisabled"):
+            if "printdisabled" not in collections:
+                collections = ["printdisabled", *collections]
+        else:
+            collections = [c for c in collections if c != "printdisabled"]
+    elif item.get("rights_noindex") or item.get("rights_printdisabled"):
+        if item.get("rights_noindex"):
+            use_noindex = True
+        if item.get("rights_printdisabled") and "printdisabled" not in collections:
+            collections = ["printdisabled", *collections]
+
     add("identifier", item["identifier"])
     add("camera", camera)
-    for name in cset["collections"]:
+    for name in collections:
         add("collection", name)
     add("contributor", cset["contributor"])
     if cset.get("sponsor") and cset["sponsor"] != "No Sponsor":
@@ -128,18 +149,26 @@ def build_meta_xml(item: dict, cset: dict, settings, image_count: int, camera: s
         add("creator", item["creator"])
     add("language", item["language"])
     add("mediatype", "texts")
-    if cset.get("never_index"):
+    if use_noindex:
         add("noindex", "true")
     for tag in ("publisher", "date", "volume", "isbn"):
         if item.get(tag):
             add(tag, item[tag])
+    if r_status:
+        add("rights_status", r_status)
+        if r_status == "public_domain":
+            add("possible-copyright-status", "NOT_IN_COPYRIGHT")
+        elif r_status == "in_copyright":
+            add("possible-copyright-status", "IN_COPYRIGHT")
+        if r_note:
+            add("rights_note", r_note)
     add("operator", item["operator"])
     add("page-progression", item["page_progression"])
     add("scanner", settings.scanner)
     add("scanningcenter", settings.scanning_center)
     add("title", item["title"])
     add("scribe_software", settings.software)
-    if "printdisabled" in cset["collections"]:
+    if "printdisabled" in collections:
         add("access-restricted-item", "true")
     add("ppi", str(item.get("ppi") or settings.ppi))
     bsize = classify_book_size(

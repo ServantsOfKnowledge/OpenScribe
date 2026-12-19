@@ -32,7 +32,7 @@ from pathlib import Path
 from PIL import Image
 
 from .cameras import CameraRig, MobileCameraHub, build_rig
-from .config import PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, SCAN_MODES, Settings, SettingsError
+from .config import PAGE_PROGRESSIONS, PAGE_TYPES, RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, Settings, SettingsError
 from . import auth, processor
 from .auth import AuthError
 from .diagnostics import StationLogBuffer
@@ -547,7 +547,7 @@ class Station:
                 del self._ocr_jobs[key]
 
     # ---- books -----------------------------------------------------------
-    def _check_book_fields(self, fields: dict) -> dict:
+    def _check_book_fields(self, fields: dict, *, actor: dict | None = None) -> dict:
         clean = {}
         for key, value in fields.items():
             if key not in BOOK_FIELDS:
@@ -559,6 +559,8 @@ class Station:
                     raise WorkflowError("ppi must be a whole number", 422) from None
                 if not 72 <= value <= 1200:
                     raise WorkflowError("ppi must be between 72 and 1200", 422)
+            elif key in ("rights_noindex", "rights_printdisabled"):
+                value = 1 if bool(value) and str(value).lower() not in ("0", "false", "no") else 0
             else:
                 value = str(value or "").strip()
             if key == "title" and not value:
@@ -571,7 +573,15 @@ class Station:
                 value = "Eng"
             if key == "scan_mode" and value and value not in SCAN_MODES:
                 raise WorkflowError(f"scan_mode must be one of {', '.join(SCAN_MODES)}", 422)
+            if key == "rights_status" and value not in RIGHTS_STATUSES:
+                raise WorkflowError(f"rights_status must be one of {', '.join(r or 'unset' for r in RIGHTS_STATUSES)}", 422)
             clean[key] = value
+        if clean.get("rights_status") in ("in_copyright", "unsure"):
+            clean["rights_noindex"] = 1
+            clean["rights_printdisabled"] = 1
+        elif clean.get("rights_status") in ("public_domain", "permission"):
+            clean.setdefault("rights_noindex", 0)
+            clean.setdefault("rights_printdisabled", 0)
         return clean
 
     def create_item(self, *, identifier: str, title: str, actor: dict | None = None, **fields) -> dict:
@@ -617,6 +627,10 @@ class Station:
             raise WorkflowError("Nothing to change", 422)
         self._push_undo(item, "Edit book details")
         self.store.update_item(item["id"], **clean)
+        if "rights_status" in clean and clean["rights_status"]:
+            with self.store.conn() as c:
+                c.execute("UPDATE items SET rights_decided_by = ?, rights_decided_at = ? WHERE id = ?",
+                          (actor["username"] if actor else "", round(time.time(), 2), item["id"]))
         return self.get_item(identifier)
 
     # ---- undo stack per book (bounded last 10 actions) --------------------
@@ -757,8 +771,39 @@ class Station:
         meta_sig = suggestion_signature(leaves, item.get("isbn") or "")
         has_title_tech = any(l["page_type"] in ("Title", "Technical") for l in leaves)
         item["metadata_needs_extract"] = bool(has_title_tech and (not ms or ms.get("signature") != meta_sig))
+        item["technical_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Technical"]
         item["index_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Index"]
+        item["effective_rights"] = self.effective_rights(item)
         return item
+
+    def effective_rights(self, item: dict) -> dict:
+        """Compute resolved copyright/publishing posture and noindex/printdisabled flags for one book."""
+        cset = self.collection_sets.get(item.get("collection_set", ""), {})
+        r_status = str(item.get("rights_status") or "").strip()
+        labels = {
+            "public_domain": "Public Domain",
+            "permission": "Permission Granted",
+            "in_copyright": "In Copyright",
+            "unsure": "Not Sure (noindex & printdisabled)",
+        }
+        if r_status in ("in_copyright", "unsure"):
+            noindex, printdis = True, True
+        elif r_status in ("public_domain", "permission"):
+            noindex = bool(item.get("rights_noindex"))
+            printdis = bool(item.get("rights_printdisabled"))
+        else:
+            noindex = bool(cset.get("never_index")) or bool(item.get("rights_noindex"))
+            printdis = ("printdisabled" in (cset.get("collections") or [])) or bool(item.get("rights_printdisabled"))
+        return {
+            "status": r_status,
+            "label": labels.get(r_status, "Not reviewed yet (uses collection set default)"),
+            "decided": bool(r_status),
+            "noindex": noindex,
+            "printdisabled": printdis,
+            "note": str(item.get("rights_note") or ""),
+            "decided_by": str(item.get("rights_decided_by") or ""),
+            "decided_at": item.get("rights_decided_at"),
+        }
 
     @staticmethod
     def format_book_size(width_mm: float, height_mm: float, source: str = "") -> dict | None:
@@ -2134,6 +2179,8 @@ class Station:
                 ll, rl = left_spread[-1].get("mean_luma", -1), right_spread[-1].get("mean_luma", -1)
                 if ll >= 0 and rl >= 0 and abs(ll - rl) >= 45.0:
                     warnings.append(f"Exposure differs between Left ({ll:.0f}) and Right ({rl:.0f}) pages — check lamps")
+        if any(l["page_type"] == "Technical" for l in leaves) and not str(item.get("rights_status") or "").strip():
+            warnings.append("Technical page captured — review & choose Copyright / Public Domain / Permission status (or mark Not Sure for noindex & printdisabled)")
         return {"errors": errors, "warnings": warnings,
                 "qa_notes": qa_by_leaf, "qa_flagged_count": qa_warn_count}
 
@@ -2299,10 +2346,14 @@ class Station:
         identifier: str,
         *,
         fields: dict | None = None,
+        rights_status: str | None = None,
+        rights_noindex: bool | None = None,
+        rights_printdisabled: bool | None = None,
+        rights_note: str | None = None,
         dismiss: bool = False,
         actor: dict | None = None,
     ) -> dict:
-        """Apply staff-confirmed metadata extracted from Title/Technical pages or external ISBN lookup."""
+        """Apply staff-confirmed metadata and/or publishing/copyright rights from Technical/Title review."""
         item = self._item(identifier)
         leaves = self.store.list_leaves(item["id"])
         suggestion = self._decode_json_field(item.get("metadata_suggestion"), {})
@@ -2319,25 +2370,42 @@ class Station:
             raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
         allowed = {"title", "creator", "language", "publisher", "date", "volume", "isbn", "notes", "page_progression"}
         incoming = {k: v for k, v in (fields or {}).items() if k in allowed}
+        if rights_status is not None:
+            incoming["rights_status"] = rights_status
+        if rights_noindex is not None:
+            incoming["rights_noindex"] = rights_noindex
+        if rights_printdisabled is not None:
+            incoming["rights_printdisabled"] = rights_printdisabled
+        if rights_note is not None:
+            incoming["rights_note"] = rights_note
+
         clean = self._check_book_fields(incoming) if incoming else {}
         if not clean:
-            raise WorkflowError("Select at least one metadata field to confirm and update.", 422)
+            raise WorkflowError("Select metadata fields or a publishing rights option to confirm.", 422)
 
-        self._push_undo(item, "Confirm extracted metadata")
-        suggestion["status"] = "confirmed"
-        suggestion["confirmed_by"] = actor["username"] if actor else ""
-        suggestion["confirmed_at"] = round(time.time(), 2)
-        suggestion["applied_fields"] = sorted(clean.keys())
-        eff_isbn = clean.get("isbn", item.get("isbn") or "")
-        suggestion["signature"] = suggestion_signature(leaves, eff_isbn)
-        for k, val in clean.items():
-            if k in suggestion.get("proposals", {}):
-                suggestion["proposals"][k]["current"] = str(val)
-                suggestion["proposals"][k]["different"] = (str(val) != str(suggestion["proposals"][k].get("proposed") or ""))
-                suggestion["proposals"][k]["recommended"] = False
+        self._push_undo(item, "Confirm metadata & rights" if "rights_status" in clean else "Confirm extracted metadata")
+        if fields or "rights_status" in clean:
+            suggestion["status"] = "confirmed"
+            suggestion["confirmed_by"] = actor["username"] if actor else ""
+            suggestion["confirmed_at"] = round(time.time(), 2)
+            suggestion["applied_fields"] = sorted(clean.keys())
+            eff_isbn = clean.get("isbn", item.get("isbn") or "")
+            suggestion["signature"] = suggestion_signature(leaves, eff_isbn)
+            for k, val in clean.items():
+                if k in suggestion.get("proposals", {}):
+                    suggestion["proposals"][k]["current"] = str(val)
+                    suggestion["proposals"][k]["different"] = (str(val) != str(suggestion["proposals"][k].get("proposed") or ""))
+                    suggestion["proposals"][k]["recommended"] = False
+        if "rights_status" in clean and clean["rights_status"]:
+            with self.store.conn() as c:
+                c.execute("UPDATE items SET rights_decided_by = ?, rights_decided_at = ? WHERE id = ?",
+                          (actor["username"] if actor else "", round(time.time(), 2), item["id"]))
         self.store.update_item(item["id"], **clean)
         self.store.set_metadata_suggestion(item["id"], json.dumps(suggestion))
-        self._event(item, f"metadata_confirmed ({', '.join(sorted(clean.keys()))})", actor)
+        evt_parts = sorted(clean.keys())
+        self._event(item, f"metadata_confirmed ({', '.join(evt_parts)})", actor)
+        if "rights_status" in clean and clean["rights_status"]:
+            self._event(item, f"rights_decided ({clean['rights_status']})", actor)
         return self.get_item(identifier)
 
     def _camera_model(self) -> str:

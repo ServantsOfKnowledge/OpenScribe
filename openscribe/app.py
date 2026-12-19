@@ -28,7 +28,7 @@ from pathlib import Path
 from . import auth, processor
 from .auth import AuthError
 from .cameras import CameraError
-from .config import (CAMERA_BACKENDS, CENTRAL_KEYS, PAGE_PROGRESSIONS, PAGE_TYPES, ROLES, ROTATIONS, SCAN_MODES,
+from .config import (CAMERA_BACKENDS, CENTRAL_KEYS, PAGE_PROGRESSIONS, PAGE_TYPES, RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES,
                      CameraConfig, Settings, load_settings)
 from .portal_link import PortalError
 from .service import Station, WorkflowError
@@ -134,6 +134,10 @@ class ExtractMetadataIn(BaseModel):
 
 class ConfirmMetadataIn(BaseModel):
     fields: dict | None = None
+    rights_status: str | None = None
+    rights_noindex: bool | None = None
+    rights_printdisabled: bool | None = None
+    rights_note: str | None = None
     dismiss: bool = False
 
 
@@ -295,6 +299,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         s = station.s
         return {
             "page_types": PAGE_TYPES,
+            "rights_statuses": RIGHTS_STATUSES,
             "rotations": ROTATIONS,
             "roles": ROLES,
             "scan_mode": s.scan_mode,
@@ -597,6 +602,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return station.confirm_metadata(
             identifier,
             fields=body.fields,
+            rights_status=body.rights_status,
+            rights_noindex=body.rights_noindex,
+            rights_printdisabled=body.rights_printdisabled,
+            rights_note=body.rights_note,
             dismiss=body.dismiss,
             actor=op,
         )

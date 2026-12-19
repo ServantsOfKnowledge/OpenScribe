@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS items (
     correction_notes TEXT NOT NULL DEFAULT '{}',
     corrected_leaves TEXT NOT NULL DEFAULT '[]',
     metadata_suggestion TEXT NOT NULL DEFAULT '{}',
+    rights_status TEXT NOT NULL DEFAULT '',
+    rights_noindex INTEGER NOT NULL DEFAULT 0,
+    rights_printdisabled INTEGER NOT NULL DEFAULT 0,
+    rights_note TEXT NOT NULL DEFAULT '',
+    rights_decided_by TEXT NOT NULL DEFAULT '',
+    rights_decided_at REAL,
     scale_ppi REAL NOT NULL DEFAULT 0,
     scale_unit TEXT NOT NULL DEFAULT 'cm',
     scale_source TEXT NOT NULL DEFAULT 'ppi',
@@ -100,6 +106,12 @@ ITEM_MIGRATIONS = {
     "correction_notes": "TEXT NOT NULL DEFAULT '{}'",
     "corrected_leaves": "TEXT NOT NULL DEFAULT '[]'",
     "metadata_suggestion": "TEXT NOT NULL DEFAULT '{}'",
+    "rights_status": "TEXT NOT NULL DEFAULT ''",
+    "rights_noindex": "INTEGER NOT NULL DEFAULT 0",
+    "rights_printdisabled": "INTEGER NOT NULL DEFAULT 0",
+    "rights_note": "TEXT NOT NULL DEFAULT ''",
+    "rights_decided_by": "TEXT NOT NULL DEFAULT ''",
+    "rights_decided_at": "REAL",
     "scale_ppi": "REAL NOT NULL DEFAULT 0",
     "scale_unit": "TEXT NOT NULL DEFAULT 'cm'",
     "scale_source": "TEXT NOT NULL DEFAULT 'ppi'",
@@ -121,7 +133,8 @@ LEAF_MIGRATIONS = {
 OPERATOR_MIGRATIONS = {"source": "TEXT NOT NULL DEFAULT 'local'"}  # local, or portal (synced)
 EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
 BOOK_FIELDS = ("title", "creator", "language", "collection_set", "page_progression", "operator",
-               "ppi", "scan_mode", "publisher", "date", "volume", "isbn", "notes")
+               "ppi", "scan_mode", "publisher", "date", "volume", "isbn", "notes",
+               "rights_status", "rights_noindex", "rights_printdisabled", "rights_note")
 
 
 class Store:
@@ -321,6 +334,7 @@ class Store:
             "publisher", "date", "volume", "isbn", "operator", "ppi", "notes", "scan_mode",
             "rot_left", "rot_right", "rot_insert", "scale_ppi", "scale_unit", "scale_source",
             "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves", "metadata_suggestion",
+            "rights_status", "rights_noindex", "rights_printdisabled", "rights_note", "rights_decided_by", "rights_decided_at",
         }
         clean_item = {k: v for k, v in item_fields.items() if k in allowed_item_cols}
         clean_item["updated_at"] = time.time()

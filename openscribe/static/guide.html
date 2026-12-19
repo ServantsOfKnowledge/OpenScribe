@@ -188,8 +188,8 @@
           <p><code>ocr_pdf.py</code> runs background single-pass Tesseract + PyMuPDF to output <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>.</p>
         </div>
         <div class="card-mini">
-          <b>Title / Technical / Index Metadata &amp; ISBN Lookup</b>
-          <p><code>metadata_extract.py</code> OCRs <b>Title</b> &amp; <b>Technical</b> leaves (<code>3</code> / <code>4</code>, plus <b>Index</b> <code>5</code>), extracts Title, Author, Publisher, Date &amp; ISBN, pulls Open Library / Google Books records, and asks staff to confirm right after capture or before packaging.</p>
+          <b>Title / Technical / Index Metadata &amp; Rights Decision</b>
+          <p><code>metadata_extract.py</code> OCRs <b>Title</b> &amp; <b>Technical</b> leaves (<code>3</code> / <code>4</code>, plus <b>Index</b> <code>5</code>), pulls Open Library / Google Books records, shows the Technical page first for copyright review, and prompts staff to mark <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (auto-applying <code>noindex</code> &amp; <code>printdisabled</code> for In Copyright / Not Sure).</p>
         </div>
       </div>
     </div>

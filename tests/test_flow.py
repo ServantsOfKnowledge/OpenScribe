@@ -1210,6 +1210,131 @@ def test_title_technical_index_metadata_extract_and_confirm(tmp_path):
     assert dis2.json()["isbn"] == ""
 
 
+def test_technical_page_review_and_copyright_rights_decision(tmp_path, monkeypatch):
+    import openscribe.metadata_extract as me
+
+    client = signed_in_client(tmp_path, sim_size=(900, 600))
+    cfg = client.get("/api/config").json()
+    assert {"unsure", "in_copyright", "public_domain", "permission"}.issubset(set(cfg["rights_statuses"]))
+
+    r = client.post(
+        "/api/items",
+        json={"identifier": "rights-book-1", "title": "Modern Archival Systems", "collection_set": "ServantsOfKnowledge"},
+    )
+    assert r.status_code == 201
+    base = "/api/items/rights-book-1"
+
+    # Capture spread (leaf 0 = Color Card, leaf 1 = Cover), then Title (2) + Technical (3) + spread (4, 5)
+    assert client.post(f"{base}/shoot").status_code == 200
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "left", "page_type": "Title"}).status_code == 200
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "right", "page_type": "Technical"}).status_code == 200
+    assert client.post(f"{base}/shoot").status_code == 200
+
+    # Mock OCR on Technical/Title pages -> In-copyright cue (Copyright 2021)
+    sample_ocr = (
+        "Modern Archival Systems\n"
+        "Copyright (c) 2021 All Rights Reserved.\n"
+        "Published by Modern Press\n"
+        "ISBN 978-0-14-032872-1\n"
+    )
+    monkeypatch.setattr(me, "ocr_leaf_text", lambda *a, **kw: {"text": sample_ocr, "engine": "tesseract"})
+    client.app.state.station._isbn_fetcher = lambda url, timeout=5.0: {}
+
+    ext = client.post(f"{base}/extract-metadata", json={"lookup_isbn": False})
+    assert ext.status_code == 200
+    sug = ext.json()["suggestion"]
+    assert sug["rights_hint"]["suggested_status"] == "in_copyright"
+    assert 3 in sug["technical_leaves"]
+
+    # Before deciding rights, QC warns about missing publishing rights decision
+    qc_pre = client.get(f"{base}/qc")
+    assert qc_pre.status_code == 200
+    assert any("publishing rights" in w.lower() or "copyright" in w.lower() for w in qc_pre.json()["warnings"])
+
+    # Operator chooses "unsure" -> forces noindex + printdisabled
+    c_unsure = client.post(
+        f"{base}/confirm-metadata",
+        json={
+            "fields": {"title": "Modern Archival Systems", "date": "2021"},
+            "rights_status": "unsure",
+            "rights_note": "Unclear renewal status",
+        },
+    )
+    assert c_unsure.status_code == 200
+    item_u = c_unsure.json()
+    assert item_u["effective_rights"]["status"] == "unsure"
+    assert item_u["effective_rights"]["noindex"] is True
+    assert item_u["effective_rights"]["printdisabled"] is True
+
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+    meta_u = client.get(f"{base}/output").json()["meta_xml"]
+    assert "<noindex>true</noindex>" in meta_u
+    assert "<collection>printdisabled</collection>" in meta_u
+    assert "<access-restricted-item>true</access-restricted-item>" in meta_u
+    assert "<rights_status>unsure</rights_status>" in meta_u
+
+    # Reopen and switch to in_copyright -> keeps noindex + printdisabled + IN_COPYRIGHT
+    assert client.post(f"{base}/reopen").status_code == 200
+    c_ic = client.post(
+        f"{base}/confirm-metadata",
+        json={"rights_status": "in_copyright"},
+    )
+    assert c_ic.status_code == 200
+    assert c_ic.json()["effective_rights"]["noindex"] is True
+    assert c_ic.json()["effective_rights"]["printdisabled"] is True
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+    meta_ic = client.get(f"{base}/output").json()["meta_xml"]
+    assert "<noindex>true</noindex>" in meta_ic
+    assert "<collection>printdisabled</collection>" in meta_ic
+    assert "<possible-copyright-status>IN_COPYRIGHT</possible-copyright-status>" in meta_ic
+
+    # Public Domain & Permission on a printdisabled-default collection clear printdisabled & noindex
+    r2 = client.post(
+        "/api/items",
+        json={"identifier": "rights-book-pd", "title": "Vintage Botanical Atlas", "collection_set": "ServantsOfKnowledge-Print"},
+    )
+    assert r2.status_code == 201
+    b2 = "/api/items/rights-book-pd"
+    assert client.post(f"{b2}/shoot").status_code == 200
+    assert client.post(f"{b2}/insert", json={"kind": "page", "side": "left", "page_type": "Title"}).status_code == 200
+    assert client.post(f"{b2}/insert", json={"kind": "page", "side": "right", "page_type": "Technical"}).status_code == 200
+    assert client.post(f"{b2}/shoot").status_code == 200
+    monkeypatch.setattr(me, "ocr_leaf_text", lambda *a, **kw: {"text": "Published 1898\nPublic Domain", "engine": "tesseract"})
+    ext2 = client.post(f"{b2}/extract-metadata", json={"lookup_isbn": False})
+    assert ext2.status_code == 200
+    assert ext2.json()["suggestion"]["rights_hint"]["suggested_status"] == "public_domain"
+
+    c_pd = client.post(f"{b2}/confirm-metadata", json={"rights_status": "public_domain"})
+    assert c_pd.status_code == 200
+    assert c_pd.json()["effective_rights"]["noindex"] is False
+    assert c_pd.json()["effective_rights"]["printdisabled"] is False
+    assert client.post(f"{b2}/finish").status_code == 200
+    assert client.post(f"{b2}/package").status_code == 200
+    meta_pd = client.get(f"{b2}/output").json()["meta_xml"]
+    assert "<noindex>" not in meta_pd
+    assert "<collection>printdisabled</collection>" not in meta_pd
+    assert "<access-restricted-item>" not in meta_pd
+    assert "<possible-copyright-status>NOT_IN_COPYRIGHT</possible-copyright-status>" in meta_pd
+
+    assert client.post(f"{b2}/reopen").status_code == 200
+    c_perm = client.post(
+        f"{b2}/confirm-metadata",
+        json={"rights_status": "permission", "rights_note": "Written permission letter on file"},
+    )
+    assert c_perm.status_code == 200
+    assert c_perm.json()["effective_rights"]["noindex"] is False
+    assert c_perm.json()["effective_rights"]["printdisabled"] is False
+    assert client.post(f"{b2}/finish").status_code == 200
+    assert client.post(f"{b2}/package").status_code == 200
+    meta_perm = client.get(f"{b2}/output").json()["meta_xml"]
+    assert "<noindex>" not in meta_perm
+    assert "<collection>printdisabled</collection>" not in meta_perm
+    assert "<rights_status>permission</rights_status>" in meta_perm
+
+
+
 
 
 

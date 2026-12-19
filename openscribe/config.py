@@ -23,6 +23,7 @@ from pathlib import Path
 
 # Provisional list: the full list still has to come from Scribe3's page type menu.
 PAGE_TYPES = ["Normal", "Cover", "Title", "Technical", "Index", "Color Card", "Foldout", "Map", "Insert"]
+RIGHTS_STATUSES = ("", "public_domain", "permission", "in_copyright", "unsure")
 ROTATIONS = [-90, 0, 90, 180, 270]
 ROLES = ("left", "right", "insert")
 SCAN_MODES = ("book", "folio", "book_folio")
