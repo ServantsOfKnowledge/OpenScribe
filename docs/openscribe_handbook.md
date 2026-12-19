@@ -62,6 +62,17 @@ OpenScribe separates **high-bandwidth pixel I/O** from **lightweight fleet gover
 | **Central Fleet Portal** | `openscribe-portal` (`https://portal.servantsofknowledge.in` / `:8100`) | Manages scanning centers, station enrollments, collection sets, central settings locks (`CENTRAL_KEYS`), operator accounts, hardware diagnostics telemetry, and cross-station book tracking | Lightweight JSON heartbeat every **30 seconds**; never touches raw image pixels |
 | **Downstream Archive** | `Repub` / Internet Archive or `scribe_books/` local folder | Receives `<id>_preimage.zip`, `_meta.xml`, `_checksums.json`, and optional PDF/OCR derivatives; initiates correction round-trips (`under_correction`) | Online async submission or offline external-drive handoff |
 
+### 1.2 Market Comparison & Institutional Positioning
+
+| Solution | Strengths | Where OpenScribe Differs / Complements |
+| :--- | :--- | :--- |
+| **Atiz BookDrive Capture** (~$2.4k–$3.4k or annual subscription, Windows) | Mature Canon/Sony dual-DSLR V-cradle capture with hardware switch trigger | **OpenScribe** is free/open-source, Linux/macOS native, supports USB/PTP-IP/phone cameras, runs automated Self-QA/alignment/pagination checks, and includes fleet governance via OpenScribe-Portal. |
+| **IA Scribe / Scribe3** | Industrial capture wired directly into Internet Archive | **OpenScribe** runs standalone offline (`scribe_books/`), includes on-station Searchable PDF + IA OCR + ISBN lookup + inbuilt Scribe Guide (`#/guide`), and manages centers independently. |
+| **DIY Rig + ScanTailor** | Strong post-capture mesh spine dewarping, bleed-through cleanup & bitonal whitening | **OpenScribe** prevents blur/glare/missing-page errors live *during* capture with 1:1 raw+cropped masters; ScanTailor remains useful post-export on platenless curved pages. |
+| **Zeutschel OmniScan / i2S LIMB / Treventus ScanGate** | Turnkey hardware integration, factory FADGI/ISO-19264 ICC target grading, automated finger masking, robotic turning (`ScanRobot`) | Enterprise suites require proprietary scanner hardware and high capex; **OpenScribe** delivers zero-lock-in archival QA, metrology, and preimage packaging on commodity cameras. |
+
+*(Full feature matrix available in [Market Comparison Study](market_comparison.md) and `/guide#compare`.)*
+
 ---
 
 ## Chapter 2: Archival Standards & Best Practices

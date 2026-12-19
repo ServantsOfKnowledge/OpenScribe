@@ -51,6 +51,7 @@
     <button type="button" data-tab="arch" aria-selected="true">Architecture &amp; System Guide</button>
     <button type="button" data-tab="brochure" aria-selected="false">Product Brochure</button>
     <button type="button" data-tab="standards" aria-selected="false">Archival Standards &amp; QA</button>
+    <button type="button" data-tab="compare" aria-selected="false">Market Comparison</button>
   </div>
   <span class="spacer"></span>
   <a class="btn" href="/handbook">Full Handbook (Book)</a>
@@ -255,6 +256,50 @@
 PPI           = (25.4 * W_px) / FOV_long</pre>
     </div>
   </section>
+
+  <!-- TAB 4: MARKET & FEATURE COMPARISON -->
+  <section class="doc" id="tab-compare" hidden>
+    <div class="hero">
+      <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
+      <div>
+        <h1>Market &amp; Competitive Feature Comparison</h1>
+        <p>How <b>SOK OpenScribe + OpenScribe-Portal</b> compares against commercial dual-DSLR cradle tools (Atiz BookDrive Capture), IA Scribe/Scribe3, ScanTailor workflows, and enterprise heritage suites (Zeutschel OmniScan, i2S LIMB, Treventus ScanGate).</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Feature Matrix Across Digitization Solutions</h2>
+      <table>
+        <thead><tr><th>Capability</th><th>SOK OpenScribe + Portal</th><th>Atiz BookDrive Capture</th><th>IA Scribe / Scribe3</th><th>DIY Rig + ScanTailor</th><th>Enterprise Suites (OmniScan / LIMB / ScanGate)</th></tr></thead>
+        <tbody>
+          <tr><td><b>Licensing &amp; Cost</b></td><td><b>Open Source (MIT)</b></td><td>~$2,399–$3,399 or ~$1,000–$1,500/yr</td><td>Institutional / IA partner stack</td><td>Open Source (separate tools)</td><td>Proprietary (bundled with scanner)</td></tr>
+          <tr><td><b>Camera Hardware</b></td><td><b>DSLRs (gphoto2/PTP-IP), UVC, HTTP, Mobile browser</b></td><td>Canon &amp; Sony SDK (Windows)</td><td>Supported DSLRs</td><td>Any camera (post-import)</td><td>Proprietary array / overhead heads</td></tr>
+          <tr><td><b>Capture QA &amp; Assist</b></td><td><b>Blur, L/R exposure &amp; glare QA, HSV Color Card, uninterrupted Alignment HUD, Torn-page Scan Log (<code>T</code>), Page # gap check</b></td><td>Visual preview; manual check</td><td>Server QA &amp; retakes</td><td>None at capture (post deskew/crop)</td><td>FADGI / Metamorfoze / ISO 19264 target QM</td></tr>
+          <tr><td><b>Non-Destructive Crop &amp; Raw</b></td><td><b>1:1 lossless on-the-fly crop + untouched <code>raw/</code> &amp; 10-step Undo</b></td><td>Editor Pro post-crop</td><td>Server-side crop</td><td>Batch mesh dewarp &amp; bitonal output</td><td>Multi-threaded archive/presentation exports</td></tr>
+          <tr><td><b>Catalog, Rights &amp; Deliverables</b></td><td><b>Title/Tech OCR, ISBN lookup, Copyright/IA License gate, JP2 ZIP, Searchable PDF, hOCR, DjVu, Portal + offline <code>scribe_books/</code></b></td><td>JPEG/TIFF &rarr; Editor PDF</td><td>Z39.50 + Repub ingest</td><td>Cleaned raster TIFF/PNG</td><td>ABBYY OCR, METS/ALTO, PDF/A, ICC workflows</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Where OpenScribe Leads</h2>
+        <ul>
+          <li><b>Zero Hardware Lock-In:</b> Mix DSLRs, UVC/IP cams, and ordinary mobile phones across Book (2-cam), Folio (1-cam), and 2+1 setups on Linux or macOS.</li>
+          <li><b>Live Reading-Room Guardrails:</b> Detects missing Color Cards, lamp imbalance, glare hotspots, tilt streaks, and skipped page numbers before turning pages.</li>
+          <li><b>Offline-First + Central Fleet Governance:</b> Full scanning and packaging offline in <code>scribe_books/</code> synced cleanly to <b>OpenScribe-Portal</b> when online.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Honest Trade-Offs vs Enterprise Suites</h2>
+        <ul>
+          <li><b>Gutter Dewarp &amp; Finger Masking:</b> <i>OmniScan ("Perfect Book")</i>, <i>i2S LIMB</i>, and <i>ScanTailor</i> excel at platenless 3D spine flattening and finger removal (OpenScribe optimizes glass cradles with optional <code>page_dewarp</code>).</li>
+          <li><b>Robotic Page Turning &amp; ICC QM:</b> <i>Treventus ScanRobot</i> turns pages via airflow, and <i>i2S LIMB / OmniScan</i> run formal ICC ΔE/MTF optical target grading.</li>
+          <li><b>Degraded Historical OCR:</b> Commercial <i>ABBYY FineReader</i> outperforms open-source <i>Tesseract</i> on dense Fraktur or mixed tables.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
 </main>
 
 <script>
@@ -267,7 +312,7 @@ document.querySelectorAll('.tabs button').forEach(btn => {
   };
 });
 const initTab = location.hash.replace('#', '');
-if (['arch', 'brochure', 'standards'].includes(initTab)) {
+if (['arch', 'brochure', 'standards', 'compare'].includes(initTab)) {
   document.querySelector(`.tabs button[data-tab="${initTab}"]`)?.click();
 }
 </script>

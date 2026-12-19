@@ -37,4 +37,4 @@
 
 - **FADGI / Metamorfoze / IA Alignment**: Spatial resolution $\ge 300\text{–}360\text{ PPI}$, dual `cm` + `in` metrology, 24-patch ColorChecker + tone wedge reference, bibliographic format metadata, and full cryptographic fixity digests.
 - **OpenScribe-Portal Integration ([servantsofknowledge.in](https://servantsofknowledge.in))**: One-code station enrollment pushes shared agents, collection policies, and central governance while syncing diagnostics and book ledgers over 30 s heartbeats.
-- **Automated Quality Gate**: **104 passing automated tests** across `OpenScribe` (**86**) and `OpenScribe-Portal` (**18**).
+- **Automated Quality Gate & Market Positioning**: Verified by **91 passing automated tests** in `OpenScribe` and **20** in `OpenScribe-Portal`. See the [Market & Feature Comparison Study](market_comparison.md) (`/guide#compare`) comparing OpenScribe against Atiz BookDrive Capture, IA Scribe3, ScanTailor, and enterprise suites.
