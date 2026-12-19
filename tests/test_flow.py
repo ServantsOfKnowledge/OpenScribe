@@ -956,9 +956,19 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
     assert pkg.json()["ocr_pdf"]["identifier_qr"] == {
         "enabled": True,
         "payload": "ocr-pdf-book",
-        "page_number_1based": 3,  # PDF pages = [L1 Cover, L2, L3, L4]; index 2 (PDF page 3 / Leaf 3) is 2nd page after Cover
-        "leaf_number": 3,
+        "page_number_1based": 2,  # PDF pages = [L1 Cover, L2, L3, L4]; index 1 (PDF page 2 / Leaf 2) is 1st page of Spread 2
+        "leaf_number": 2,
     }
+
+    # Check page_count starts at 0 for Color Card only, 1+ starting from Cover
+    assert client.get(base).json()["page_count"] == 4
+    assert client.post("/api/items", json={"identifier": "page-count-zero-test", "title": "Zero Test"}).status_code == 201
+    zbase = "/api/items/page-count-zero-test"
+    client.post(f"{zbase}/shoot")
+    zitem = client.get(zbase).json()
+    assert zitem["leaf_count"] == 2 and zitem["page_count"] == 1  # L0=Color Card (0), L1=Cover (1)
+    client.patch(f"{zbase}/leaves/1", json={"page_type": "Color Card"})
+    assert client.get(zbase).json()["page_count"] == 0  # only Color Cards -> 0 actual book pages
 
     out = client.get(f"{base}/output").json()
     kinds = {f["kind"] for f in out["files"]}
@@ -971,10 +981,12 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
     assert len(doc) == 4
     extracted = "\n".join(pg.get_text() for pg in doc)
     assert "ServantsOfKnowledge" in extracted
-    # 2nd page after Cover (PDF index 2 -> Leaf 3) contains the identifier text + embedded QR PNG image overlay
-    assert "ocr-pdf-book" in doc[2].get_text()
-    assert len(doc[2].get_images()) >= 2  # scanned page image + identifier QR PNG
+    # 1st page of Spread 2 (PDF index 1 -> Leaf 2) contains identifier text + transparent PNG QR (no opaque background box)
+    assert "ocr-pdf-book" in doc[1].get_text()
+    assert len(doc[1].get_images()) >= 2  # scanned page image + identifier QR PNG
+    assert doc[1].get_drawings() == []   # no opaque rectangular background card behind QR
     assert "ocr-pdf-book" not in doc[0].get_text()  # Cover page (PDF page 1) itself stays untouched
+    assert "ocr-pdf-book" not in doc[2].get_text()  # 2nd page of Spread 2 (Leaf 3) stays untouched
 
     # Verify custom QR URL prefix provision and disabled flag cleanly
     assert client.put("/api/station", json={"pdf_qr_url_prefix": "ftp://bad"}).status_code == 422
@@ -985,7 +997,7 @@ def test_on_station_ocr_and_searchable_pdf_generation(tmp_path):
     qr_off = client.post(f"{base}/ocr-pdf").json()
     assert qr_off["identifier_qr"]["enabled"] is False
     doc_off = pymupdf.open(stream=client.get(f"{base}/output/download/pdf").content, filetype="pdf")
-    assert "ocr-pdf-book" not in doc_off[2].get_text()
+    assert "ocr-pdf-book" not in doc_off[1].get_text()
 
     hocr_gz = client.get(f"{base}/output/download/hocr_gz")
     assert hocr_gz.status_code == 200

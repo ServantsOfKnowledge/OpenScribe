@@ -814,8 +814,8 @@ async function showBooks() {
         </div>
       </div>
       <div class="books-scroll">
-        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Leaves</th><th>Collection set</th></tr></thead><tbody>
-        ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-open="${(i.kept_open || i.unsynced_to_portal) ? '1' : '0'}" data-text="${esc((i.identifier + ' ' + i.title + ' ' + (i.isbn || '')).toLowerCase())}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num">${i.leaf_count}</td><td class="small">${esc(i.collection_set)}</td></tr>`).join('')}
+        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th></tr></thead><tbody>
+        ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-open="${(i.kept_open || i.unsynced_to_portal) ? '1' : '0'}" data-text="${esc((i.identifier + ' ' + i.title + ' ' + (i.isbn || '')).toLowerCase())}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td></tr>`).join('')}
         </tbody></table>
         ${items.length ? '' : '<p class="empty">No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.</p>'}
       </div>
@@ -849,6 +849,7 @@ async function showBooks() {
 /* ---------- book ---------- */
 const base = () => '/api/items/' + encodeURIComponent(item.identifier);
 const leafBy = n => item.leaves.find(l => l.leaf_number === n);
+const bookPageCount = (obj = item) => (obj && Array.isArray(obj.leaves)) ? obj.leaves.filter(l => l.page_type !== 'Color Card').length : ((obj && obj.page_count !== undefined) ? obj.page_count : ((obj && obj.leaf_count) || 0));
 const isOpen = () => ['identifier_assigned', 'scribing'].includes(item.state);
 const reviewing = () => isOpen() || item.state === 'ready_for_packaging';
 const canEditLeaves = () => reviewing() || item.state === 'under_correction';
@@ -1128,7 +1129,7 @@ function renderEdgeNotices() {
 
 function render() {
   const pkgReady = ['packaging_completed', 'upload_queued'].includes(item.state);
-  const tabs = [['capture', 'Capture'], ['pages', `Pages <span class="num muted">${item.leaves.length}</span>`], ['details', 'Details'], ['output', `Output${pkgReady ? ' ✓' : ''}`]];
+  const tabs = [['capture', 'Capture'], ['pages', `Pages <span class="num muted">${bookPageCount()}</span>`], ['details', 'Details'], ['output', `Output${pkgReady ? ' ✓' : ''}`]];
   const ms = item.metadata_suggestion || {}, er = item.effective_rights || {};
   const pendCount = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
   const hasTech = item.leaves.some(x => x.page_type === 'Technical');
@@ -1548,7 +1549,7 @@ function pagesTab() {
   return `<div class="pages-wrap">
       <div class="pages-list">
         <div class="pages-bar">
-          <span class="num"><b style="color:var(--ink)">${item.leaves.length}</b> leaves · <b style="color:var(--ink)">${sc}</b> spread${sc === 1 ? '' : 's'}</span>
+          <span class="num"><b style="color:var(--ink)">${bookPageCount()}</b> page${bookPageCount() === 1 ? '' : 's'} (<b style="color:var(--ink)">${item.leaves.length}</b> leaves · <b style="color:var(--ink)">${sc}</b> spread${sc === 1 ? '' : 's'})</span>
           ${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}
           ${delOk && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
           ${delOk && selectedLeaves.size ? `<button type="button" class="sm danger ico" id="delSelected" ${busy ? 'disabled' : ''}>${ico('trash')}<span>Delete selected (${selectedLeaves.size})</span></button><button type="button" class="sm" id="clearSelLeaves">Clear</button>` : ''}
@@ -1823,7 +1824,7 @@ function outputTab() {
       </div>
 
       <div class="panel">
-        <h3 style="margin-bottom:8px">Final Archival Page Sequence (${item.leaves.length} JP2s)</h3>
+        <h3 style="margin-bottom:8px">Final Archival Page Sequence (${bookPageCount()} pages · ${item.leaves.length} JP2s)</h3>
         ${item.leaves.length ? `<table class="list">
           <thead><tr><th>Leaf</th><th>JP2 in ZIP</th><th>Type &amp; Side</th><th>Size / Cropped</th><th>Digest</th></tr></thead>
           <tbody>${item.leaves.map(l => {
@@ -4550,7 +4551,7 @@ function renderStation(res) {
           <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px">
             <label class="check"><input type="checkbox" data-k="generate_pdf_ocr" ${st.generate_pdf_ocr ? 'checked' : ''}><span>Generate searchable PDF &amp; IA OCR files on packaging (<code>.pdf</code>, <code>_hocr.html.gz</code>, <code>_djvu.txt</code>)<small>Useful when saving locally to <code>scribe_books</code> or delivering offline. Leave off if Repub / Archive.org derive handles OCR.</small></span></label>
             <label class="check"><input type="checkbox" data-k="background_ocr" ${st.background_ocr ? 'checked' : ''}><span>Run per-leaf OCR in the background between page turns<small>Pre-builds single-page PDF/hOCR/TXT during capture so packaging assembles PDF + OCR immediately.</small></span></label>
-            <label class="check"><input type="checkbox" data-k="pdf_identifier_qr" ${st.pdf_identifier_qr !== false ? 'checked' : ''}><span>Embed small book identifier QR code on 2nd page after Cover in generated PDF<small>Stamped only in the deliverable <code>&lt;identifier&gt;.pdf</code> — keeps untouched <code>raw/</code> masters and preimage JP2s unmodified.</small></span></label>
+            <label class="check"><input type="checkbox" data-k="pdf_identifier_qr" ${st.pdf_identifier_qr !== false ? 'checked' : ''}><span>Embed transparent identifier QR code on 1st page of Spread 2 (page after Cover) in generated PDF<small>Stamped only in the deliverable <code>&lt;identifier&gt;.pdf</code> without any opaque background box — keeps untouched <code>raw/</code> masters and preimage JP2s unmodified.</small></span></label>
             <div class="fields"><label class="f">OCR language(s)<input data-k="ocr_language" value="${esc(st.ocr_language || 'eng')}" placeholder="eng"><span class="hint">Tesseract language codes (e.g. <code>eng</code>, <code>eng+hin</code>, <code>eng+kan</code>). Installed: ${esc(((cfg.ocr && cfg.ocr.languages) || ['eng']).join(', '))}.</span></label>
               <label class="f">PDF QR URL prefix (optional)<input data-k="pdf_qr_url_prefix" value="${esc(st.pdf_qr_url_prefix || '')}" placeholder="Blank = identifier string only (e.g. https://archive.org/details/)"><span class="hint">Leave blank to encode the book identifier; set a base URL (locally or via Portal) to encode full links.</span></label></div>
           </div></section>
@@ -5135,7 +5136,7 @@ async function showGuide(section) {
             <ul>
               <li>Mark <kbd>3</kbd> <b>Title</b>, <kbd>4</kbd> <b>Technical</b>, and <kbd>5</kbd> <b>Index</b> cleanly during capture.</li>
               <li>Press <kbd>M</kbd> (or click header <b>Metadata &amp; Rights</b> anytime) to edit metadata, reconcile OCR + ISBN lookups, and choose <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (<code>noindex</code> &amp; <code>printdisabled</code>).</li>
-              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; auto-open <b>Pages</b> review, click <b>3 Package</b> (deliverable PDF excludes Color Cards and embeds page-2 identifier QR), then click <b>4 Send to Repub</b>.</li>
+              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; auto-open <b>Pages</b> review, click <b>3 Package</b> (deliverable PDF excludes Color Cards and embeds a transparent identifier QR on the 1st page of Spread 2), then click <b>4 Send to Repub</b>.</li>
             </ul>
           </div>
         </div>

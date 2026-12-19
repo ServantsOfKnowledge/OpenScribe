@@ -194,14 +194,16 @@ class Store:
     def get_item(self, identifier: str) -> dict | None:
         with self.conn() as c:
             row = c.execute(
-                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count "
+                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count, "
+                "(SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id AND l.page_type != 'Color Card') AS page_count "
                 "FROM items i WHERE identifier = ?", (identifier,)).fetchone()
         return dict(row) if row else None
 
     def list_items(self) -> list[dict]:
         with self.conn() as c:
             rows = c.execute(
-                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count "
+                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count, "
+                "(SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id AND l.page_type != 'Color Card') AS page_count "
                 "FROM items i ORDER BY created_at DESC").fetchall()
         return [dict(r) for r in rows]
 
@@ -273,7 +275,8 @@ class Store:
     def items_with_pending_online(self) -> list[dict]:
         with self.conn() as c:
             rows = c.execute(
-                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count FROM items i "
+                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count, "
+                "(SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id AND l.page_type != 'Color Card') AS page_count FROM items i "
                 "WHERE (i.pending_online != '[]' AND i.pending_online != '') OR i.repub_state = 'local_queued' "
                 "ORDER BY i.updated_at"
             ).fetchall()
@@ -403,8 +406,11 @@ class Store:
 
     def items_updated_since(self, after: float, limit: int = 500) -> list[dict]:
         with self.conn() as c:
-            rows = c.execute("SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count FROM items i "
-                             "WHERE i.updated_at > ? ORDER BY i.updated_at LIMIT ?", (after, limit)).fetchall()
+            rows = c.execute(
+                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count, "
+                "(SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id AND l.page_type != 'Color Card') AS page_count FROM items i "
+                "WHERE i.updated_at > ? ORDER BY i.updated_at LIMIT ?", (after, limit)
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def events(self, item_id: str) -> list[dict]:

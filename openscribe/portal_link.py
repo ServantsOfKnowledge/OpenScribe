@@ -173,6 +173,7 @@ class PortalLink:
             "operator": b["operator"],
             "state": b["state"],
             "leaf_count": b["leaf_count"],
+            "page_count": b.get("page_count", b["leaf_count"]),
             "repub_job_id": b.get("repub_job_id", ""),
             "repub_state": b.get("repub_state", ""),
             "rights_status": b.get("rights_status", ""),

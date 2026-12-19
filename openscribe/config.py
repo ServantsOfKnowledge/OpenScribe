@@ -126,7 +126,7 @@ class Settings:
     generate_pdf_ocr: bool = False      # optionally generate searchable <id>.pdf, _hocr.html[.gz], and _djvu.txt
     background_ocr: bool = False        # run per-leaf OCR on a background thread while capturing
     ocr_language: str = "eng"           # tesseract language spec (e.g. 'eng' or 'eng+kan')
-    pdf_identifier_qr: bool = True      # embed small identifier QR on 2nd page after Cover in generated PDF
+    pdf_identifier_qr: bool = True      # embed transparent identifier QR on 1st page of Spread 2 (page after Cover) in generated PDF
     pdf_qr_url_prefix: str = ""         # optional base URL prefix (blank = identifier string only)
     omit_orig_name_on_first_leaf: bool = True  # leaf 0 has no origFileName in the sample
     # page-type rules

@@ -1182,6 +1182,7 @@ class Station:
             leaf["qa_notes"] = self._decode_json_field(leaf.get("qa_notes"), [])
             leaf["blurry"] = bool(threshold > 0 and 0 <= leaf.get("blur_score", -1) < threshold)
         item["leaves"] = leaves
+        item["page_count"] = sum(1 for l in leaves if l.get("page_type") != "Color Card")
         item["effective_scan_mode"] = self._item_scan_mode(item)
         item["effective_rotations"] = {r: self.book_rotation(item, r) for r in ROLES}
         item["book_size"] = self.format_book_size(
