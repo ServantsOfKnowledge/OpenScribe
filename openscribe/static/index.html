@@ -130,7 +130,8 @@ details.more[open] summary{margin-bottom:10px}
 .book-top .ident{font-weight:400;font-size:12.5px}
 .book-head .tabs{border-bottom:0;margin:0}
 .steps{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:6px}
-.step{flex:1;padding:6px 12px;border-right:1px solid var(--line);font-size:12.5px;display:flex;gap:8px;align-items:center;min-width:0}
+.step{flex:1;padding:6px 12px;border-right:1px solid var(--line);font-size:12.5px;display:flex;gap:8px;align-items:center;min-width:0;text-decoration:none;color:inherit;cursor:pointer}
+.step:hover{background:var(--soft)}
 .step:last-of-type{border-right:0}
 .step b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line2);font-size:11.5px;color:var(--ink);flex:0 0 auto}
 .step.done b{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -966,17 +967,17 @@ function steps() {
   const i = BOOK_STATES.indexOf(item.state);
   const at = item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
   const list = [
-    ['Capture', 'Shoot spreads and inserts'],
-    ['Review', 'Check, retype, retake'],
-    ['Package', 'JP2, scandata, metadata'],
-    ['Send to Repub', item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (item.repub_state || 'Queued') : 'Hand off the package']];
+    ['Capture', 'Shoot spreads and inserts', 'capture'],
+    ['Review', 'Check, retype, retake', 'pages'],
+    ['Package', 'JP2, scandata, metadata', 'output'],
+    ['Send to Repub', item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (item.repub_state || 'Queued') : 'Hand off the package', 'output']];
   let action = '';
   if (isOpen()) action = `<button class="primary ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
-  else if (item.state === 'ready_for_packaging') action = `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button>`;
+  else if (item.state === 'ready_for_packaging') action = `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button>`;
   else if (item.state === 'packaging_completed') action = `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
   else if (item.state === 'upload_queued') action = `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
   else if (item.state === 'under_correction') action = `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
-  return `<div class="steps" role="list">${list.map(([t, s], k) => `<div class="step ${k + 1 < at ? 'done' : ''} ${k + 1 === at ? 'now' : ''}" role="listitem" ${k + 1 === at ? 'aria-current="step"' : ''}><b>${k + 1 < at ? '✓' : k + 1}</b><span>${t}<small>${s}</small></span></div>`).join('')}<div class="stage">${action}</div></div>`;
+  return `<div class="steps" role="list">${list.map(([t, s, stepTab], k) => `<a href="#/book/${encodeURIComponent(item.identifier)}/${stepTab}" class="step ${k + 1 < at ? 'done' : ''} ${k + 1 === at ? 'now' : ''}" role="listitem" ${k + 1 === at ? 'aria-current="step"' : ''}><b>${k + 1 < at ? '✓' : k + 1}</b><span>${t}<small>${s}</small></span></a>`).join('')}<div class="stage">${action}</div></div>`;
 }
 function bookCheckState() {
   if (!item) return {errors: [], warnings: [], html: '', count: 0, title: ''};
@@ -1750,6 +1751,7 @@ function bindBook() {
     sel = n; shown = m ? [...m.pair] : [n]; skewDraft = 0; cropDraft = null; tab = 'capture'; render();
   });
   bind('finish', () => run('finish', 'finish', 'Checking the book'));
+  bind('goReviewBtn', () => { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; });
   bind('reopen', () => { if (item.state !== 'packaging_completed' || confirm('Reopen capture? The package built for this book will be discarded and built again later.')) run('reopen', 'reopen', 'Reopening'); });
   bind('package', () => handlePackageTrigger());
   bind('reviewMetaBtn', () => openMetadataConfirmModal());
@@ -2631,6 +2633,7 @@ async function run(kind, path, working, body = undefined) {
   const pipeWork = ['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && cfg && cfg.auto_crop_on_capture
     ? `${working} & auto-cropping` : working;
   busy = true; say(pipeWork + '…'); render();
+  let stepOk = false;
   try {
     const res = await api('POST', `${base()}/${path}`, body);
     if (kind === 'shoot' || kind === 'customInsert') {
@@ -2670,8 +2673,10 @@ async function run(kind, path, working, body = undefined) {
     else if (kind === 'retryPush') say(res.detail);
     else if (kind === 'repubStatus') say(res.repub_state ? `Repub status: ${res.repub_state}` : 'Repub status checked.');
     else if (kind === 'submitCorrections') say(res.detail || 'Corrections submitted to Repub.');
+    stepOk = true;
   } catch (err) { say(err.message, true); }
   busy = false;
+  if (kind === 'finish' && stepOk && tab !== 'pages') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; return; }
   if (kind === 'reopen' && tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; }
   await reload();
   if (['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && item) {
