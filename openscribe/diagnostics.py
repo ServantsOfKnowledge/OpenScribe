@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import platform
 import shutil
+import socket
 import subprocess
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 from .cameras.base import CameraError
 from .cameras.gphoto2_driver import (detect_cameras as detect_usb, read_camera_config,
@@ -487,6 +490,261 @@ def optimize_camera_settings(station, *, roles: list[str] | None = None,
     return {"ok": True, "applied": apply, "plans": plans, "changes": changes, "parity": parity}
 
 
+def _tool_version_line(cmd: list[str]) -> str:
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=4)
+        lines = ((out.stdout or "") + "\n" + (out.stderr or "")).strip().splitlines()
+        return lines[0].strip() if out.returncode == 0 and lines else "available"
+    except FileNotFoundError:
+        return "not installed"
+    except Exception as exc:
+        return f"error: {exc}"
+
+
+def _os_distro_label() -> str:
+    os_name = platform.system()
+    if os_name == "Darwin":
+        ver = platform.mac_ver()[0]
+        return f"macOS {ver}".strip() if ver else "macOS"
+    os_rel = Path("/etc/os-release")
+    if os_rel.exists():
+        try:
+            for line in os_rel.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("PRETTY_NAME="):
+                    return line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+    return f"{os_name} {platform.release()}"
+
+
+def collect_system_info(station) -> dict:
+    """Inspect all underlying CLI tools, Python libraries, storage, and background services."""
+    from . import ocr_pdf, processor
+    from PIL import Image, __version__ as pil_version
+
+    os_name = platform.system()
+    distro = _os_distro_label()
+    containerized = Path("/.dockerenv").exists() or os.environ.get("container") == "docker"
+    hostname = socket.gethostname()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            lan_ip = s.getsockname()[0]
+    except OSError:
+        lan_ip = "127.0.0.1"
+
+    try:
+        du = shutil.disk_usage(station.root)
+        disk_free_gb = round(du.free / (1024 ** 3), 2)
+        disk_total_gb = round(du.total / (1024 ** 3), 2)
+    except OSError:
+        disk_free_gb, disk_total_gb = None, None
+
+    # ---- Tools & libraries ---------------------------------------------------
+    tools: list[dict] = []
+
+    gp_path = shutil.which("gphoto2") or ""
+    gp_ver = gphoto2_version()
+    tools.append({
+        "id": "gphoto2", "name": "gphoto2 (USB DSLR Capture)", "category": "Cameras",
+        "status": "ok" if gp_path and "not installed" not in gp_ver else "missing",
+        "version": gp_ver, "path": gp_path,
+        "detail": "Drives Sony/Canon/Nikon USB tethered cameras",
+    })
+
+    v4l_path = shutil.which("v4l2-ctl") or ""
+    tools.append({
+        "id": "v4l2", "name": "v4l2-ctl (Video4Linux2)", "category": "Cameras",
+        "status": "ok" if v4l_path else ("info" if os_name == "Darwin" else "warn"),
+        "version": _tool_version_line(["v4l2-ctl", "--version"]) if v4l_path else ("macOS AVFoundation" if os_name == "Darwin" else "not installed"),
+        "path": v4l_path,
+        "detail": "Linux UVC webcam/HDMI dongle controls (install v4l-utils on Ubuntu)" if os_name != "Darwin" else "Uses OpenCV AVFoundation index on macOS",
+    })
+
+    lsusb_path = shutil.which("lsusb") or ""
+    tools.append({
+        "id": "usbutils", "name": "usbutils (lsusb)", "category": "Cameras",
+        "status": "ok" if lsusb_path else ("info" if os_name == "Darwin" else "warn"),
+        "version": "installed" if lsusb_path else "not installed",
+        "path": lsusb_path,
+        "detail": "Inspects USB bus & camera VID/PIDs on Linux",
+    })
+
+    ocr_caps = ocr_pdf.ocr_capabilities()
+    tess_path = ocr_caps.get("tesseract_path") or ""
+    tess_ver = _tool_version_line(["tesseract", "--version"]) if tess_path else "not installed"
+    langs = ocr_caps.get("languages") or []
+    tools.append({
+        "id": "tesseract", "name": "Tesseract OCR CLI", "category": "OCR & Metadata",
+        "status": "ok" if tess_path else "missing",
+        "version": tess_ver, "path": tess_path,
+        "detail": f"{len(langs)} language pack(s): {', '.join(langs[:8])}" if langs else "Install tesseract-ocr & language packs",
+    })
+
+    try:
+        import pymupdf
+        fitz_ver = getattr(pymupdf, "__version__", "installed")
+    except Exception:
+        fitz_ver = "not installed"
+    tools.append({
+        "id": "pymupdf", "name": "PyMuPDF (Searchable PDF)", "category": "OCR & Metadata",
+        "status": "ok" if ocr_caps.get("pymupdf_available") else "missing",
+        "version": str(fitz_ver), "path": "",
+        "detail": "Merges single-pass OCR PDF pages into archival searchable PDFs",
+    })
+
+    cv_ver = getattr(processor.cv2, "__version__", "installed")
+    tools.append({
+        "id": "opencv", "name": "OpenCV + NumPy", "category": "Imaging",
+        "status": "ok",
+        "version": cv_ver, "path": "",
+        "detail": f"Blur QA, auto-crop, laser crop, skew/deskew · Dewarp: {'enabled' if processor.PAGE_DEWARP_AVAILABLE else 'unavailable'}",
+    })
+
+    jp2_ok = "JPEG2000" in Image.SAVE
+    tools.append({
+        "id": "pillow", "name": "Pillow (JPEG 2000)", "category": "Imaging",
+        "status": "ok" if jp2_ok else "warn",
+        "version": pil_version, "path": "",
+        "detail": "JPEG 2000 encoder active" if jp2_ok else "OpenJPEG missing from Pillow build",
+    })
+
+    kdu_path = shutil.which("kdu_compress") or ""
+    if kdu_path:
+        tools.append({
+            "id": "kakadu", "name": "Kakadu (kdu_compress)", "category": "Imaging",
+            "status": "ok", "version": "installed", "path": kdu_path,
+            "detail": "Hardware-accelerated JPEG 2000 binary detected",
+        })
+
+    ssl_path = shutil.which("openssl") or ""
+    ssl_ver = _tool_version_line(["openssl", "version"]) if ssl_path else "not installed"
+    tools.append({
+        "id": "openssl", "name": "OpenSSL (Mobile Camera HTTPS)", "category": "Security",
+        "status": "ok" if ssl_path else "warn",
+        "version": ssl_ver, "path": ssl_path,
+        "detail": "Generates self-signed SAN LAN certs for HTTPS phone cameras (:8443)",
+    })
+
+    if os_name == "Linux":
+        try:
+            gvfs = subprocess.run(["pgrep", "-f", "gvfs-gphoto2-volume-monitor"], capture_output=True, text=True, timeout=2)
+            gvfs_busy = gvfs.returncode == 0
+        except Exception:
+            gvfs_busy = False
+        tools.append({
+            "id": "gvfs", "name": "Linux gvfs-gphoto2 Monitor", "category": "OS Integration",
+            "status": "warn" if gvfs_busy else "ok",
+            "version": "running (may lock USB cameras)" if gvfs_busy else "clear",
+            "path": "",
+            "detail": "Stop/mask gvfs-gphoto2-volume-monitor if USB DSLR gives Error -53" if gvfs_busy else "No desktop USB MTP/PTP lock conflict",
+        })
+
+    # ---- Services & subsystems ----------------------------------------------
+    services: list[dict] = []
+
+    db_path = Path(station.store.db_path)
+    db_mb = round(db_path.stat().st_size / (1024 ** 2), 2) if db_path.exists() else 0.0
+    try:
+        with station.store.conn() as c:
+            wal_mode = c.execute("PRAGMA journal_mode").fetchone()[0]
+            books_total = c.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+            ops_total = c.execute("SELECT COUNT(*) FROM operators WHERE active = 1").fetchone()[0]
+    except Exception:
+        wal_mode, books_total, ops_total = "unknown", 0, 0
+    services.append({
+        "id": "sqlite", "name": "SQLite Store", "status": "ok",
+        "detail": f"{db_path} ({db_mb} MB, mode={wal_mode}) · {books_total} book(s), {ops_total} active agent(s)",
+    })
+
+    scanner_host = (station.s.scanner or "").strip()
+    try:
+        resolved_scanner = socket.gethostbyname(scanner_host) if scanner_host else ""
+    except OSError:
+        resolved_scanner = ""
+    services.append({
+        "id": "host_entry", "name": f"Local Host Entry ({scanner_host or 'unset'})",
+        "status": "ok" if resolved_scanner else "warn",
+        "detail": f"Resolves locally to {resolved_scanner}" if resolved_scanner else f"'{scanner_host}' does not resolve locally — run install-station.sh or add '127.0.0.1 {scanner_host}' to /etc/hosts",
+    })
+
+    with station._jobs_lock:
+        jp2_pending = sum(1 for f in station._jobs.values() if not f.done())
+        ocr_pending = sum(1 for f in station._ocr_jobs.values() if not f.done()) + sum(1 for f in station._meta_jobs.values() if not f.done())
+    services.append({
+        "id": "jp2_pool", "name": "JP2 Background Worker Pool", "status": "ok",
+        "detail": f"{station.s.worker_count()} worker(s) · {jp2_pending} active/queued conversion(s)",
+    })
+    services.append({
+        "id": "ocr_pool", "name": "OCR & Metadata Worker",
+        "status": "ok" if ocr_caps.get("tesseract_available") else "warn",
+        "detail": f"auto_ocr={bool(station.s.background_ocr)} · pdf_on_package={bool(station.s.generate_pdf_ocr)} · lang={station.s.ocr_language or 'eng'} · {ocr_pending} active job(s)",
+    })
+
+    cam_stat = station.rig.status()
+    cam_ok = all(c.get("ok") for c in cam_stat if c.get("role") in station.s.active_roles())
+    cam_summary = ", ".join(
+        f"{c['role']}:{station.s.cameras[c['role']].backend}({'ok' if c.get('ok') else 'err'})"
+        for c in cam_stat
+        if c.get("role") in station.s.active_roles() and c.get("role") in station.s.cameras
+    )
+    services.append({
+        "id": "cameras", "name": "Camera Rig Drivers",
+        "status": "ok" if cam_ok else "warn",
+        "detail": f"Mode={station.s.scan_mode} · {cam_summary}",
+    })
+
+    pstat = station.portal.status()
+    if pstat.get("enrolled"):
+        services.append({
+            "id": "portal_sync", "name": "Central Portal Sync",
+            "status": "ok" if pstat.get("online") else "warn",
+            "detail": f"{pstat.get('url')} · {'Online' if pstat.get('online') else 'Offline/queued'} · {pstat.get('pending_online_books', 0)} open online · {pstat.get('unsynced_books', 0)} unsynced",
+        })
+    else:
+        services.append({
+            "id": "portal_sync", "name": "Central Portal Sync",
+            "status": "off",
+            "detail": "Standalone mode (not enrolled in a central portal)",
+        })
+
+    books_dir = station.local_books_dir()
+    staged_n = sum(1 for p in books_dir.iterdir() if p.is_dir()) if books_dir.exists() else 0
+    services.append({
+        "id": "repub", "name": "Repub Handoff & Local Archive",
+        "status": "ok" if station.s.repub_url else "info",
+        "detail": f"{station.s.repub_url or 'Local-only mode'} · scribe_books={books_dir} ({staged_n} book(s))",
+    })
+
+    ssl_cert = Path(station.root) / "ssl" / "cert.pem"
+    services.append({
+        "id": "https_mobile", "name": "Mobile Camera HTTPS Endpoint",
+        "status": "ok" if ssl_cert.exists() else "info",
+        "detail": f"LAN IP {lan_ip} · {'Self-signed SAN cert generated' if ssl_cert.exists() else 'Starts when OPENSCRIBE_HTTPS_PORT is set (:8443)'}",
+    })
+
+    return {
+        "host": {
+            "os": f"{os_name} {platform.release()}",
+            "distro": distro,
+            "arch": platform.machine(),
+            "python": platform.python_version(),
+            "hostname": hostname,
+            "scanner": scanner_host,
+            "lan_ip": lan_ip,
+            "containerized": containerized,
+            "data_dir": str(station.root),
+            "scribe_books_dir": str(books_dir),
+            "disk_free_gb": disk_free_gb,
+            "disk_total_gb": disk_total_gb,
+            "software": station.s.software,
+        },
+        "tools": tools,
+        "services": services,
+        "checked_at": time.time(),
+    }
+
+
 def collect_diagnostics(station) -> dict:
     """Gather safe, read-only station diagnostics for local display and portal sync."""
     os_name = platform.system()
@@ -511,12 +769,25 @@ def collect_diagnostics(station) -> dict:
             "detail": detail,
             "hint": "" if st.get("ok") else camera_troubleshoot_hint(cfg.backend, detail, os_name),
         })
+    from . import ocr_pdf, processor
+    from PIL import Image
+    ocr_caps = ocr_pdf.ocr_capabilities()
     return {
         "os": f"{os_name} {platform.release()}",
+        "distro": _os_distro_label(),
         "arch": platform.machine(),
         "python": platform.python_version(),
         "gphoto2": gphoto2_version(),
         "opencv": importlib.util.find_spec("cv2") is not None,
+        "tools": {
+            "gphoto2": gphoto2_version(),
+            "tesseract": bool(ocr_caps.get("tesseract_available")),
+            "pymupdf": bool(ocr_caps.get("pymupdf_available")),
+            "opencv": getattr(processor.cv2, "__version__", ""),
+            "jp2": "JPEG2000" in Image.SAVE,
+            "openssl": bool(shutil.which("openssl")),
+            "containerized": Path("/.dockerenv").exists(),
+        },
         "disk_free_gb": disk_free_gb,
         "outbox_count": outbox_count,
         "repub_configured": bool(station.s.repub_url),

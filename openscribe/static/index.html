@@ -3470,7 +3470,7 @@ async function showStation(section) {
   item = null; message = {text:'', err:false};
   const alias = {identity:'settings', packaging:'settings', rules:'settings', defaults:'settings'};
   const tab = section ? (alias[section] || section) : 'cameras';
-  stTab = ['cameras','portal','settings','sets','agents','diagnostics'].includes(tab) ? tab : 'cameras';
+  stTab = ['cameras','portal','settings','sets','agents','diagnostics','system'].includes(tab) ? tab : 'cameras';
   const res = await api('GET', '/api/station');
   st = res.settings; stDirty = false; detected = []; stManaged = res.managed; stPortal = res.portal; stCamToken = res.camera_token || ''; stMobileBase = res.mobile_base_url || '';
   renderCams(res.cameras);
@@ -3514,7 +3514,7 @@ function camCard(role, status) {
 function renderStation(res) {
   const d = st.book_defaults, anySim = Object.values(st.cameras).some(c => c.backend === 'simulated');
   const sets = cfg.collection_sets;
-  const nav = [['cameras','Cameras'],['portal','Central portal'],['settings','Settings'],['sets','Collection sets'],['agents','Agents'],['diagnostics','Diagnostics']];
+  const nav = [['cameras','Cameras'],['portal','Central portal'],['settings','Settings'],['sets','Collection sets'],['agents','Agents'],['diagnostics','Diagnostics'],['system','System info']];
   const hide = t => t === stTab ? '' : 'hidden';
   $('#view').innerHTML = `<div class="hero" style="padding-bottom:10px"><div><h1>Station</h1><p>Station settings and hardware. Book details are set on each book.</p></div></div>
   <div class="station">
@@ -3608,6 +3608,12 @@ function renderStation(res) {
         <div id="agentsbox"><p class="small">Loading…</p></div></section></div>
     <div ${hide('diagnostics')}><section id="st-diagnostics"><h2>Diagnostics</h2><p>Host environment, camera troubleshooting hints, and recent errors (also synced to the central portal).</p>
         <div id="diagbox"><p class="small">Loading…</p></div></section></div>
+    <div ${hide('system')}><section id="st-system">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+          <div><h2 style="margin:0">System Info · Tools &amp; Services</h2><p style="margin:2px 0 0">Live health check of all underlying CLI tools, imaging/OCR libraries, local hosts entry, and background services.</p></div>
+          <button type="button" class="sm ico" id="sysRefreshBtn">${ico('refresh')}<span>Refresh status</span></button>
+        </div>
+        <div id="sysbox"><p class="small">Loading…</p></div></section></div>
     </div>
   </div>`;
   bindStation();
@@ -3615,6 +3621,35 @@ function renderStation(res) {
   bindLocalSets();
   loadAgents();
   loadDiagnostics();
+  loadSystemInfo();
+}
+async function loadSystemInfo() {
+  const box = $('#sysbox'); if (!box) return;
+  const pill = st => {
+    const cls = st === 'ok' ? 'ok' : (st === 'warn' || st === 'missing') ? 'warn' : '';
+    const txt = st === 'ok' ? 'OK' : st === 'missing' ? 'Missing' : st === 'warn' ? 'Attention' : st === 'off' ? 'Off' : 'Info';
+    return `<span class="qa-pill ${cls}">${txt}</span>`;
+  };
+  try {
+    const s = await api('GET', '/api/station/system-info');
+    const h = s.host || {};
+    box.innerHTML = `<dl class="facts" style="max-width:860px;margin-bottom:14px">
+        <dt>OS / Distro</dt><dd class="small">${esc(h.distro || h.os)} (${esc(h.arch)})${h.containerized ? ' · <span class="qa-pill">Docker container</span>' : ' · <span class="qa-pill">Native host</span>'}</dd>
+        <dt>Runtime</dt><dd class="small">Python ${esc(h.python)} · ${esc(h.software)}</dd>
+        <dt>Station / LAN</dt><dd class="small num">${esc(h.scanner || h.hostname)} · LAN ${esc(h.lan_ip)}</dd>
+        <dt>Storage</dt><dd class="small num">${h.disk_free_gb != null ? `${h.disk_free_gb} GB free of ${h.disk_total_gb} GB` : 'unknown'}</dd>
+        <dt>Paths</dt><dd class="small"><code>${esc(h.data_dir)}</code> · <code>${esc(h.scribe_books_dir)}</code></dd>
+      </dl>
+      <h3>Underlying Tools &amp; Libraries</h3>
+      <table class="list" style="margin:6px 0 16px"><thead><tr><th>Tool / Library</th><th>Category</th><th>Status</th><th>Version</th><th>Details</th></tr></thead><tbody>
+        ${(s.tools || []).map(t => `<tr><td><b>${esc(t.name)}</b></td><td class="small">${esc(t.category)}</td><td>${pill(t.status)}</td><td class="small num">${esc(t.version)}</td><td class="small">${esc(t.detail)}${t.path ? ` <code class="muted">${esc(t.path)}</code>` : ''}</td></tr>`).join('')}
+      </tbody></table>
+      <h3>Station Services &amp; Subsystems</h3>
+      <table class="list" style="margin:6px 0 0"><thead><tr><th>Service</th><th>Status</th><th>Details</th></tr></thead><tbody>
+        ${(s.services || []).map(sv => `<tr><td><b>${esc(sv.name)}</b></td><td>${pill(sv.status)}</td><td class="small">${esc(sv.detail)}</td></tr>`).join('')}
+      </tbody></table>`;
+  } catch (err) { box.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
+  if ($('#sysRefreshBtn')) $('#sysRefreshBtn').onclick = loadSystemInfo;
 }
 async function loadDiagnostics() {
   const box = $('#diagbox'); if (!box) return;

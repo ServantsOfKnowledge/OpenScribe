@@ -242,3 +242,21 @@ def test_camera_test_shot_and_detect(client):
     assert bad.status_code == 422  # gphoto2 needs a port
     detect = client.get("/api/station/cameras/detect").json()
     assert "cameras" in detect and "problems" in detect
+
+
+def test_station_system_info_and_scanner_env(client, tmp_path, monkeypatch):
+    from openscribe.config import load_settings
+    monkeypatch.setenv("OPENSCRIBE_SCANNER", "ttscribe42.local")
+    cfg = load_settings(data_dir=tmp_path / "env-test")
+    assert cfg.scanner == "ttscribe42.local"
+
+    res = client.get("/api/station/system-info")
+    assert res.status_code == 200
+    data = res.json()
+    assert "host" in data and data["host"]["python"]
+    tool_ids = {t["id"] for t in data["tools"]}
+    assert {"gphoto2", "tesseract", "pymupdf", "opencv", "pillow", "openssl"}.issubset(tool_ids)
+    svc_ids = {s["id"] for s in data["services"]}
+    assert {"sqlite", "host_entry", "jp2_pool", "ocr_pool", "cameras", "portal_sync", "repub"}.issubset(svc_ids)
+    # Agents cannot inspect admin system-info
+    assert client.get("/api/station/diagnostics").status_code == 200

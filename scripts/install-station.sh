@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# Deploy an SOK OpenScribe capture station (Docker preferred on Linux; auto-warns on macOS USB bottleneck).
+# Deploy an SOK OpenScribe capture station (Docker preferred on Linux; Ubuntu dependency check + hosts entry).
 # Usage:
-#   ./scripts/install-station.sh --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
-#   ./scripts/install-station.sh --mode native      # recommended on macOS for USB DSLRs
-#   ./scripts/install-station.sh --mode docker --usb
+#   ./scripts/install-station.sh --station-name ttscribe01.local --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
+#   ./scripts/install-station.sh --check-deps
+#   ./scripts/install-station.sh --mode native --station-name scribe01.local
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-MODE="auto"          # auto | docker | native
+MODE="auto"            # auto | docker | native
 USB_PASSTHROUGH="auto" # auto | 1 | 0
 PORT=8001
 HTTPS_PORT=8443
 DATA_DIR="./data"
 BOOKS_DIR="./scribe_books"
+STATION_NAME=""
+HOSTS_FILE="/etc/hosts"
+ADD_HOSTS=1
 PORTAL_URL=""
 ENROLL_CODE=""
+CHECK_DEPS_ONLY=0
+SKIP_APT=0
 SKIP_DOCKER_INSTALL=0
 NO_START=0
 
@@ -26,6 +31,9 @@ usage() {
 SOK OpenScribe Station Installer
 
 Options:
+  --station-name <host>        Local station hostname (adds 127.0.0.1 entry in /etc/hosts & sets OPENSCRIBE_SCANNER)
+  --hosts-file <path>          Hosts file path (default: /etc/hosts)
+  --no-hosts                   Do not modify /etc/hosts
   --mode <auto|docker|native>  Deployment mode (default: auto; prefers Docker on Linux, warns on macOS USB DSLRs)
   --portal <url>               Central OpenScribe-Portal URL (optional auto-enroll on first run)
   --code <enroll-code>         One-time enrollment code from Portal (requires --portal)
@@ -34,14 +42,19 @@ Options:
   --data-dir <path>            Persistent station data folder (default: ./data)
   --books-dir <path>           Offline fallback scribe_books folder (default: ./scribe_books)
   --usb / --no-usb             Force USB DSLR passthrough on/off in Docker (default: auto-detect Linux /dev/bus/usb)
+  --check-deps                 Detect OS/Ubuntu system & Python dependencies and exit without modifying anything
+  --skip-apt                   Do not auto-install missing Ubuntu apt packages
   --skip-docker-install        Do not attempt to install Docker automatically if missing
-  --no-start                   Write configuration and exit without launching the station
+  --no-start                   Write configuration + hosts entry and exit without launching the station
   -h, --help                   Show this help
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --station-name) STATION_NAME="${2:-}"; shift 2 ;;
+    --hosts-file) HOSTS_FILE="${2:-/etc/hosts}"; shift 2 ;;
+    --no-hosts) ADD_HOSTS=0; shift ;;
     --mode) MODE="${2:-auto}"; shift 2 ;;
     --portal) PORTAL_URL="${2:-}"; shift 2 ;;
     --code) ENROLL_CODE="${2:-}"; shift 2 ;;
@@ -51,6 +64,8 @@ while [[ $# -gt 0 ]]; do
     --books-dir) BOOKS_DIR="${2:-./scribe_books}"; shift 2 ;;
     --usb) USB_PASSTHROUGH=1; shift ;;
     --no-usb) USB_PASSTHROUGH=0; shift ;;
+    --check-deps) CHECK_DEPS_ONLY=1; shift ;;
+    --skip-apt) SKIP_APT=1; shift ;;
     --skip-docker-install) SKIP_DOCKER_INSTALL=1; shift ;;
     --no-start) NO_START=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -60,6 +75,151 @@ done
 
 cd "${REPO_DIR}"
 OS="$(uname -s)"
+
+detect_default_station_name() {
+  python3 -c '
+import json, pathlib, socket
+for p in [pathlib.Path("data/station.json"), pathlib.Path("openscribe.json")]:
+    if p.exists():
+        try:
+            d = json.loads(p.read_text())
+            if d.get("scanner"):
+                print(d["scanner"].strip())
+                raise SystemExit(0)
+        except Exception:
+            pass
+h = socket.gethostname().split(".")[0] or "scribe"
+print(f"{h}.local")
+' 2>/dev/null || echo "scribe.local"
+}
+
+detect_dependencies() {
+  echo "=== OpenScribe System & Ubuntu Dependency Check (${OS}) ==="
+  local missing_apt=()
+  if [[ "${OS}" == "Linux" ]] && command -v dpkg-query >/dev/null 2>&1; then
+    local pkgs=(python3 python3-venv python3-pip gphoto2 libgphoto2-dev tesseract-ocr tesseract-ocr-eng openssl usbutils v4l-utils libgl1 libglib2.0-0 curl)
+    for pkg in "${pkgs[@]}"; do
+      if dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q "install ok installed"; then
+        printf "  [OK]      apt:%s\n" "${pkg}"
+      else
+        printf "  [MISSING] apt:%s\n" "${pkg}"
+        missing_apt+=("${pkg}")
+      fi
+    done
+  else
+    for bin in python3 gphoto2 tesseract openssl curl; do
+      if command -v "${bin}" >/dev/null 2>&1; then
+        printf "  [OK]      bin:%s (%s)\n" "${bin}" "$(command -v "${bin}")"
+      else
+        printf "  [MISSING] bin:%s\n" "${bin}"
+      fi
+    done
+  fi
+
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    printf "  [OK]      docker + compose (%s)\n" "$(docker --version | head -n1)"
+  else
+    printf "  [MISSING] docker / docker compose v2\n"
+  fi
+
+  if [[ "${OS}" == "Linux" ]]; then
+    if [[ -d /dev/bus/usb ]]; then
+      printf "  [OK]      /dev/bus/usb present\n"
+    else
+      printf "  [WARN]    /dev/bus/usb not found\n"
+    fi
+    if pgrep -f gvfs-gphoto2-volume-monitor >/dev/null 2>&1; then
+      printf "  [WARN]    gvfs-gphoto2-volume-monitor active (may steal USB DSLRs -> Error -53)\n"
+    else
+      printf "  [OK]      no gvfs-gphoto2 USB conflict detected\n"
+    fi
+    local grps
+    grps="$(id -Gn 2>/dev/null || true)"
+    for grp in video plugdev; do
+      if echo " ${grps} " | grep -q " ${grp} "; then
+        printf "  [OK]      user in group '%s'\n" "${grp}"
+      else
+        printf "  [INFO]    user not in group '%s' (needed only for rootless USB/webcam access)\n" "${grp}"
+      fi
+    done
+  fi
+
+  if [[ "${#missing_apt[@]}" -gt 0 ]]; then
+    echo "MISSING_APT=${missing_apt[*]}"
+  fi
+}
+
+install_ubuntu_apt_deps() {
+  local mode="$1"
+  [[ "${OS}" == "Linux" ]] || return 0
+  command -v apt-get >/dev/null 2>&1 || return 0
+  [[ "${SKIP_APT}" -eq 0 ]] || return 0
+
+  local wanted=()
+  if [[ "${mode}" == "native" ]]; then
+    wanted=(python3 python3-venv python3-pip gphoto2 libgphoto2-dev tesseract-ocr tesseract-ocr-eng openssl usbutils v4l-utils libgl1 libglib2.0-0 curl)
+  else
+    # Even in Docker mode, usbutils + curl help inspect host USB ports and healthchecks cleanly.
+    wanted=(usbutils curl)
+  fi
+
+  local need=()
+  for pkg in "${wanted[@]}"; do
+    if ! dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q "install ok installed"; then
+      need+=("${pkg}")
+    fi
+  done
+  if [[ "${#need[@]}" -gt 0 ]]; then
+    echo "Installing missing Ubuntu packages: ${need[*]}"
+    local prefix=""
+    [[ "$(id -u)" -ne 0 ]] && prefix="sudo"
+    ${prefix} apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive ${prefix} apt-get install -y --no-install-recommends "${need[@]}"
+  fi
+}
+
+update_hosts_entry() {
+  local host="$1"
+  local file="$2"
+  [[ -n "${host}" && "${ADD_HOSTS}" -eq 1 ]] || return 0
+  if [[ "${host}" == "localhost" || "${host}" == "127.0.0.1" || "${host}" == "::1" ]]; then
+    return 0
+  fi
+  if ! [[ "${host}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "Warning: skipping invalid hostname '${host}' for hosts entry." >&2
+    return 0
+  fi
+  local line="127.0.0.1 ${host} # OpenScribe station"
+  local prefix=""
+  if [[ ! -w "${file}" && ! -w "$(dirname "${file}")" ]] && [[ "$(id -u)" -ne 0 ]]; then
+    prefix="sudo"
+  fi
+  if [[ -f "${file}" ]] && grep -Eq "^127\.0\.0\.1[[:space:]]+${host}([[:space:]]|$)" "${file}"; then
+    echo "Host entry already present in ${file}: 127.0.0.1 ${host}"
+    return 0
+  fi
+  echo "Adding local host entry to ${file}: ${line}"
+  if [[ -n "${prefix}" ]]; then
+    printf "%s\n" "${line}" | ${prefix} tee -a "${file}" >/dev/null || echo "Warning: could not update ${file} (continuing)." >&2
+  else
+    mkdir -p "$(dirname "${file}")"
+    printf "%s\n" "${line}" >> "${file}"
+  fi
+}
+
+if [[ "${CHECK_DEPS_ONLY}" -eq 1 ]]; then
+  detect_dependencies
+  exit 0
+fi
+
+if [[ -z "${STATION_NAME}" ]]; then
+  STATION_NAME="$(detect_default_station_name)"
+  if [[ -t 0 ]]; then
+    read -r -p "Local scribe hostname for /etc/hosts & UI [${STATION_NAME}]: " INPUT_NAME
+    INPUT_NAME="${INPUT_NAME//[[:space:]]/}"
+    [[ -n "${INPUT_NAME}" ]] && STATION_NAME="${INPUT_NAME}"
+  fi
+fi
 
 if [[ "${OS}" == "Darwin" && "${MODE}" == "docker" ]]; then
   echo "Warning [macOS Docker Bottleneck]: Docker Desktop for macOS runs inside a VM and cannot pass USB DSLRs (gphoto2) into containers." >&2
@@ -94,18 +254,23 @@ ensure_docker() {
 }
 
 mkdir -p "${DATA_DIR}" "${BOOKS_DIR}"
+detect_dependencies
+update_hosts_entry "${STATION_NAME}" "${HOSTS_FILE}"
 
-if [[ "${MODE}" == "native" ]]; then
-  cat > .env <<EOF
+cat > .env <<EOF
 OPENSCRIBE_PORT=${PORT}
 OPENSCRIBE_HTTPS_PORT=${HTTPS_PORT}
 OPENSCRIBE_DATA_DIR=${DATA_DIR}
 OPENSCRIBE_BOOKS_DIR=${BOOKS_DIR}
+OPENSCRIBE_SCANNER=${STATION_NAME}
 EOF
+
+if [[ "${MODE}" == "native" ]]; then
   if [[ "${NO_START}" -eq 1 ]]; then
-    echo "--no-start set; native configuration prepared."
+    echo "--no-start set; native configuration written to .env (scanner=${STATION_NAME})."
     exit 0
   fi
+  install_ubuntu_apt_deps "native"
   VENV_DIR="${REPO_DIR}/.venv"
   if [[ ! -d "${VENV_DIR}" ]]; then
     echo "Creating Python virtualenv in ${VENV_DIR}..."
@@ -114,8 +279,9 @@ EOF
   "${VENV_DIR}/bin/pip" install -q -r requirements.txt
   echo "Installing SOK OpenScribe desktop launcher..."
   "${VENV_DIR}/bin/python" -m openscribe install-desktop || true
-  echo "Starting OpenScribe natively on http://127.0.0.1:${PORT} ..."
+  echo "Starting OpenScribe natively on http://${STATION_NAME}:${PORT} ..."
   exec env OPENSCRIBE_DATA="${DATA_DIR}" OPENSCRIBE_LOCAL_BOOKS="${BOOKS_DIR}" \
+    OPENSCRIBE_SCANNER="${STATION_NAME}" \
     OPENSCRIBE_HOST=0.0.0.0 OPENSCRIBE_PORT="${PORT}" OPENSCRIBE_HTTPS_PORT="${HTTPS_PORT}" \
     "${VENV_DIR}/bin/python" -m openscribe
 fi
@@ -133,18 +299,10 @@ fi
 if [[ "${OS}" == "Linux" && "${USB_PASSTHROUGH}" -eq 1 ]]; then
   if pgrep -f gvfs-gphoto2-volume-monitor >/dev/null 2>&1; then
     echo "Notice [USB Claim Bottleneck]: gvfs-gphoto2-volume-monitor is running on the Linux host and may block DSLR capture (-53)." >&2
-    echo "  -> Stopping/masking user gvfs-gphoto2-volume-monitor if permitted..." >&2
     pkill -f gvfs-gphoto2-volume-monitor >/dev/null 2>&1 || true
     systemctl --user mask gvfs-gphoto2-volume-monitor.service >/dev/null 2>&1 || true
   fi
 fi
-
-cat > .env <<EOF
-OPENSCRIBE_PORT=${PORT}
-OPENSCRIBE_HTTPS_PORT=${HTTPS_PORT}
-OPENSCRIBE_DATA_DIR=${DATA_DIR}
-OPENSCRIBE_BOOKS_DIR=${BOOKS_DIR}
-EOF
 
 COMPOSE_FILES=(-f docker-compose.yml)
 if [[ "${USB_PASSTHROUGH}" -eq 1 ]]; then
@@ -152,6 +310,7 @@ if [[ "${USB_PASSTHROUGH}" -eq 1 ]]; then
 fi
 
 echo "Configured OpenScribe station (.env):"
+echo "  Station Name : ${STATION_NAME}"
 echo "  Mode         : Docker (USB passthrough: $([[ "${USB_PASSTHROUGH}" -eq 1 ]] && echo "enabled (/dev/bus/usb)" || echo "disabled"))"
 echo "  HTTP UI Port : ${PORT}"
 echo "  HTTPS Cam    : ${HTTPS_PORT}"
@@ -163,6 +322,7 @@ if [[ "${NO_START}" -eq 1 ]]; then
   exit 0
 fi
 
+install_ubuntu_apt_deps "docker"
 ensure_docker
 
 echo "Building and starting OpenScribe station container..."
@@ -194,6 +354,6 @@ fi
 
 echo ""
 echo "SOK OpenScribe Station is running!"
-echo "  Station Web UI       : http://127.0.0.1:${PORT}"
-echo "  Mobile Camera HTTPS  : https://127.0.0.1:${HTTPS_PORT}/camera (use station LAN IP on phones)"
+echo "  Local Station URL    : http://${STATION_NAME}:${PORT} (or http://127.0.0.1:${PORT})"
+echo "  Mobile Camera HTTPS  : https://${STATION_NAME}:${HTTPS_PORT}/camera (use station LAN IP on phones)"
 echo "  Emergency Admin Reset: docker compose exec openscribe python -m openscribe reset-password <username>"

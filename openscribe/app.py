@@ -385,6 +385,11 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         from .diagnostics import collect_diagnostics
         return collect_diagnostics(station)
 
+    @app.get("/api/station/system-info")
+    def station_system_info(op: dict = Depends(admin)):
+        from .diagnostics import collect_system_info
+        return collect_system_info(station)
+
     @app.post("/api/station/release-usb")
     def release_usb(op: dict = Depends(admin)):
         from .cameras.gphoto2_driver import release_macos_ptp

@@ -251,13 +251,13 @@ python -m openscribe install-desktop
   ./scripts/install-portal.sh --domain portal.servantsofknowledge.in
   ```
   Prompts for or takes `--domain`, installs Docker if missing, puts **Caddy** in front of the single-worker Portal container for automatic Let's Encrypt TLS on `:443`, mounts `./portal-data` persistently, and exposes `docker compose exec portal python -m portal reset-password <username>` for admin recovery.
-- **Capture Station at the Cradle (Docker on Linux / Native App on macOS USB DSLRs)**:
+- **Capture Station at the Cradle (Ubuntu Dependency Check + `/etc/hosts` + Docker / Native)**:
   ```bash
   git clone https://github.com/ServantsOfKnowledge/OpenScribe.git
   cd OpenScribe
-  ./scripts/install-station.sh --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
+  ./scripts/install-station.sh --station-name ttscribe01.local --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
   ```
-  Installs `gphoto2`, `tesseract-ocr`, OpenCV, and PyMuPDF, mounts `./data` and `./scribe_books`, exposes `:8001` (HTTP UI) + `:8443` (LAN HTTPS for mobile phone cameras), masks host `gvfs-gphoto2` conflicts on Linux, and auto-detects `/dev/bus/usb` passthrough via `docker-compose.usb.yml`.
+  Detects Ubuntu `apt` dependencies (`gphoto2`, `libgphoto2-dev`, `tesseract-ocr`, `usbutils`, `v4l-utils`, `libgl1`, `openssl`) and installs missing packages, adds an idempotent `127.0.0.1 <station-name>` entry to `/etc/hosts` for easy browser access (`http://ttscribe01.local:8001`), mounts `./data` and `./scribe_books`, exposes `:8001` (HTTP UI) + `:8443` (LAN HTTPS), masks host `gvfs-gphoto2` conflicts, and auto-enables `/dev/bus/usb` via `docker-compose.usb.yml`. Inspect live status of all underlying tools, services, and synced fleet tool versions anytime on **Station → System info** (`#/station/system`) and Portal **System & Settings** (`#/system`).
 
 ### 5.4 Docker Architecture Bottlenecks & Where Each Component Must Run
 | Component | Where It Runs | Real Bottleneck / Constraint & Mitigation |

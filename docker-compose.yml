@@ -11,6 +11,7 @@ services:
     environment:
       OPENSCRIBE_DATA: /app/data
       OPENSCRIBE_LOCAL_BOOKS: /app/scribe_books
+      OPENSCRIBE_SCANNER: ${OPENSCRIBE_SCANNER:-}
       OPENSCRIBE_HOST: 0.0.0.0
       OPENSCRIBE_PORT: 8001
       OPENSCRIBE_HTTPS_PORT: 8443

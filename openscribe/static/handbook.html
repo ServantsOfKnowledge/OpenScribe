@@ -129,7 +129,7 @@
         <div><b>Publisher &amp; Developed By</b><br><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a></div>
         <div><b>Architecture &amp; Author</b><br>Omshivaprakash (Lead Maintainer)</div>
         <div><b>Repositories</b><br><code>OpenScribe</code> &amp; <code>OpenScribe-Portal</code></div>
-        <div><b>Verification</b><br>107 tests verified (88 Station + 19 Portal)</div>
+        <div><b>Verification</b><br>109 tests verified (89 Station + 20 Portal)</div>
       </div>
     </section>
 
@@ -316,9 +316,9 @@ python -m openscribe install-desktop</pre>
       <pre># Central Portal on Main Server (domain + automatic HTTPS via Caddy)
 ./scripts/install-portal.sh --domain portal.servantsofknowledge.in
 
-# Capture Station at the Cradle (Docker w/ USB on Linux; --mode native for USB DSLRs on macOS)
-./scripts/install-station.sh --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM</pre>
-      <p><b>Key Deployment Constraints &amp; Recovery:</b> Host <b>OpenScribe-Portal</b> centrally behind HTTPS (single worker for SQLite WAL safety; stores metadata/rights/status only, no raw page images). Run <b>OpenScribe</b> locally where cameras plug in: Linux Docker passes <code>/dev/bus/usb</code> via <code>docker-compose.usb.yml</code> (stop host <code>gvfs-gphoto2</code> to avoid USB <code>-53</code> locks); macOS Docker VMs cannot pass USB DSLRs, so use <code>--mode native</code> for USB DSLRs on macOS. Remote offline stations keep <code>isbn_lookup</code> / <code>repub_upload</code> items open and sync in full on reconnect. Portal admins can reset any user/admin password from <b>People &rarr; Reset password</b> (with optional temporary password &amp; forced change) or via <code>docker compose exec portal python -m portal reset-password &lt;user&gt;</code>.</p>
+# Capture Station at the Cradle (Ubuntu deps check + /etc/hosts entry + Docker / Native)
+./scripts/install-station.sh --station-name ttscribe01.local --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM</pre>
+      <p><b>Key Deployment Constraints, System Info &amp; Recovery:</b> Host <b>OpenScribe-Portal</b> centrally behind HTTPS (single worker for SQLite WAL safety; stores metadata/rights/status only, no raw page images). Run <b>OpenScribe</b> locally where cameras plug in: on Ubuntu, <code>install-station.sh</code> detects/installs dependencies, adds <code>127.0.0.1 &lt;station-name&gt;</code> in <code>/etc/hosts</code>, stops host <code>gvfs-gphoto2</code>, and passes <code>/dev/bus/usb</code> via <code>docker-compose.usb.yml</code>; macOS Docker VMs cannot pass USB DSLRs, so use <code>--mode native</code> on macOS. Inspect all underlying tools and background services anytime under <b>Station &rarr; System info</b> (<code>#/station/system</code>) and Portal <b>System &amp; Settings</b> (<code>#/system</code>). Portal admins can reset any user/admin password from <b>People &rarr; Reset password</b> or via <code>docker compose exec portal python -m portal reset-password &lt;user&gt;</code>.</p>
     </section>
 
     <!-- CH 6 -->

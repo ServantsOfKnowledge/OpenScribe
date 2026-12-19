@@ -10,12 +10,17 @@ Archival book capture station — developed by [Servants of Knowledge (servantso
 ## Quick Deploy (Docker Preferred)
 
 ```bash
-# Linux workstation with USB DSLRs (auto-detects /dev/bus/usb and handles gvfs locks):
-./scripts/install-station.sh --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
+# Linux workstation with USB DSLRs (auto-detects Ubuntu deps, adds local /etc/hosts entry, passes /dev/bus/usb):
+./scripts/install-station.sh --station-name ttscribe01.local --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM
+
+# Check Ubuntu/macOS dependencies only:
+./scripts/install-station.sh --check-deps
 
 # macOS workstation with USB DSLRs (native desktop launcher, since Docker VM blocks USB DSLRs):
-./scripts/install-station.sh --mode native
+./scripts/install-station.sh --mode native --station-name ttscribe01.local
 ```
+
+Once running, inspect all CLI tools (`gphoto2`, `tesseract`, `OpenCV`, `PyMuPDF`, `Pillow JP2`, `OpenSSL`, `v4l2-ctl`), `/etc/hosts` resolution, and background workers under **Station → System info** (`#/station/system`).
 
 Manual run:
 ```bash

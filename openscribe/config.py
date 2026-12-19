@@ -386,6 +386,10 @@ def load_settings(path: str | None = None, data_dir: str | Path | None = None) -
         s.collection_sets_file = local_sets
     if s.station_file.exists():
         _apply_file(s, json.loads(s.station_file.read_text()), str(s.station_file))
+    if os.environ.get("OPENSCRIBE_SCANNER"):
+        s.scanner = os.environ["OPENSCRIBE_SCANNER"].strip()
+    if os.environ.get("OPENSCRIBE_LOCAL_BOOKS"):
+        s.local_books_dir = os.environ["OPENSCRIBE_LOCAL_BOOKS"].strip()
     if os.environ.get("OPENSCRIBE_REPUB_URL"):
         s.repub_url = os.environ["OPENSCRIBE_REPUB_URL"].strip().rstrip("/")
     if os.environ.get("OPENSCRIBE_REPUB_TOKEN"):
