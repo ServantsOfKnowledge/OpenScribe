@@ -1766,18 +1766,22 @@ class Station:
     @staticmethod
     def _detect_skew(work) -> float:
         """Detect page skew angle (degrees CCW needed to straighten) via Canny + Hough lines."""
+        import numpy as np
         cv2 = processor.cv2
         gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
-        h, w = gray.shape
-        scale = min(1.0, 1000.0 / max(h, w))
+        h, w = gray.shape[:2]
+        scale = min(1.0, 1000.0 / max(1, h, w))
         small = cv2.resize(gray, (max(1, int(w * scale)), max(1, int(h * scale)))) if scale < 1 else gray
         edges = cv2.Canny(cv2.GaussianBlur(small, (5, 5), 0), 50, 150)
-        min_len = max(30, int(min(small.shape) * 0.12))
+        min_len = max(30, int(min(small.shape[:2]) * 0.12))
         lines = cv2.HoughLinesP(edges, 1, math.pi / 1800, threshold=60, minLineLength=min_len, maxLineGap=20)
         if lines is None:
             return 0.0
+        arr_lines = np.asarray(lines)
+        if arr_lines.size < 4:
+            return 0.0
         angles = []
-        for line in lines[:, 0]:
+        for line in arr_lines.reshape(-1, 4):
             dx, dy = float(line[2] - line[0]), float(line[3] - line[1])
             ang = math.degrees(math.atan2(dy, dx))
             for ref in (0.0, 90.0, -90.0, 180.0, -180.0):
@@ -1862,8 +1866,8 @@ class Station:
         if best_rect is not None:
             x, y, bw, bh = best_rect
             sub = (mask[y : y + bh, x : x + bw] > 0)
-            row_cov = sub.mean(axis=1)
-            col_cov = sub.mean(axis=0)
+            row_cov = np.atleast_1d(sub.mean(axis=1))
+            col_cov = np.atleast_1d(sub.mean(axis=0))
             ys = np.where(row_cov >= 0.42)[0]
             xs = np.where(col_cov >= 0.42)[0]
             if len(xs) and len(ys):
@@ -1874,12 +1878,11 @@ class Station:
                 minx, miny = min(w - 1, minx + inset), min(h - 1, miny + inset)
                 maxx, maxy = max(minx + 1, maxx - inset), max(miny + 1, maxy - inset)
                 box = [minx, miny, maxx, maxy]
-        return box
 
         # Also trim any dark near-black borders (e.g. uneven lighting or unlit desk edge)
         if box is None:
-            row_p75 = np.percentile(gray, 75, axis=1)
-            col_p75 = np.percentile(gray, 75, axis=0)
+            row_p75 = np.atleast_1d(np.percentile(gray, 75, axis=1))
+            col_p75 = np.atleast_1d(np.percentile(gray, 75, axis=0))
             dark_cut = max(28.0, min(65.0, center_med * 0.35))
             ys = np.where(row_p75 >= dark_cut)[0]
             xs = np.where(col_p75 >= dark_cut)[0]
@@ -1889,7 +1892,7 @@ class Station:
         if not box:
             return None
         minx, miny, maxx, maxy = box
-        if maxx - minx < int(w * 0.20) or maxy - miny < int(h * 0.20):
+        if maxx - minx < int(w * 0.15) or maxy - miny < int(h * 0.15):
             return None
         min_trim = max(4, int(min(w, h) * 0.004))
         if minx < min_trim and miny < min_trim and (w - maxx) < min_trim and (h - maxy) < min_trim:

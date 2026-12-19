@@ -1,8 +1,14 @@
 """Start the station, launch standalone app mode, or recover access to it.
 
     python -m openscribe                          start on http://127.0.0.1:8000
-    python -m openscribe app                      start station + open standalone desktop window
-    python -m openscribe install-desktop [dir]    create SOK OpenScribe desktop launcher (.app/.desktop)
+    python -m openscribe app [--url URL]          open standalone desktop window (starts local server unless --url)
+    python -m openscribe tray [--url URL]         start desktop system-tray applet
+    python -m openscribe install-desktop [options]
+        [dir]                                     target Applications directory
+        --url URL                                 open a running Docker station or Portal URL
+        --name TITLE                              launcher name (default: SOK OpenScribe)
+        --tray                                    install a SOK OpenScribe Tray launcher
+        --autostart                               also add Linux ~/.config/autostart entry (with --tray)
     python -m openscribe add-admin USERNAME       add an admin (asks for name and password)
     python -m openscribe reset-password USERNAME  set a new password and reactivate the agent
 """
@@ -105,11 +111,38 @@ def _run_server_and_config() -> tuple:
     return uvicorn, app, host, port, kwargs
 
 
-def launch_app_mode() -> None:
-    """Start the local OpenScribe station server and open a standalone client window."""
+def launch_client_window(url: str, title: str = "SOK OpenScribe") -> None:
+    """Open a standalone window for ``url`` (PyWebView, Chromium --app, GNOME Web, or default browser)."""
+    try:
+        import webview  # optional native WebView window
+    except ImportError:
+        webview = None
+
+    if webview is not None:
+        webview.create_window(title, url, width=1440, height=900)
+        webview.start()
+        return
+
+    browser = _find_chromium_app_browser()
+    if browser:
+        subprocess.Popen([browser, f"--app={url}"], start_new_session=True)
+        return
+    epiphany = shutil.which("epiphany-browser") or shutil.which("epiphany")
+    if epiphany:
+        subprocess.Popen([epiphany, url], start_new_session=True)
+        return
+    webbrowser.open(url)
+
+
+def launch_app_mode(url: str = "", title: str = "SOK OpenScribe") -> None:
+    """Open a standalone client window, starting the local OpenScribe server unless ``url`` is given."""
+    if url:
+        launch_client_window(url, title)
+        return
+
     uvicorn, app, host, port, kwargs = _run_server_and_config()
     url_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
-    url = f"http://{url_host}:{port}/"
+    target_url = f"http://{url_host}:{port}/"
     try:
         import webview  # optional native WebView window
     except ImportError:
@@ -120,7 +153,7 @@ def launch_app_mode() -> None:
         srv = uvicorn.Server(cfg)
         threading.Thread(target=srv.run, name="openscribe-http", daemon=True).start()
         _wait_ready(url_host, port)
-        webview.create_window("SOK OpenScribe", url, width=1440, height=900)
+        webview.create_window(title, target_url, width=1440, height=900)
         webview.start()
         srv.should_exit = True
         return
@@ -128,27 +161,40 @@ def launch_app_mode() -> None:
     def _open_window() -> None:
         if not _wait_ready(url_host, port):
             return
-        browser = _find_chromium_app_browser()
-        if browser:
-            subprocess.Popen([browser, f"--app={url}"], start_new_session=True)
-        else:
-            webbrowser.open(url)
+        launch_client_window(target_url, title)
 
     threading.Thread(target=_open_window, name="openscribe-browser", daemon=True).start()
     uvicorn.run(app, host=host, port=port, **kwargs)
 
 
-def create_desktop_shortcut(dest: str | Path | None = None, platform_name: str | None = None) -> Path:
-    """Create a one-click desktop launcher (.app on macOS or .desktop on Linux)."""
+def create_desktop_shortcut(
+    dest: str | Path | None = None,
+    platform_name: str | None = None,
+    *,
+    url: str = "",
+    name: str = "",
+    tray: bool = False,
+    autostart: bool = False,
+) -> Path:
+    """Create a one-click desktop launcher (.app on macOS or .desktop on Linux) for Station, Portal, or Tray."""
     plat = platform_name or sys.platform
     project_root = Path(__file__).resolve().parent.parent
     icon_src = Path(__file__).resolve().parent / "static" / "assets" / "sok-logo-512.png"
     py = shlex.quote(sys.executable)
     wd = shlex.quote(str(project_root))
 
+    app_name = name.strip() or ("SOK OpenScribe Tray" if tray else "SOK OpenScribe")
+    if tray:
+        subcmd = f"tray --url {shlex.quote(url)}" if url else "tray"
+    elif url:
+        subcmd = f"app --url {shlex.quote(url)} --title {shlex.quote(app_name)}"
+    else:
+        subcmd = "app"
+    slug = "".join(c.lower() if c.isalnum() else "-" for c in app_name).strip("-") or "sok-openscribe"
+
     if plat == "darwin":
         base_dir = Path(dest) if dest else (Path.home() / "Applications")
-        app_dir = base_dir / "SOK OpenScribe.app"
+        app_dir = base_dir / f"{app_name}.app"
         macos_dir = app_dir / "Contents" / "MacOS"
         res_dir = app_dir / "Contents" / "Resources"
         macos_dir.mkdir(parents=True, exist_ok=True)
@@ -160,9 +206,9 @@ def create_desktop_shortcut(dest: str | Path | None = None, platform_name: str |
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
             '<plist version="1.0"><dict>\n'
-            '  <key>CFBundleName</key><string>SOK OpenScribe</string>\n'
-            '  <key>CFBundleDisplayName</key><string>SOK OpenScribe</string>\n'
-            '  <key>CFBundleIdentifier</key><string>org.servantsofknowledge.openscribe</string>\n'
+            f'  <key>CFBundleName</key><string>{app_name}</string>\n'
+            f'  <key>CFBundleDisplayName</key><string>{app_name}</string>\n'
+            f'  <key>CFBundleIdentifier</key><string>org.servantsofknowledge.{slug}</string>\n'
             '  <key>CFBundleVersion</key><string>0.2</string>\n'
             '  <key>CFBundlePackageType</key><string>APPL</string>\n'
             '  <key>CFBundleExecutable</key><string>OpenScribe</string>\n'
@@ -171,26 +217,42 @@ def create_desktop_shortcut(dest: str | Path | None = None, platform_name: str |
         )
         (app_dir / "Contents" / "Info.plist").write_text(plist)
         launcher = macos_dir / "OpenScribe"
-        launcher.write_text(f"#!/bin/zsh\ncd {wd}\nexec {py} -m openscribe app\n")
+        launcher.write_text(f"#!/bin/zsh\ncd {wd}\nexec {py} -m openscribe {subcmd}\n")
         launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         return app_dir
 
     base_dir = Path(dest) if dest else (Path.home() / ".local" / "share" / "applications")
     base_dir.mkdir(parents=True, exist_ok=True)
-    desktop = base_dir / "sok-openscribe.desktop"
+    desktop = base_dir / f"{slug}.desktop"
     desktop.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=SOK OpenScribe\n"
-        "Comment=Book digitization capture station for Servants of Knowledge\n"
+        f"Name={app_name}\n"
+        f"Comment={app_name} for Servants of Knowledge\n"
         f"Path={project_root}\n"
-        f"Exec={py} -m openscribe app\n"
+        f"Exec={py} -m openscribe {subcmd}\n"
         f"Icon={icon_src}\n"
         "Terminal=false\n"
         "Categories=Graphics;Utility;\n"
     )
     desktop.chmod(desktop.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    if autostart and dest is None:
+        auto_dir = Path.home() / ".config" / "autostart"
+        auto_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(desktop, auto_dir / desktop.name)
     return desktop
+
+
+def _parse_flag(args: list[str], flag: str, default: str = "") -> tuple[str, list[str]]:
+    out, val, i = [], default, 0
+    while i < len(args):
+        if args[i] == flag and i + 1 < len(args):
+            val = args[i + 1]
+            i += 2
+        else:
+            out.append(args[i])
+            i += 1
+    return val, out
 
 
 def main(argv: list[str]) -> None:
@@ -198,11 +260,31 @@ def main(argv: list[str]) -> None:
         uvicorn, app, host, port, kwargs = _run_server_and_config()
         uvicorn.run(app, host=host, port=port, **kwargs)
         return
-    if argv[0] == "app" and len(argv) == 1:
-        launch_app_mode()
+    if argv[0] == "app":
+        url, rest = _parse_flag(argv[1:], "--url")
+        title, rest = _parse_flag(rest, "--title", "SOK OpenScribe")
+        if rest:
+            sys.exit(__doc__)
+        launch_app_mode(url=url, title=title)
         return
-    if argv[0] == "install-desktop" and len(argv) in (1, 2):
-        path = create_desktop_shortcut(argv[1] if len(argv) == 2 else None)
+    if argv[0] == "tray":
+        url, rest = _parse_flag(argv[1:], "--url", "http://127.0.0.1:8001")
+        portal_url, rest = _parse_flag(rest, "--portal")
+        if rest:
+            sys.exit(__doc__)
+        from .tray import run_tray
+        run_tray(url=url, portal_url=portal_url)
+        return
+    if argv[0] == "install-desktop":
+        rest = list(argv[1:])
+        tray = "--tray" in rest
+        autostart = "--autostart" in rest
+        rest = [a for a in rest if a not in ("--tray", "--autostart")]
+        url, rest = _parse_flag(rest, "--url")
+        name, rest = _parse_flag(rest, "--name")
+        if len(rest) > 1:
+            sys.exit(__doc__)
+        path = create_desktop_shortcut(rest[0] if rest else None, url=url, name=name, tray=tray, autostart=autostart)
         print(f"Created desktop launcher: {path}")
         return
 

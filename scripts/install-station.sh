@@ -361,8 +361,16 @@ if [[ -n "${PORTAL_URL}" && -n "${ENROLL_CODE}" ]]; then
     || echo "Note: Auto-enroll skipped (station may already be set up or code expired). Connect in Station -> Central portal." >&2
 fi
 
+if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" || "${OS}" == "Darwin" ]] && command -v python3 >/dev/null 2>&1; then
+  python3 -m openscribe install-desktop --url "http://${STATION_NAME}:${PORT}" >/dev/null 2>&1 || true
+  if [[ -n "${PORTAL_URL}" ]]; then
+    python3 -m openscribe install-desktop --url "${PORTAL_URL}" --name "SOK OpenScribe Portal" >/dev/null 2>&1 || true
+  fi
+fi
+
 echo ""
 echo "SOK OpenScribe Station is running!"
 echo "  Local Station URL    : http://${STATION_NAME}:${PORT} (or http://127.0.0.1:${PORT})"
 echo "  Mobile Camera HTTPS  : https://${STATION_NAME}:${HTTPS_PORT}/camera (use station LAN IP on phones)"
+echo "  Desktop Tray Applet  : python3 -m openscribe tray --url http://127.0.0.1:${PORT}"
 echo "  Emergency Admin Reset: docker compose exec openscribe python -m openscribe reset-password <username>"

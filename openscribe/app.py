@@ -281,8 +281,11 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception):
+        import traceback
         logging.getLogger("openscribe.app").exception("Unhandled server error on %s %s", request.method, request.url.path)
-        return JSONResponse({"detail": f"Server error ({exc.__class__.__name__}): {exc}"}, status_code=500)
+        tb = traceback.extract_tb(exc.__traceback__)
+        loc = f" at {Path(tb[-1].filename).name}:{tb[-1].lineno}" if tb else ""
+        return JSONResponse({"detail": f"Server error ({exc.__class__.__name__}{loc}): {exc}"}, status_code=500)
 
     @app.get("/")
     def index():

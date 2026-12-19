@@ -304,7 +304,8 @@ def test_unhandled_server_error_returns_json_detail(tmp_path):
         app.state.station.create_item = boom
         r = c.post("/api/items", json={"identifier": "sok.err.test", "title": "Err"})
         assert r.status_code == 500
-        assert "Server error (RuntimeError): simulated disk failure" in r.json()["detail"]
+        assert "Server error (RuntimeError" in r.json()["detail"]
+        assert "simulated disk failure" in r.json()["detail"]
 
 
 def test_model_dict_supports_pydantic_v1_and_v2():
@@ -385,3 +386,27 @@ def test_allowed_collection_sets_and_defaults(client):
     b_fol = client.post("/api/items", json={"identifier": "acs-folio-default", "title": "Folio Default"})
     assert b_fol.status_code == 201
     assert client.get("/api/items/acs-folio-default").json()["effective_scan_mode"] == "folio"
+
+
+def test_desktop_shortcut_url_tray_and_tray_helpers(tmp_path):
+    from openscribe.__main__ import create_desktop_shortcut
+    from openscribe.tray import fetch_station_status, format_status_line, make_tray_icon
+
+    p_url = create_desktop_shortcut(tmp_path, platform_name="linux", url="https://portal.opensok.com", name="SOK OpenScribe Portal")
+    txt = p_url.read_text()
+    assert "Name=SOK OpenScribe Portal" in txt
+    assert "app --url https://portal.opensok.com --title 'SOK OpenScribe Portal'" in txt
+
+    t_lin = create_desktop_shortcut(tmp_path, platform_name="linux", url="http://127.0.0.1:8001", tray=True)
+    assert "tray --url http://127.0.0.1:8001" in t_lin.read_text()
+
+    t_mac = create_desktop_shortcut(tmp_path / "mac", platform_name="darwin", url="http://127.0.0.1:8001", name="SOK Portal")
+    assert (t_mac / "Contents" / "MacOS" / "OpenScribe").exists()
+
+    off = fetch_station_status("http://127.0.0.1:1")
+    assert off["online"] is False and format_status_line(off) == "Status: Station offline"
+    assert format_status_line({"online": True, "scanner": "ttscribe08", "portal_enrolled": True, "portal_online": True}) == "Online · ttscribe08 · Portal ok"
+    im = make_tray_icon(online=True, size=64)
+    assert im.size == (64, 64)
+    from openscribe.tray import detect_camera_summary
+    assert detect_camera_summary(None).startswith("Cameras:")
