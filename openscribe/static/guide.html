@@ -67,7 +67,7 @@
     <div class="hero">
       <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
       <div>
-        <span class="pill">Live Documentation · Station v0.2 · 92 Station + 21 Portal Tests Verified</span>
+        <span class="pill">Live Documentation · Station v0.2 · 100 Station + 22 Portal Tests Verified</span>
         <h1>SOK OpenScribe — Product &amp; System Architecture</h1>
         <p>Open-source archival digitization station (<code>openscribe</code>) paired with central fleet governance (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener"><code>OpenScribe-Portal · servantsofknowledge.in</code></a>), engineered for offline resilience, zero-loss image pipelines, and automated Self-QA.</p>
       </div>
@@ -187,7 +187,11 @@
         </div>
         <div class="card-mini">
           <b>On-Station OCR, Searchable PDF &amp; Identifier QR</b>
-          <p><code>ocr_pdf.py</code> outputs <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>—automatically excluding opening/closing Color Cards from PDF deliverables while stamping an identifier QR code on page 2 after Cover.</p>
+          <p><code>ocr_pdf.py</code> outputs <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>—automatically excluding opening/closing Color Cards from PDF deliverables while stamping a transparent identifier QR code on Spread 2 Page 1 after Cover.</p>
+        </div>
+        <div class="card-mini">
+          <b>Full-Screen Scribing, Background Capture &amp; Auto-Updater</b>
+          <p><b>Capture</b> &amp; <b>Pages</b> open in a full-screen workspace (<code>E</code>), shoot via persistent <code>gphoto2 --shell</code> sessions + non-blocking background crop/deskew after Spread 1 laser lock (~14.4 s/spread software wait saved on 24 MP spreads) with <code>O(1)</code> undo, and pull software updates via <b>Portal Fleet Sync</b> + <code>update-station.sh</code>.</p>
         </div>
         <div class="card-mini">
           <b>Direct New Book &amp; Metadata &amp; Rights (M)</b>
@@ -216,7 +220,7 @@
         <thead><tr><th>Stage</th><th>Automated Assistance</th><th>Operator Effort</th></tr></thead>
         <tbody>
           <tr><td><b>1. Rig Startup &amp; Live Calibration</b></td><td>Header pill + <b>Settings</b> set <b>Default scanning type</b> &amp; <b>Allowed collections</b>; live <code>TOP ↑</code> sample previews rotate before shooting; <b>Optimize cameras</b> locks ISO/f/8/WB/JPEG; dual <code>cm/mm</code> + <code>in</code> rulers calibrate cleanly.</td><td>&lt; 15 s once at shift start</td></tr>
-          <tr><td><b>2. Guarded High-Speed Capture</b></td><td>Direct <code>Publisher</code>/<code>Date</code>/<code>ISBN</code> in <b>New book</b> (automatic station PPI); single-key shooting (<code>Space</code> spread/folio; <code>I</code> Insert shows live Folio preview in Book+Folio &amp; hides on next spread); <b>Metadata &amp; Rights (<code>M</code>)</b> + Self-QA alerts.</td><td>No-scroll full-view screen</td></tr>
+          <tr><td><b>2. Guarded Full-Screen Capture</b></td><td>Direct <code>Publisher</code>/<code>Date</code>/<code>ISBN</code> in <b>New book</b> (automatic station PPI); single-key shooting (<code>Space</code> spread/folio; <code>I</code> Insert shows live Folio preview in Book+Folio &amp; hides on next spread); Prep &rarr; Spread 1 Laser Lock &rarr; non-blocking background crop/deskew via persistent <code>gphoto2 --shell</code>; <b>Metadata &amp; Rights (<code>M</code>)</b> + Self-QA alerts.</td><td>Full-screen workspace (<code>E</code>)</td></tr>
           <tr><td><b>3. Interactive Review &amp; Undo</b></td><td><b>Finish capture</b> opens <b>Pages</b> (Step 2) automatically; optical magnifier (10%–200%), full screen (<code>F</code>), <b>Raw vs Cropped</b> compare, single/spread/batch delete, 10-step Undo (<code>Ctrl/⌘+Z</code>).</td><td>Zero-guesswork fixes</td></tr>
           <tr><td><b>4. Preservation Handoff</b></td><td>Background JP2, <code>scandata.json</code>, <code>_meta.xml</code>, checksums, deliverable <code>&lt;id&gt;.pdf</code> (Color Cards excluded from PDF, page-2 identifier QR embedded) + OCR; click <b>4 Send to Repub</b> or stage in <code>scribe_books/</code>.</td><td>Single click / <code>⇧↵</code></td></tr>
         </tbody>

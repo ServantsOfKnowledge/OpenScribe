@@ -27,9 +27,9 @@
 | Stage | What Happens Automatically | Operator Control |
 | :--- | :--- | :--- |
 | **1. Setup & Rig Calibration** | Startup calibration badge checks active **Book** or **Folio** rig profile; **Optimize cameras** locks exposure & WB; dual `cm/mm` + `in` rulers calibrate from **Book Size**, **Color Card**, or **Camera EXIF** | < 15 s once at shift start |
-| **2. Guarded Capture** | Streamlined **New book (`N`)** with direct `Publisher`, `Date`, `ISBN`, station-restricted collections (operator can override), and automatic station `PPI`/`Scanning type`; keyboard-driven capture (`Space` spread/folio, `I` Insert folio with live Folio preview); always-visible **Metadata & Rights (`M`)** + `Title`/`Technical`/`Index` OCR & ISBN lookup; edge QA popups | Full-screen, edge-popup UI |
-| **3. Non-Destructive Review** | Clickable 4-step workflow bar (auto-opens **Pages** after `Finish capture`, actionable **Send to Repub**); optical zoom (`10%–200%`), full view (`F`), **Raw vs. Cropped** compare, spread/leaf **Attention** banners, single/spread/batch delete, 10-step Undo (`Ctrl/⌘+Z`) | Zero-fear error recovery |
-| **4. Archival Packaging** | Background JP2 conversion, `scandata.json`, `_meta.xml`, MD5/SHA1/SHA256/CRC32 digests; searchable `<id>.pdf` (omits Color Cards from PDF while preserving them in `raw/`/JP2 ZIP, adds compact page-2 identifier QR code) + OCR pushed to Repub or staged in `scribe_books/` | One click / `Shift+Enter` |
+| **2. Guarded Full-Screen Capture** | Streamlined **New book (`N`)** (`Publisher`, `Date`, `ISBN`, allowed collections, automatic station `PPI`/`Scanning type`); **Prep → Spread 1 Laser Lock → Auto Spread 2+**; persistent `gphoto2 --shell` capture + non-blocking background crop/deskew (~14.4 s/spread software wait saved on 24 MP spreads); **Metadata & Rights (`M`)** | Full-screen workspace (`E`) |
+| **3. Non-Destructive Review** | Clickable 4-step workflow bar (auto-opens **Pages** after `Finish capture` in full screen `E`); optical zoom (`10%–200%`), full view (`F`), **Raw vs. Cropped** compare, single/spread/batch delete, `O(1)` 10-step Undo (`Ctrl/⌘+Z`) | Zero-fear error recovery |
+| **4. Archival Packaging & Sync** | Background JP2 conversion, `scandata.json`, `_meta.xml`, MD5/SHA1/SHA256/CRC32 digests; searchable `<id>.pdf` (Color Cards excluded from PDF, transparent identifier QR stamped on Spread 2 Page 1) + OCR; Portal fleet tracking & 1-click remote auto-updates | One click / `Shift+Enter` |
 
 ---
 
@@ -37,4 +37,4 @@
 
 - **FADGI / Metamorfoze / IA Alignment**: Spatial resolution $\ge 300\text{–}360\text{ PPI}$, dual `cm` + `in` metrology, 24-patch ColorChecker + tone wedge reference, bibliographic format metadata, and full cryptographic fixity digests.
 - **OpenScribe-Portal Integration ([servantsofknowledge.in](https://servantsofknowledge.in))**: One-code station enrollment pushes shared agents, collection policies, and central governance while syncing diagnostics and book ledgers over 30 s heartbeats.
-- **Automated Quality Gate & Market Positioning**: Verified by **92 passing automated tests** in `OpenScribe` and **21** in `OpenScribe-Portal`. See the [Market & Feature Comparison Study](market_comparison.md) (`/guide#compare`) comparing OpenScribe against Atiz BookDrive Capture, IA Scribe3, ScanTailor, and enterprise suites.
+- **Automated Quality Gate & Market Positioning**: Verified by **100 passing automated tests** in `OpenScribe` and **22** in `OpenScribe-Portal`. See the [Market & Feature Comparison Study](market_comparison.md) (`/guide#compare`) comparing OpenScribe against Atiz BookDrive Capture, IA Scribe3, ScanTailor, and enterprise suites.

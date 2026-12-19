@@ -20,7 +20,7 @@
 | **Publisher & Developed By** | [Servants of Knowledge](https://servantsofknowledge.in) (`servantsofknowledge.in`) |
 | **Architecture & Author** | Omshivaprakash (Lead Architect & Maintainer) |
 | **Source Repositories** | `github.com/ServantsOfKnowledge/OpenScribe` · `github.com/ServantsOfKnowledge/OpenScribe-Portal` |
-| **Automated Verification** | 111 passing automated tests (91 OpenScribe Station + 20 OpenScribe-Portal) |
+| **Automated Verification** | 122 passing automated tests (100 OpenScribe Station + 22 OpenScribe-Portal) |
 | **Target Audience** | Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers, and System Administrators |
 
 ### Intellectual Property & Licensing
@@ -182,13 +182,14 @@ $$\text{FOV}_{\text{long}} = S_{\text{mm}} \times \frac{D_{\text{mm}} - f_{\text
 
 | Component | Module | Architecture & Responsibility |
 | :--- | :--- | :--- |
-| **CLI, App & Launchers** | `openscribe/__main__.py` | HTTP/HTTPS Uvicorn startup, standalone Chromium/WebView `app` window, macOS `.app` / Linux `.desktop` installer (`install-desktop`), CLI `add-admin` / `reset-password` |
-| **Station Web & API** | `openscribe/app.py` | FastAPI routes, cookie auth, `X-OpenScribe: 1` CSRF middleware, mobile pairing, mid-book insert/recapture, undo, OCR/PDF & metadata extraction routes, `/guide` & `/handbook` |
-| **Workflow Engine** | `openscribe/service.py` | Book lifecycle state machine, Book/Folio calibration baselines, Left=Color Card / Right=Cover start rules, Self-QA engine, 10-step undo manager, background JP2/OCR/metadata pools |
+| **CLI, App & Launchers** | `openscribe/__main__.py` | HTTP/HTTPS Uvicorn startup, Chromium/WebView `app` window, desktop launcher & tray applet (`install-desktop --tray --autostart`), CLI `update [--check]`, `add-admin` / `reset-password` |
+| **Station Web & API** | `openscribe/app.py` | FastAPI routes, cookie auth, `X-OpenScribe: 1` CSRF middleware, mobile pairing, mid-book insert/recapture, undo, OCR/PDF & metadata extraction, `/api/station/updates*`, `/guide` & `/handbook` |
+| **Workflow Engine** | `openscribe/service.py` | Book lifecycle state machine, Book/Folio calibration baselines, 0-based book page count (Cover = 0), Prep → Spread 1 Laser Lock → background `background_process` CV pipeline, Self-QA, `O(1)` append + 10-step undo, JP2/OCR pools |
 | **Image Processing** | `openscribe/processor.py` | Lossless 1:1 pixel slicing (`crop_image`), grayscale contour & dark-edge border detection, `minAreaRect` skew measurement, affine deskew, optional `page_dewarp` |
 | **Metadata & ISBN** | `openscribe/metadata_extract.py` | Runs/reuses Tesseract OCR on `Title` and `Technical` pages, parses bibliographic fields & checksum-verified ISBNs, pulls Open Library & Google Books, builds staff confirmation proposals |
-| **On-Station OCR & PDF** | `openscribe/ocr_pdf.py` | Single-pass per-leaf Tesseract (`pdf`, `hocr`, `txt`) + PyMuPDF multi-page PDF merger emitting `<id>.pdf`, `<id>_hocr.html[.gz]`, and `<id>_djvu.txt` |
-| **Camera Drivers** | `openscribe/cameras/__init__.py` | Unified `CameraRig` coordinating `gphoto2` (with macOS `ptpcamerad` recovery), `ptp`, `v4l2`, `http`, HTTPS `mobile`, and `simulated` drivers |
+| **On-Station OCR & PDF** | `openscribe/ocr_pdf.py` | Single-pass per-leaf Tesseract (`pdf`, `hocr`, `txt`) + PyMuPDF multi-page PDF merger (excludes Color Cards from PDF, stamps transparent identifier QR on Spread 2 Page 1) |
+| **Camera Drivers** | `openscribe/cameras/__init__.py` | Unified `CameraRig` coordinating persistent `gphoto2 --shell` sessions (`_GphotoShellSession`), macOS `ptpcamerad` recovery, `ptp`, `v4l2`, `http`, HTTPS `mobile`, and `simulated` drivers |
+| **Auto-Updater & Fleet Sync** | `openscribe/updater.py`, `scripts/update-station.sh` | Build SHA tracking, git fast-forward pulls, safe host Docker rebuild triggers (`update-request.json` + `--install-cron`), and Portal-driven `auto_update` / `self_update` |
 | **Packager & Fixity** | `openscribe/packager.py` | Archival JPEG 2000 Part 1 encoding, `scandata.json` (calibrated PPI & bibliographic dimensions), Dublin Core `*_meta.xml`, `*_preimage.zip`, MD5/SHA1/SHA256/CRC32 digests |
 | **Repub & Outbox** | `openscribe/repub.py` | `RepubApiClient` submission/polling, `under_correction` retake ZIP upload, and `OutboxClient` / `scribe_books/` offline staging |
 | **Diagnostics & Parity** | `openscribe/diagnostics.py` | Multi-bus camera discovery, live widget pull/write, automated archival optimization (ISO/f/8/WB/shutter/JPEG), cross-camera parity check & sync, log ring buffer |
@@ -274,8 +275,12 @@ pip install -r requirements.txt opencv-python-headless numpy pymupdf
 # Run HTTP + HTTPS (for mobile phone cameras) + standalone Desktop Window:
 OPENSCRIBE_HOST=0.0.0.0 OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443 python -m openscribe app
 
-# Install one-click OS application launcher (macOS .app / Linux .desktop):
-python -m openscribe install-desktop
+# Install one-click OS application launcher + system tray applet (macOS .app / Linux .desktop):
+python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:8443
+
+# Enable Docker host auto-updater watcher & trigger manual checks:
+./scripts/update-station.sh --install-cron
+./scripts/update-station.sh --check
 ```
 
 ![First Run Station Setup](../openscribe/static/assets/handbook/01-first-run-setup.png)
@@ -423,7 +428,7 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 
 ### 9.2 Capture, Tagging & Metadata Confirmation Workflow
 1. **Start Book (`N`)**: Enter `Identifier` and `Title`, optionally fill `Creator`, `Publisher`, `Date`, and `ISBN` directly in the main popup (no **More details** click needed), and verify or override the pre-selected **Collection set** (from this station's allowed list). `PPI` and `Scanning type` default automatically from station settings.
-2. **Opening Spread (`Space`)**: Place the physical **Color Card on Left** and **Cover on Right**, then press **`Space`**. OpenScribe types Leaf 0 `Color Card` and Leaf 1 `Cover` automatically and runs visual HSV verification on the Color Card.
+2. **Opening Spread (`Space`), Full-Screen Workspace (`E`) & Guided Laser Lock**: **Capture** and **Pages** open directly in **Full-Screen Scribing Mode** (`E` toggles normal view; **OS fullscreen** hides browser bars) with `Finish capture` (`⇧↵`) and `Metadata & Rights` (`M`) pinned at top. Place the physical **Color Card on Left** and **Cover on Right**, then press **`Space`**. OpenScribe types Leaf 0 `Color Card` and Leaf 1 `Cover` (book page counts start at **`0` for Cover**), then on **Spread 1** lets you lock the laser border outline once so Spread 2+ auto-crop & deskew in the background (`background_process=True`) via persistent `gphoto2 --shell` sessions and `O(1)` append undo without stalling the shutter (~14.4 s/spread software wait saved on 24 MP spreads).
 
 ![Capture Workspace](../openscribe/static/assets/handbook/03-capture-view.png)
 *Figure 5: Live Capture workspace with Left Color Card + Right Cover, dual cm/in rulers, 24-patch reference bar, `0% DPI loss · 360 PPI` Crop Activity indicator, quick Title/Tech/Index tags, and floating bottom-right lighting check alert.*
@@ -449,7 +454,7 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 
 5. **Interactive 4-Step Pipeline (`Capture` → `Review` → `Package` → `Send to Repub`) (`⇧↵`)**:
    - **Step 1 -> Step 2 (Finish Capture)**: Close with Cover + Color Card and click **Finish capture (`Shift+Enter`)**; OpenScribe validates QC and opens **2 Review** (**Pages** tab) automatically.
-   - **Step 3 (Package) & Searchable PDF**: Builds `<id>_preimage.zip`, `_meta.xml`, `_checksums.json`, and optional Searchable PDF / OCR files (Figure 1). Deliverable `<id>.pdf` automatically excludes opening and closing **Color Card** pages (while keeping them safely in `raw/` and `<id>_preimage.zip`) and optionally stamps a compact book **identifier QR code** on page 2 (after Cover, configurable with `pdf_qr_url_prefix`).
+   - **Step 3 (Package) & Searchable PDF**: Builds `<id>_preimage.zip`, `_meta.xml`, `_checksums.json`, and optional Searchable PDF / OCR files (Figure 1). Deliverable `<id>.pdf` excludes opening and closing **Color Card** pages (while keeping them in `raw/` and `<id>_preimage.zip`) and stamps a **transparent** book identifier QR code on Spread 2 Page 1 (after Cover, configurable with `pdf_qr_url_prefix`).
    - **Step 4 (Send to Repub)**: Click **`4 Send to Repub`** (highlighted active step) to push directly to Repub or stage locally in `scribe_books/<identifier>/`.
 
 ### 9.3 Complete Operator Keyboard Shortcuts
@@ -457,7 +462,7 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 | Context | Key | Action | Context | Key | Action |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Books** | `N` / `/` | New book pop-up / Filter books | **Capture/Pages** | `W` / `K` / `X` | Auto-deskew / Auto-crop / Crop box |
-| **Book** | `Space` | Shoot spread or folio (mid-book prompts) | **Capture/Pages** | `Z` / `F` | Cycle zoom (10–200% / Off) / Full View |
+| **Book** | `Space` | Shoot spread or folio (mid-book prompts) | **Capture/Pages** | `Z` / `F` / `E` | Cycle zoom (10–200% / Off) / Full View / Full-screen scribing |
 | **Book** | `I` | Insert Page / Spread / Color Card | **Capture/Pages** | `L` / `S` | Toggle Laser edges / Show-hide preview |
 | **Book** | `1`–`9` | Set type (`3` Title, `4` Tech, `5` Index, `6` Color Card) | **Book** | `Del` / `⇧Del` | Delete page options / Delete spread |
 | **Book** | `R` / `V` | Retake leaf / Rotate +90° | **Book** | `T` / `Ctrl/⌘+Z` | Torn-page Scan Log note / 10-step Undo |
@@ -475,7 +480,7 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 
 ## Chapter 11: System Administrator & Maintenance Manual
 
-1. **Central Governance via OpenScribe-Portal**: Connect stations via one-time enrollment codes to enforce `CENTRAL_KEYS`, manage centers, operators, collection policy tags (`printdisabled`, `noindex`), and inspect remote station parity/log diagnostics in real time.
+1. **Central Governance & Fleet Releases via OpenScribe-Portal**: Connect stations via one-time enrollment codes to enforce `CENTRAL_KEYS`, manage centers, operators, collection policy tags (`printdisabled`, `noindex`), inspect remote station parity/log diagnostics, and monitor outdated vs up-to-date station commits with 1-click **Sync updates to outdated stations** or `auto_update` toggles (`./scripts/update-portal.sh --install-cron` + `./scripts/update-station.sh --install-cron`).
 
 ![OpenScribe Portal Fleet Overview](../openscribe/static/assets/handbook/08-portal-fleet.png)
 *Figure 8: OpenScribe-Portal Overview tracking registered scanning centers, station health, active books, packaged leaves, and recent activity across stations.*
@@ -502,7 +507,7 @@ Authenticated endpoints require a session cookie; mutating requests require head
 | Area | Endpoints | Purpose |
 | :--- | :--- | :--- |
 | **Auth & Portal** | `GET /api/auth/status`, `POST /api/auth/{setup,login,logout,password,enroll}`, `POST /api/portal/{enroll,sync,disconnect}` | Setup, shift login, portal enrollment & sync |
-| **Station & Hardware** | `GET /api/config`, `GET/PATCH /api/station`, `POST /api/station/{calibrate,laser,capture-pipeline,release-usb}` | Config, Book/Folio calibration, laser, USB lock release |
+| **Station & Hardware** | `GET /api/config`, `GET/PATCH /api/station`, `POST /api/station/{calibrate,laser,capture-pipeline,release-usb}`, `GET/POST /api/station/updates{,/check,/apply}` | Config, Book/Folio calibration, laser, USB lock release, release auto-updater |
 | **Camera Diagnostics & Previews** | `GET /api/station/cameras/detect`, `GET /api/station/diagnostics`, `POST /api/station/cameras/{test,config,config/set,check-parity,sync-config,optimize}`, `POST /api/cameras/{role}/preview` | Camera discovery, rotated test shots, calibration sample previews, widget parity, archival optimization |
 | **Books & Capture** | `GET/POST /api/items`, `GET/PATCH /api/items/{id}`, `POST /api/items/{id}/{shoot,shoot-insert,insert,undo,finish,reopen}` | Book CRUD, spread/folio/custom capture, 10-step undo, workflow transitions |
 | **Metadata & OCR** | `POST /api/items/{id}/extract-metadata`, `POST /api/items/{id}/confirm-metadata`, `POST /api/items/{id}/ocr-pdf` | Title/Technical OCR + ISBN lookup, staff confirmation, Searchable PDF & IA OCR |

@@ -111,9 +111,9 @@ answer), `collection_sets.json` (sets from the portal).
 The interactive 4-step bar on each book tracks the active stage (`1 Capture` → `2 Review` → `3 Package` → `4 Send to Repub`) and triggers each transition on click.
 
 1. **Calibrate & Configure Station.** Set **Default scanning type** (`Book`, `Folio alone`, or `Book + Folio`) in **Station → Settings** or **Cameras** (saved immediately on click), restrict **Allowed collections** & pick a **Default collection** under **Station → Collection sets** (or in OpenScribe-Portal), and test/rotate **Test shot** previews. In **Calibrate**, live camera sample previews (`POST /api/cameras/{role}/preview`) rotate visually (`↻ 90°`) with a `TOP ↑` guide before shooting.
-2. **Capture.** Start a book (`N`) with direct `Title`, `Creator`, `Publisher`, `Date`, `ISBN`, and allowed `Collection set` (station `PPI` & `Scanning type` default automatically). **Shoot spread** (`Space`) fires Left & Right together; in **Folio alone** mode, capture stays strictly single-page (`1` camera); in **Book + Folio**, the Folio camera live preview opens only inside **Insert folio… (`I`)** and hides automatically when returning to the next normal spread. First spread auto-types Left `Color Card` and Right `Cover`.
-3. **Review.** **Finish capture** automatically transitions to the **Pages** review view. Tag key pages (`3` Title, `4` Technical, `5` Index), use the always-visible **Metadata & Rights (`M`)** button to confirm OCR + ISBN lookups and copyright/IA license settings, apply non-destructive 1:1 crop/deskew/skew, or inspect full-res zoom (`10%–200%`, `Z`).
-4. **Package & Send to Repub.** Converts to JP2, builds `scandata.json`, `_meta.xml`, and cryptographic checksums. When deliverable PDF + OCR generation is enabled, opening and closing **Color Card** pages remain in `<identifier>_preimage.zip` and `raw/` while being excluded from `<identifier>.pdf`, and page 2 (after Cover) optionally embeds a compact book identifier QR badge (`pdf_identifier_qr` + `pdf_qr_url_prefix`). Click **4 Send to Repub** (or `Shift+Enter`) to submit to Repub or stage in `scribe_books/<identifier>/`.
+2. **Capture (Full-Screen Workspace & Background Pipeline).** Start a book (`N`) with direct `Title`, `Creator`, `Publisher`, `Date`, `ISBN`, and allowed `Collection set` (station `PPI` & `Scanning type` default automatically). **Capture** & **Pages** open directly in **Full-Screen Scribing Mode (`E`)** to maximize page visibility. Opening spread shoots Left `Color Card` (leaf 0) + Right `Cover` (leaf 1, **Book Page Count** starts at `0` for Cover), then **Spread 1** lets you lock the laser border outline once so Spread 2+ auto-crop & deskew in the background (`background_process=True`) via persistent `gphoto2 --shell` sessions and `O(1)` append undo without stalling the shutter (`Space`). In **Folio alone**, capture stays strictly 1-camera; in **Book + Folio**, the Folio live preview appears only inside **Insert folio… (`I`)** and hides automatically on the next normal spread.
+3. **Review.** **Finish capture** automatically transitions to **Pages** (which also stays full screen `E`). Tag key pages (`3` Title, `4` Technical, `5` Index), use **Metadata & Rights (`M`)** to confirm OCR + ISBN lookups and copyright/IA license settings, apply non-destructive 1:1 crop/deskew/skew, or inspect full-res zoom (`10%–200%`, `Z`).
+4. **Package & Send to Repub.** Converts to JP2, builds `scandata.json`, `_meta.xml`, and cryptographic checksums. When deliverable PDF + OCR generation is enabled, opening and closing **Color Card** pages remain in `<identifier>_preimage.zip` and `raw/` while being excluded from `<identifier>.pdf`, and Spread 2 Page 1 (leaf 2, right after Cover) embeds a **transparent** book identifier QR badge (`pdf_identifier_qr` + `pdf_qr_url_prefix`). Click **4 Send to Repub** (or `Shift+Enter`) to submit to Repub or stage in `scribe_books/<identifier>/`.
 
 QC blocks packaging when leaf 0 is not a Color Card, the last spread has no Color Card, leaf
 numbers have gaps, or there are fewer than two spreads. It warns when leaf 1 is not a Cover or a
@@ -151,8 +151,7 @@ Bound per role (left, right, insert) on **Station → Cameras**:
 | Video device (v4l2) | `/dev/video0`; needs `opencv-python-headless` |
 
 USB ports can change when a cable is replugged; detect again after moving cables. Set cameras to
-JPEG only. Scribe3 runs the Sony A6300 on gphoto2 2.5.10 / libgphoto2 0.12.0; use that as the
-baseline. The real-camera backends are not yet tested on hardware.
+JPEG only. The `gphoto2` backend keeps a persistent `gphoto2 --shell` session open per USB port to skip cold-start PTP initialization between spreads, and is verified on paired Canon EOS M50m2 USB DSLRs alongside Sony A6300 baselines (`gphoto2 2.5.x` / `libgphoto2`).
 
 ## API
 
@@ -173,7 +172,8 @@ Every route below except `/api/auth/*` needs a signed-in agent; `/api/station*` 
 | `GET /api/station/cameras/detect`, `POST /api/station/release-usb` | Camera discovery (`gphoto2`, `ptp`, `v4l2`, `mobile`) and macOS USB PTP lock recovery |
 | `POST /api/station/cameras/test` | Rotated test shot with unsaved camera config + sharpness (`rotation`, `width`, `height`) |
 | `POST /api/cameras/{role}/preview` | Operator-accessible live calibration sample frame (`jpeg_base64`, dimensions, blur score) |
-| `POST /api/station/capture-pipeline`, `GET /api/station/system-info`, `/scribe-check` | Pipeline toggles + `scan_mode`, dependency health matrix, and Scribe Guide live check |
+| `POST /api/station/capture-pipeline`, `GET /api/station/system-info`, `/scribe-check` | Pipeline toggles (`background_process`, crop/deskew), `scan_mode`, dependency health matrix, and Scribe Guide live check |
+| `GET /api/station/updates`, `POST /api/station/updates/{check,apply}` | Inspect running build/commit SHA, check remote release, and trigger git or host Docker rebuild updates |
 | `GET` / `POST /api/items` | List books / create a book |
 | `GET` / `PATCH /api/items/{id}` | One book with leaves, QC and JP2 progress / edit book details |
 | `POST /api/items/{id}/shoot`, `/shoot-insert` | Capture |

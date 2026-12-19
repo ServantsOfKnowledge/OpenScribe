@@ -146,7 +146,7 @@
           <tr><td><b>Publisher &amp; Developed By</b></td><td><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge</a> (<code>servantsofknowledge.in</code>)</td></tr>
           <tr><td><b>Architecture &amp; Author</b></td><td>Omshivaprakash (Lead Architect &amp; Maintainer)</td></tr>
           <tr><td><b>Source Repositories</b></td><td><code>github.com/ServantsOfKnowledge/OpenScribe</code> &middot; <code>OpenScribe-Portal</code></td></tr>
-          <tr><td><b>Automated Verification</b></td><td>111 automated tests passing (91 OpenScribe Station + 20 OpenScribe-Portal)</td></tr>
+          <tr><td><b>Automated Verification</b></td><td>122 automated tests passing (100 OpenScribe Station + 22 OpenScribe-Portal)</td></tr>
           <tr><td><b>Intended Audience</b></td><td>Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers &amp; System Administrators</td></tr>
         </tbody>
       </table>
@@ -291,13 +291,13 @@
       <table>
         <thead><tr><th>Component</th><th>Module</th><th>Responsibility</th></tr></thead>
         <tbody>
-          <tr><td><b>CLI &amp; App</b></td><td><code>openscribe/__main__.py</code></td><td>HTTP/HTTPS server, Chromium/WebView <code>app</code> window, <code>install-desktop</code>, password/admin CLI recovery</td></tr>
-          <tr><td><b>Web &amp; API</b></td><td><code>openscribe/app.py</code></td><td>FastAPI routes, cookie auth, <code>X-OpenScribe: 1</code> CSRF check, mid-book insert/recapture, undo, <code>/guide</code>, <code>/handbook</code></td></tr>
-          <tr><td><b>Workflow Engine</b></td><td><code>openscribe/service.py</code></td><td>State machine, Book/Folio calibration, Color Card start checks, Self-QA, 10-step undo, JP2/OCR pools</td></tr>
+          <tr><td><b>CLI &amp; App</b></td><td><code>openscribe/__main__.py</code></td><td>HTTP/HTTPS server, Chromium/WebView <code>app</code> window, <code>install-desktop --tray --autostart</code>, <code>update [--check]</code>, password/admin CLI recovery</td></tr>
+          <tr><td><b>Web &amp; API</b></td><td><code>openscribe/app.py</code></td><td>FastAPI routes, cookie auth, <code>X-OpenScribe: 1</code> CSRF check, mid-book insert/recapture, undo, <code>/api/station/updates*</code>, <code>/guide</code>, <code>/handbook</code></td></tr>
+          <tr><td><b>Workflow Engine</b></td><td><code>openscribe/service.py</code></td><td>State machine, Book/Folio calibration, 0-based book page count (Cover=0), Prep &rarr; Spread 1 Laser Lock &rarr; non-blocking background CV pipeline, <code>O(1)</code> append undo, JP2/OCR pools</td></tr>
           <tr><td><b>Vision Pipeline</b></td><td><code>openscribe/processor.py</code></td><td>Lossless 1:1 <code>crop_image()</code>, border contour/dark-edge detection, <code>minAreaRect</code> skew, affine deskew, dewarp</td></tr>
           <tr><td><b>Metadata &amp; ISBN</b></td><td><code>openscribe/metadata_extract.py</code></td><td>OCR on <code>Title</code>/<code>Technical</code> leaves, checksum ISBN parsing, Open Library &amp; Google Books fetch, staff confirm</td></tr>
           <tr><td><b>Searchable PDF</b></td><td><code>openscribe/ocr_pdf.py</code></td><td>Single-pass Tesseract (<code>pdf</code>+<code>hocr</code>+<code>txt</code>) + PyMuPDF multi-page PDF, <code>_hocr.html.gz</code>, <code>_djvu.txt</code></td></tr>
-          <tr><td><b>Camera Drivers</b></td><td><code>openscribe/cameras/*</code></td><td>Unified <code>CameraRig</code> for <code>gphoto2</code> (with macOS PTP claim recovery), <code>ptp</code>, <code>v4l2</code>, <code>http</code>, HTTPS <code>mobile</code></td></tr>
+          <tr><td><b>Camera &amp; Updater</b></td><td><code>openscribe/cameras/*</code>, <code>updater.py</code></td><td>Unified <code>CameraRig</code> with persistent <code>gphoto2 --shell</code> sessions, macOS PTP recovery, <code>ptp</code>/<code>v4l2</code>/<code>http</code>/<code>mobile</code>, git &amp; Docker host auto-updates</td></tr>
           <tr><td><b>Packager &amp; Fixity</b></td><td><code>openscribe/packager.py</code></td><td>Archival JP2, <code>scandata.json</code> + bibliographic book sizes, Dublin Core <code>_meta.xml</code>, <code>_checksums.json</code></td></tr>
           <tr><td><b>Repub &amp; Outbox</b></td><td><code>openscribe/repub.py</code></td><td><code>RepubApiClient</code> ZIP ingest + <code>under_correction</code> round-trips; local <code>scribe_books/</code> offline fallback</td></tr>
           <tr><td><b>Diagnostics</b></td><td><code>openscribe/diagnostics.py</code></td><td>Camera discovery, live widgets, archival auto-optimization (ISO/f/8/WB/JPEG), parity &amp; log buffer</td></tr>
@@ -342,7 +342,8 @@ git clone https://github.com/ServantsOfKnowledge/OpenScribe.git &amp;&amp; cd Op
 python3 -m venv .venv &amp;&amp; source .venv/bin/activate
 pip install -r requirements.txt opencv-python-headless numpy pymupdf
 OPENSCRIBE_HOST=0.0.0.0 OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443 python -m openscribe app
-python -m openscribe install-desktop</pre>
+python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:8443
+./scripts/update-station.sh --install-cron</pre>
       <figure class="shot">
         <img src="/assets/handbook/01-first-run-setup.png" alt="OpenScribe First Run Setup Screen">
         <figcaption><b>Figure 2:</b> First-start setup screen for connecting to Central Portal (<code>portal.servantsofknowledge.in</code>) or creating a standalone local administrator.</figcaption>
@@ -431,7 +432,7 @@ python -m openscribe install-desktop</pre>
         <img src="/assets/handbook/02-books-home.png" alt="OpenScribe Books Home">
         <figcaption><b>Figure 4:</b> Books home screen showing the Startup Rig Calibration status bar, quick filter (<code>/</code>), New book shortcut (<code>N</code>), and book workflow badges.</figcaption>
       </figure>
-      <p><b>New Book (<code>N</code>) &amp; Opening Spread:</b> Fill direct <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> right inside the <b>New book</b> dialog (station PPI &amp; scanning type inherit automatically; pick any allowed collection). Place physical <b>Color Card on Left</b> and <b>Cover on Right</b> and press <code>Space</code>. Dual <code>cm/in</code> rulers, 24-patch reference bar, <code>0% DPI loss</code> crop stats, and floating lighting QA alerts appear live.</p>
+      <p><b>New Book (<code>N</code>), Full-Screen Workspace (<code>E</code>) &amp; Guided Capture:</b> <b>Capture</b> and <b>Pages</b> open in Full-Screen Scribing Mode (<code>E</code> toggles Normal view; <b>OS fullscreen</b> hides browser chrome) with <code>Finish capture</code> and <code>Metadata &amp; Rights</code> pinned at top. Fill direct <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> in <b>New book</b> (station PPI &amp; scanning type inherit automatically). Place physical <b>Color Card on Left</b> and <b>Cover on Right</b> on Spread 0 (`0`-based book page count starts at Cover), lock Spread 1 laser borders once, and capture continuously via persistent <code>gphoto2 --shell</code> sessions &amp; background crop/deskew (~14.4 s/spread software wait saved on 24 MP spreads) with live <code>cm/in</code> rulers and floating QA alerts.</p>
       <figure class="shot">
         <img src="/assets/handbook/03-capture-view.png" alt="OpenScribe Live Capture Workspace">
         <figcaption><b>Figure 5:</b> Capture view with Left Color Card + Right Cover, 1:1 crop telemetry strip, quick Title/Tech/Index tags, and bottom-right exposure balance alert.</figcaption>
@@ -442,7 +443,7 @@ python -m openscribe install-desktop</pre>
         <figcaption><b>Figure 6:</b> Staff metadata confirmation modal comparing OCR extractions against Open Library &amp; Google Books catalog records before saving.</figcaption>
       </figure>
       <p><b>Real-Time Alignment HUD, Condition Scan Log &amp; Page Sequence Guard:</b> Capture shows a non-blocking <b>Alignment HUD</b> (plus toggleable <b>Align grid</b> and gentle tilt <b>Tone</b>) so operators notice a tilted cradle immediately without interrupting shooting; <b><code>T</code> / Condition notes</b> (<code>+ Torn page</code>, <code>+ Tight gutter</code>, <code>+ Ink/Stain</code>, <code>+ Scan note…</code>) log physical damage straight into the <b>Scan Log</b> and <code>scandata.json</code>; and continuous margin OCR tracks printed <code>p. N</code> numbers to catch missing in-between pages with 1-click <b>Insert spread after Leaf X</b>.</p>
-      <p><b>Interactive 4-Step Pipeline, Review &amp; PDF Deliverables:</b> Click <b>Finish capture (<code>⇧↵</code>)</b> to transition automatically to <b>2 Review</b> (<b>Pages</b>), click <b>3 Package</b> to build JP2s and deliverables (generated <code>&lt;id&gt;.pdf</code> omits opening/closing Color Cards while keeping them in <code>raw/</code> and <code>_preimage.zip</code>, and stamps an identifier QR code on page 2 after Cover), then click <b>4 Send to Repub</b>. Use <code>10%–200%</code> zoom, Full View (<code>F</code>), Auto-Deskew (<code>W</code>), Auto-Crop (<code>K</code>), single/spread Delete (<code>Del</code>), and 10-step Undo (<code>Ctrl/⌘+Z</code>).</p>
+      <p><b>Interactive 4-Step Pipeline, Review &amp; PDF Deliverables:</b> Click <b>Finish capture (<code>⇧↵</code>)</b> to transition automatically to <b>2 Review</b> (<b>Pages</b>), click <b>3 Package</b> to build JP2s and deliverables (generated <code>&lt;id&gt;.pdf</code> omits opening/closing Color Cards while keeping them in <code>raw/</code> and <code>_preimage.zip</code>, and stamps a transparent identifier QR code on Spread 2 Page 1 after Cover), then click <b>4 Send to Repub</b>. Use <code>10%–200%</code> zoom, Full View (<code>F</code>), Full Screen (<code>E</code>), Auto-Deskew (<code>W</code>), Auto-Crop (<code>K</code>), single/spread Delete (<code>Del</code>), and <code>O(1)</code> 10-step Undo (<code>Ctrl/⌘+Z</code>).</p>
       <figure class="shot">
         <img src="/assets/handbook/05-pages-review.png" alt="Pages Review Workspace">
         <figcaption><b>Figure 7:</b> Pages Review view displaying Color Card, Cover, Title, Technical, and Index classifications, archival metrology rulers, and non-destructive editing controls.</figcaption>
@@ -452,7 +453,7 @@ python -m openscribe install-desktop</pre>
         <tbody>
           <tr><td><code>Space</code> / <code>I</code></td><td>Shoot (mid-book confirm) / Insert modal</td><td><code>1</code>–<code>9</code></td><td>Set page type (<code>3</code> Title, <code>4</code> Tech, <code>5</code> Index, <code>6</code> Color Card)</td></tr>
           <tr><td><code>W</code> / <code>K</code> / <code>X</code></td><td>Auto-deskew / Auto-crop / Crop box</td><td><code>M</code> / <code>⇧↵</code></td><td>Extract/confirm metadata / Finish, Package, Send</td></tr>
-          <tr><td><code>Z</code> / <code>F</code> / <code>R</code> / <code>V</code></td><td>Zoom / Full View / Retake / Rotate</td><td><code>T</code> / <code>Ctrl/⌘+Z</code> / <code>Del</code></td><td>Torn-page Scan Log / Undo / Delete</td></tr>
+          <tr><td><code>Z</code> / <code>F</code> / <code>E</code> / <code>R</code> / <code>V</code></td><td>Zoom / Leaf Full View / Full Screen / Retake / Rotate</td><td><code>T</code> / <code>Ctrl/⌘+Z</code> / <code>Del</code></td><td>Torn-page Scan Log / Undo / Delete</td></tr>
         </tbody>
       </table>
     </section>
@@ -472,7 +473,7 @@ python -m openscribe install-desktop</pre>
     <section class="chapter" id="ch11">
       <div class="part-tag">Part IV &middot; Role Manuals</div>
       <h2>Chapter 11: System Administrator &amp; Maintenance Manual</h2>
-      <p>Bind distributed stations into <b>OpenScribe-Portal</b> to centralize <code>CENTRAL_KEYS</code> policy locks, scanning centers, collection sets (<code>printdisabled</code> / <code>noindex</code>), operator credentials, and live parity/error logs.</p>
+      <p>Bind distributed stations into <b>OpenScribe-Portal</b> to centralize <code>CENTRAL_KEYS</code> policy locks, scanning centers, collection sets (<code>printdisabled</code> / <code>noindex</code>), operator credentials, live parity/error logs, and fleet software updates (see outdated vs up-to-date stations and click <b>Sync updates to outdated stations</b>; run <code>./scripts/update-portal.sh --install-cron</code> &amp; <code>./scripts/update-station.sh --install-cron</code> on Docker hosts).</p>
       <figure class="shot">
         <img src="/assets/handbook/08-portal-fleet.png" alt="OpenScribe Portal Fleet Overview">
         <figcaption><b>Figure 8:</b> OpenScribe-Portal fleet overview monitoring connected centers, registered scanning stations, book progress, and packaged leaf throughput.</figcaption>
@@ -496,7 +497,7 @@ python -m openscribe install-desktop</pre>
         <thead><tr><th>Area</th><th>Endpoints</th></tr></thead>
         <tbody>
           <tr><td><b>Auth &amp; Portal</b></td><td><code>GET /api/auth/status</code>, <code>POST /api/auth/{setup,login,logout,password,enroll}</code>, <code>POST /api/portal/{enroll,sync,disconnect}</code></td></tr>
-          <tr><td><b>Station &amp; Cameras</b></td><td><code>GET /api/config</code>, <code>PUT /api/station</code>, <code>GET /api/station/{diagnostics,cameras/detect}</code>, <code>POST /api/station/{calibrate,release-usb,cameras/{test,config,config/set,check-parity,sync-config,optimize}}</code>, <code>POST /api/cameras/{role}/preview</code></td></tr>
+          <tr><td><b>Station &amp; Cameras</b></td><td><code>GET /api/config</code>, <code>PUT /api/station</code>, <code>GET /api/station/{diagnostics,cameras/detect,updates}</code>, <code>POST /api/station/{calibrate,release-usb,updates/{check,apply},cameras/{test,config,config/set,check-parity,sync-config,optimize}}</code>, <code>POST /api/cameras/{role}/preview</code></td></tr>
           <tr><td><b>Books &amp; Metadata</b></td><td><code>GET/POST /api/items</code>, <code>POST /api/items/{id}/{shoot,shoot-insert,insert,undo,extract-metadata,confirm-metadata,ocr-pdf,finish,reopen,package,push}</code></td></tr>
           <tr><td><b>Leaves &amp; Output</b></td><td><code>PATCH/DELETE /api/items/{id}/leaves/{leaf}</code>, <code>POST .../leaves/{leaf}/{retake,retake-spread,process,qa-notes}</code>, <code>GET /api/items/{id}/{output,history,output/download/{kind}}</code></td></tr>
         </tbody>

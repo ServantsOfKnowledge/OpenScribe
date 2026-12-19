@@ -5236,11 +5236,11 @@ async function showGuide(section) {
             </ol>
           </div>
           <div class="guide-card" data-gsearch>
-            <h3>2. Uninterrupted Shooting &amp; Alignment</h3>
+            <h3>2. Uninterrupted Full-Screen Shooting &amp; Alignment (<kbd>E</kbd>)</h3>
             <ul>
-              <li>Press <kbd>Space</kbd> to capture spreads. Watch the top <b>Alignment HUD</b> pill for <i>Aligned</i> vs <i>Book tilted</i> without stopping capture.</li>
-              <li>Turn on <b>Align grid</b> to check text baselines, or <b>Tone</b> for a soft tilt chime.</li>
-              <li>Turn on <b>Auto-crop</b> / <b>Auto-deskew</b> to trim outer margins 1:1 while untouched <code>raw/</code> masters are always preserved.</li>
+              <li><b>Capture</b> and <b>Pages</b> open in <b>Full-Screen Scribing Mode</b> (<kbd>E</kbd> toggles Normal view, or click <b>OS fullscreen</b> to hide browser bars). Primary actions stay pinned at the top edge.</li>
+              <li><b>Prep → Spread 1 Laser Lock → Auto Spread 2+</b>: Shoot Cover on Spread 0, frame Spread 1 with the red laser outline and click <b>Apply &amp; Lock Laser Outline</b>, then shoot (<kbd>Space</kbd>) at full speed with persistent <code>gphoto2 --shell</code> capture and non-blocking background auto-crop &amp; deskew.</li>
+              <li>Watch the top <b>Alignment HUD</b> pill (<i>Aligned</i> vs <i>Book tilted</i>), toggle <b>Align grid</b> or <b>Tone</b> chime — capture never blocks while images process in the background.</li>
             </ul>
           </div>
           <div class="guide-card" data-gsearch>
@@ -5262,7 +5262,7 @@ async function showGuide(section) {
             <ul>
               <li>Mark <kbd>3</kbd> <b>Title</b>, <kbd>4</kbd> <b>Technical</b>, and <kbd>5</kbd> <b>Index</b> cleanly during capture.</li>
               <li>Press <kbd>M</kbd> (or click header <b>Metadata &amp; Rights</b> anytime) to edit metadata, reconcile OCR + ISBN lookups, and choose <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (<code>noindex</code> &amp; <code>printdisabled</code>).</li>
-              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; auto-open <b>Pages</b> review, click <b>3 Package</b> (deliverable PDF excludes Color Cards and embeds a transparent identifier QR on the 1st page of Spread 2), then click <b>4 Send to Repub</b>.</li>
+              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; auto-open <b>Pages</b> review (book page counts start from <code>0</code> at Cover, omitting Color Cards), click <b>3 Package</b> (deliverable PDF excludes Color Cards and stamps a transparent identifier QR on Spread 2 Page 1), then click <b>4 Send to Repub</b>.</li>
             </ul>
           </div>
         </div>
@@ -5320,7 +5320,7 @@ async function showGuide(section) {
               <tr data-gsearch><td><kbd>1</kbd>–<kbd>9</kbd></td><td>Capture / Pages</td><td>Assign page type (<kbd>3</kbd> Title, <kbd>4</kbd> Technical, <kbd>5</kbd> Index, <kbd>6</kbd> Color Card)</td></tr>
               <tr data-gsearch><td><kbd>W</kbd> / <kbd>K</kbd> / <kbd>X</kbd></td><td>Capture / Pages</td><td>Auto-deskew (<kbd>W</kbd>) / Auto-crop (<kbd>K</kbd>) / Toggle manual crop box (<kbd>X</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>R</kbd> / <kbd>V</kbd> / <kbd>Del</kbd></td><td>Capture / Pages</td><td>Retake leaf (<kbd>R</kbd>) / Rotate +90° (<kbd>V</kbd>) / Delete single or <kbd>⇧Del</kbd> spread</td></tr>
-              <tr data-gsearch><td><kbd>Z</kbd> / <kbd>F</kbd> / <kbd>L</kbd></td><td>Capture / Pages</td><td>Cycle magnifier zoom 10%–200% (<kbd>Z</kbd>) / Full View (<kbd>F</kbd>) / Laser guides (<kbd>L</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>Z</kbd> / <kbd>F</kbd> / <kbd>E</kbd> / <kbd>L</kbd></td><td>Capture / Pages</td><td>Cycle magnifier zoom 10%–200% (<kbd>Z</kbd>) / Leaf Full View (<kbd>F</kbd>) / Full-screen scribing (<kbd>E</kbd>) / Laser guides (<kbd>L</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>M</kbd> / <kbd>Ctrl/⌘+Z</kbd></td><td>Book</td><td>Extract &amp; confirm metadata &amp; rights (<kbd>M</kbd>) / 10-step per-book Undo (<kbd>Ctrl/⌘+Z</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>⇧Enter</kbd> / <kbd>H</kbd> / <kbd>?</kbd></td><td>Global / Book</td><td>Next workflow stage (Finish → Package → Send) / Scribe Guide (<kbd>H</kbd>) / Shortcuts pop-up (<kbd>?</kbd>)</td></tr>
             </tbody>
