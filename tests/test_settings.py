@@ -273,3 +273,39 @@ def test_station_system_info_and_scanner_env(client, tmp_path, monkeypatch):
     assert {"sqlite", "host_entry", "jp2_pool", "ocr_pool", "cameras", "portal_sync", "repub"}.issubset(svc_ids)
     # Agents cannot inspect admin system-info
     assert client.get("/api/station/diagnostics").status_code == 200
+
+
+def test_allowed_collection_sets_and_defaults(client):
+    all_sets = client.get("/api/config").json()["all_collection_sets"]
+    assert len(all_sets) >= 2
+    first_name = all_sets[0]["name"]
+    second_name = all_sets[1]["name"]
+
+    # Disallow all but first_name -> default must be in allowed sets
+    bad = client.put("/api/station", json={"allowed_collection_sets": [second_name], "book_defaults": {"collection_set": first_name}})
+    assert bad.status_code == 422
+
+    # Allow first_name and second_name with second_name as station default
+    ok = client.put("/api/station", json={"allowed_collection_sets": [first_name, second_name], "book_defaults": {"collection_set": second_name}})
+    assert ok.status_code == 200
+    cfg = client.get("/api/config").json()
+    assert [c["name"] for c in cfg["collection_sets"]] == [first_name, second_name]
+    assert len(cfg["all_collection_sets"]) >= len(cfg["collection_sets"])
+    assert client.get("/api/station").json()["settings"]["book_defaults"]["collection_set"] == second_name
+
+    # Book without collection_set uses station default; operator can override to another allowed collection
+    b_def = client.post("/api/items", json={"identifier": "acs-default-book", "title": "Default Collection"})
+    assert b_def.status_code == 201 and b_def.json()["collection_set"] == second_name
+    b_chg = client.post("/api/items", json={"identifier": "acs-override-book", "title": "Allowed Override", "collection_set": first_name})
+    assert b_chg.status_code == 201 and b_chg.json()["collection_set"] == first_name
+
+    # Restrict strictly to second_name -> first_name is now blocked for new books, while existing b_chg keeps working
+    assert client.put("/api/station", json={"allowed_collection_sets": [second_name], "book_defaults": {"collection_set": second_name}}).status_code == 200
+    assert client.post("/api/items", json={"identifier": "acs-blocked-book", "title": "Disallowed", "collection_set": first_name}).status_code == 422
+    assert client.patch("/api/items/acs-override-book", json={"title": "Still Editable"}).status_code == 200
+
+    # Scanning type default can be saved from capture-pipeline or station update and inherited by new books
+    assert client.post("/api/station/capture-pipeline", json={"scan_mode": "folio"}).status_code == 200
+    b_fol = client.post("/api/items", json={"identifier": "acs-folio-default", "title": "Folio Default"})
+    assert b_fol.status_code == 201
+    assert client.get("/api/items/acs-folio-default").json()["effective_scan_mode"] == "folio"

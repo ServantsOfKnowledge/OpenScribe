@@ -173,7 +173,21 @@ class Station:
         tmp.replace(dest)
         self.s.collection_sets_file = dest
         self.collection_sets = self.s.collection_sets()
+        if existing_name is None and self.s.allowed_collection_sets and name not in self.s.allowed_collection_sets:
+            self.s.apply({"allowed_collection_sets": [*self.s.allowed_collection_sets, name]})
+            self.s.save()
+        elif existing_name is not None and name != existing_name and self.s.allowed_collection_sets:
+            updated_acs = [name if c == existing_name else c for c in self.s.allowed_collection_sets]
+            patch: dict = {"allowed_collection_sets": updated_acs}
+            if self.s.book_defaults.get("collection_set") == existing_name:
+                patch["book_defaults"] = {"collection_set": name}
+            self.s.apply(patch)
+            self.s.save()
         return entry
+
+    def allowed_collection_sets(self) -> dict:
+        """Return only the collection sets allowed for scanning at this station."""
+        return self.s.allowed_collection_sets_map()
 
     # ---- helpers -------------------------------------------------------
     def item_dir(self, identifier: str) -> Path:
@@ -731,8 +745,9 @@ class Station:
         }
 
     # ---- books -----------------------------------------------------------
-    def _check_book_fields(self, fields: dict, *, actor: dict | None = None) -> dict:
+    def _check_book_fields(self, fields: dict, *, actor: dict | None = None, current_collection_set: str = "") -> dict:
         clean = {}
+        allowed_sets = self.allowed_collection_sets()
         for key, value in fields.items():
             if key not in BOOK_FIELDS:
                 raise WorkflowError(f"Not a book field: {key}", 422)
@@ -749,8 +764,11 @@ class Station:
                 value = str(value or "").strip()
             if key == "title" and not value:
                 raise WorkflowError("Title is required", 422)
-            if key == "collection_set" and value not in self.collection_sets:
-                raise WorkflowError(f"Unknown collection set: {value}", 422)
+            if key == "collection_set":
+                if value not in self.collection_sets:
+                    raise WorkflowError(f"Unknown collection set: {value}", 422)
+                if value not in allowed_sets and value != current_collection_set:
+                    raise WorkflowError(f"Collection set {value} is not allowed on this station", 422)
             if key == "page_progression" and value not in PAGE_PROGRESSIONS:
                 raise WorkflowError("Page progression must be lr or rl", 422)
             if key == "language" and not value:
@@ -808,7 +826,7 @@ class Station:
             raise WorkflowError("Only an admin can change a book's operator", 403)
         if item["state"] not in REVIEWING:
             raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
-        clean = self._check_book_fields(fields)
+        clean = self._check_book_fields(fields, current_collection_set=item.get("collection_set", ""))
         if not clean:
             raise WorkflowError("Nothing to change", 422)
         self._push_undo(item, "Edit book details")

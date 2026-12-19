@@ -1540,7 +1540,7 @@ function detailsTab() {
       ${f('title', 'Title', 'required')}
       ${f('creator', 'Creator')}
       <div class="two">${f('language', 'Language')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
-      <div class="two"><label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options(cfg.collection_sets.map(c => c.name), item.collection_set)}</select></label>
+      <div class="two"><label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options((cfg.collection_sets.some(c => c.name === item.collection_set) ? cfg.collection_sets.map(c => c.name) : [item.collection_set, ...cfg.collection_sets.map(c => c.name)]).filter(Boolean), item.collection_set)}</select></label>
         <label class="f">Scanning type<select name="scan_mode" ${can ? '' : 'disabled'}><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${item.scan_mode === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
       <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
       <div class="two">${f('volume', 'Volume')}<label class="f">ISBN or ISSN<div style="display:flex;gap:6px"><input name="isbn" value="${esc(item.isbn)}" ${can ? '' : 'disabled'} style="flex:1">${can ? `<button type="button" class="sm" id="pullIsbnBtn" ${busy ? 'disabled' : ''} title="Pull book metadata from Open Library &amp; Google Books using this ISBN">Pull ISBN</button>` : ''}</div></label></div>
@@ -4109,6 +4109,8 @@ function camCard(role, status) {
 function renderStation(res) {
   const d = st.book_defaults, anySim = Object.values(st.cameras).some(c => c.backend === 'simulated');
   const sets = cfg.collection_sets;
+  const allSets = cfg.all_collection_sets || sets;
+  const allowedList = Array.isArray(st.allowed_collection_sets) ? st.allowed_collection_sets : [];
   const nav = [['cameras','Cameras'],['portal','Central portal'],['settings','Settings'],['sets','Collection sets'],['agents','Agents'],['diagnostics','Diagnostics'],['system','System info']];
   const hide = t => t === stTab ? '' : 'hidden';
   $('#view').innerHTML = `<div class="hero" style="padding-bottom:10px"><div><h1>Station</h1><p>Station settings and hardware. Book details are set on each book.</p></div></div>
@@ -4185,14 +4187,34 @@ function renderStation(res) {
           <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_assert_last" ${st.auto_assert_last ? 'checked' : ''}><span>Last spread is Cover (left) and Color Card (right)</span></label></section>
         <section id="st-defaults"><h2>New book defaults</h2>
           <div class="fields"><label class="f">Language<input data-d="language" value="${esc(d.language)}"></label>
-            <label class="f">Collection set<select data-d="collection_set">${options(sets.map(c => c.name), d.collection_set)}</select></label>
+            <label class="f">Default collection set<select data-d="collection_set">${options(sets.map(c => c.name), d.collection_set)}</select><span class="hint">Pre-selected on new books; operators can pick another allowed collection.</span></label>
             <label class="f">Page progression<select data-d="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
-            <label class="f">PPI<input data-d="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"></label></div></section>
+            <label class="f">PPI<input data-d="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"></label>
+            ${stManaged ? '' : `<label class="f">Default scanning type<select id="stDefaultScanMode">${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${(st.scan_mode || 'book_folio') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span class="hint">Applied automatically to new books so operators don&apos;t have to select it each time.</span></label>`}
+          </div></section>
         ${stManaged ? '</fieldset>' : ''}
+        ${stManaged ? `<section id="st-rig-local"><h2>Station default scanning type</h2>
+          <div class="fields"><label class="f">Default scanning type<select id="stDefaultScanMode">${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${(st.scan_mode || 'book_folio') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span class="hint">Local rig default for new books started at this station.</span></label></div></section>` : ''}
       </div>
-      <div ${hide('sets')}><section id="st-sets"><h2>Collection sets</h2><p>Each book picks one. ${stManaged ? 'Managed in the central portal.' : 'Stored in <code>collection_sets.json</code> inside your data folder.'}</p>
-        <table class="list"><thead><tr><th>Name</th><th>Collections</th><th>Contributor</th><th>Sponsor</th><th>Indexing</th></tr></thead><tbody>
-        ${sets.map(c => `<tr><td class="ident">${esc(c.name)}</td><td class="small">${esc(c.collections.join(', '))}</td><td class="small">${esc(c.contributor)}</td><td class="small">${esc(c.sponsor)}</td><td class="small">${c.never_index ? 'Never index' : 'Indexed'}</td></tr>`).join('')}
+      <div ${hide('sets')}><section id="st-sets"><h2>Collection sets</h2><p>Only allowed collections appear when starting or editing a book. ${stManaged ? 'Managed in the central portal.' : 'Stored locally in <code>collection_sets.json</code> and <code>station.json</code>.'}</p>
+        <div style="border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--soft);margin-bottom:12px;display:grid;gap:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <strong>Allowed collections &amp; default at this station</strong>
+            <span class="small muted">${allowedList.length ? `Restricted to ${sets.length} collection${sets.length === 1 ? '' : 's'}` : `All ${allSets.length} collections allowed`} · Default: <b>${esc(d.collection_set)}</b></span>
+          </div>
+          ${stManaged ? '' : `<div style="display:flex;flex-wrap:wrap;gap:10px 16px">${allSets.map(c => `<label class="check" style="font-size:13px"><input type="checkbox" data-acs="${esc(c.name)}" ${(!allowedList.length || allowedList.includes(c.name)) ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div>
+          <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap">
+            <label class="f" style="min-width:240px">Default collection for new books<select id="csDefaultSet">${options(sets.map(c => c.name), d.collection_set)}</select></label>
+            <button type="button" class="primary sm" id="csRulesSave">Save allowed &amp; default</button>
+            <span class="small" id="csRulesMsg"></span>
+          </div>`}
+        </div>
+        <table class="list"><thead><tr><th>Name</th><th>Collections</th><th>Contributor</th><th>Sponsor</th><th>Status</th></tr></thead><tbody>
+        ${allSets.map(c => {
+          const isAllowed = !allowedList.length || allowedList.includes(c.name);
+          const isDef = d.collection_set === c.name;
+          return `<tr class="${isAllowed ? '' : 'inactive'}"><td class="ident">${esc(c.name)}</td><td class="small">${esc(c.collections.join(', '))}</td><td class="small">${esc(c.contributor)}</td><td class="small">${esc(c.sponsor)}</td><td class="small">${isDef ? '<span class="qa-pill ok">Default</span> ' : ''}${isAllowed ? (c.never_index ? 'Allowed · Never index' : 'Allowed') : '<span class="muted">Hidden here</span>'}</td></tr>`;
+        }).join('')}
         </tbody></table>
         ${stManaged ? '' : `<details class="more" style="margin-top:12px"><summary>Add collection set</summary><div class="fields" style="margin-top:8px">
           <label class="f">Name<input id="cs-name" placeholder="vijaya-evening-college"></label>
@@ -4260,6 +4282,48 @@ async function loadDiagnostics() {
   } catch (err) { box.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
 }
 function bindLocalSets() {
+  const syncAllowedSelects = () => {
+    const chks = $$('[data-acs]');
+    if (!chks.length) return;
+    const picked = chks.filter(c => c.checked).map(c => c.dataset.acs);
+    if (!picked.length) return;
+    [$('#csDefaultSet'), $('select[data-d="collection_set"]')].filter(Boolean).forEach(selEl => {
+      const prev = selEl.value;
+      selEl.innerHTML = options(picked, picked.includes(prev) ? prev : picked[0]);
+    });
+  };
+  $$('[data-acs]').forEach(chk => chk.onchange = () => {
+    const picked = $$('[data-acs]:checked');
+    if (!picked.length) {
+      chk.checked = true;
+      const m = $('#csRulesMsg');
+      if (m) { m.textContent = 'Keep at least one allowed collection set.'; m.style.color = 'var(--bad)'; }
+      return;
+    }
+    syncAllowedSelects();
+  });
+  if ($('#csDefaultSet')) $('#csDefaultSet').onchange = () => {
+    const dSel = $('select[data-d="collection_set"]');
+    if (dSel) dSel.value = $('#csDefaultSet').value;
+  };
+  if ($('#csRulesSave')) $('#csRulesSave').onclick = async () => {
+    const msg = $('#csRulesMsg');
+    const allBoxes = $$('[data-acs]');
+    const picked = allBoxes.filter(c => c.checked).map(c => c.dataset.acs);
+    if (!picked.length) { if (msg) { msg.textContent = 'Select at least one collection.'; msg.style.color = 'var(--bad)'; } return; }
+    const allowed_collection_sets = picked.length === allBoxes.length ? [] : picked;
+    const defSet = $('#csDefaultSet')?.value || picked[0];
+    try {
+      const res = await api('PUT', '/api/station', {allowed_collection_sets, book_defaults: {collection_set: defSet}});
+      st = res.settings;
+      cfg = await api('GET', '/api/config');
+      renderStation({settings: st, cameras: cfg.cameras, saved_to: res.saved_to || ''});
+      say(`Saved station collections (${allowed_collection_sets.length ? allowed_collection_sets.length + ' allowed' : 'all allowed'}, default ${defSet}).`);
+    } catch (err) {
+      if (msg) { msg.textContent = err.message; msg.style.color = 'var(--bad)'; }
+      say(err.message, true);
+    }
+  };
   if (!$('#cs-add')) return;
   $('#cs-add').onclick = async () => {
     const msg = $('#cs-msg');
@@ -4301,6 +4365,11 @@ function readStation() {
     else out[k] = el.value;
   });
   $$('[data-d]').forEach(el => { out.book_defaults[el.dataset.d] = el.type === 'number' ? +el.value : el.value; });
+  const acs = $$('[data-acs]');
+  if (acs.length) {
+    const picked = acs.filter(c => c.checked).map(c => c.dataset.acs);
+    out.allowed_collection_sets = picked.length === acs.length ? [] : picked;
+  }
   out.laser_guide = {...(st.laser_guide || {})};
   $$('[data-lg]').forEach(el => { out.laser_guide[el.dataset.lg] = el.type === 'checkbox' ? el.checked : el.value; });
   cfg.roles.forEach(r => out.cameras[r] = readCam(r));
@@ -4339,9 +4408,9 @@ function bindStation() {
     $$('.camcard').forEach(c => { c.hidden = !roles.includes(c.dataset.role); });
   };
   applyScanModeUi(($('[data-k="scan_mode"]')?.value) || 'book_folio');
-  $$('[data-scanmode]').forEach(b => b.onclick = async () => {
-    const nextMode = b.dataset.scanmode;
+  const saveScanMode = async nextMode => {
     applyScanModeUi(nextMode);
+    if ($('#stDefaultScanMode')) $('#stDefaultScanMode').value = nextMode;
     try {
       const prevProf = calibProfileFor((st && st.scan_mode) || 'book_folio');
       await api('POST', '/api/station/capture-pipeline', {scan_mode: nextMode});
@@ -4366,7 +4435,9 @@ function bindStation() {
       stDirty = true; $('#stsave').textContent = 'Save station settings •';
       say(err.message, true);
     }
-  });
+  };
+  $$('[data-scanmode]').forEach(b => b.onclick = () => saveScanMode(b.dataset.scanmode));
+  if ($('#stDefaultScanMode')) $('#stDefaultScanMode').onchange = e => saveScanMode(e.target.value);
   form.addEventListener('input', () => { stDirty = true; $('#stsave').textContent = 'Save station settings •'; });
   $$('[data-cam="backend"]').forEach(s => s.onchange = () => showCamFields(s.closest('.camcard')));
   $$('[data-cam="rotation"]').forEach(s => s.onchange = () => {

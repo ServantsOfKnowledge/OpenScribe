@@ -47,8 +47,8 @@ STATION_FILE = "station.json"
 # Set in the central portal when the station is connected to one; cameras stay local.
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
                 "pdf_identifier_qr", "pdf_qr_url_prefix",
-                "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours",
-                "repub_url", "repub_token")
+                "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
+                "session_hours", "repub_url", "repub_token")
 
 
 class SettingsError(ValueError):
@@ -141,6 +141,7 @@ class Settings:
     calibration: dict = field(default_factory=dict)  # saved station baselines by profile ('book', 'folio')
     # what a new book starts from
     book_defaults: dict = field(default_factory=_default_book)
+    allowed_collection_sets: list[str] = field(default_factory=list)  # empty = all collection sets allowed
     # agent sign-in
     session_hours: int = 12             # a sign-in lasts one shift
     # Repub server & offline local archive folder (blank repub_url or unreachable = local_books_dir/<identifier>/)
@@ -156,9 +157,10 @@ class Settings:
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
                 "background_jp2", "generate_pdf_ocr", "background_ocr", "ocr_language",
                 "pdf_identifier_qr", "pdf_qr_url_prefix",
-                "auto_assert_first", "auto_assert_last", "book_defaults", "session_hours",
-                "repub_url", "repub_token", "local_books_dir", "blur_threshold", "auto_crop_on_capture",
-                "auto_deskew_on_capture", "auto_qa", "require_same_camera_config", "laser_guide", "calibration")
+                "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
+                "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",
+                "auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "require_same_camera_config",
+                "laser_guide", "calibration")
 
     def active_roles(self, mode: str | None = None) -> tuple[str, ...]:
         m = mode or self.scan_mode
@@ -172,6 +174,14 @@ class Settings:
     def collection_sets(self) -> dict:
         data = json.loads(Path(self.collection_sets_file).read_text())
         return {c["name"]: c for c in data}
+
+    def allowed_collection_sets_map(self) -> dict:
+        """Collection sets permitted for scanning on this station."""
+        all_sets = self.collection_sets()
+        if not self.allowed_collection_sets:
+            return all_sets
+        allowed = {name: all_sets[name] for name in self.allowed_collection_sets if name in all_sets}
+        return allowed or all_sets
 
     def camera(self, role: str) -> CameraConfig:
         return self.cameras[role]
@@ -224,8 +234,15 @@ class Settings:
             raise SettingsError("Default page progression must be lr or rl")
         if not 72 <= int(b.get("ppi", 0)) <= 1200:
             raise SettingsError("Default ppi must be between 72 and 1200")
-        if b.get("collection_set") not in self.collection_sets():
+        all_sets = self.collection_sets()
+        if self.allowed_collection_sets:
+            unknown_acs = [n for n in self.allowed_collection_sets if n not in all_sets]
+            if unknown_acs:
+                raise SettingsError(f"Unknown allowed collection set(s): {', '.join(unknown_acs)}")
+        if b.get("collection_set") not in all_sets:
             raise SettingsError(f"Unknown default collection set: {b.get('collection_set')}")
+        if self.allowed_collection_sets and b.get("collection_set") not in self.allowed_collection_sets:
+            raise SettingsError(f"Default collection set {b.get('collection_set')} must be one of the allowed collection sets")
         if not 0 <= float(self.blur_threshold) <= 10000:
             raise SettingsError("Blur threshold must be between 0 and 10000")
         lg = self.laser_guide or {}
@@ -265,6 +282,13 @@ class Settings:
                     value = merged
                 elif key == "book_defaults":
                     value = {**self.book_defaults, **value}
+                elif key == "allowed_collection_sets":
+                    seen: list[str] = []
+                    for entry in (value or []):
+                        s_val = str(entry or "").strip()
+                        if s_val and s_val not in seen:
+                            seen.append(s_val)
+                    value = seen
                 elif key == "laser_guide":
                     lg = {**self.laser_guide, **value}
                     for coord in ("left_x", "right_x", "top_y", "bottom_y"):
