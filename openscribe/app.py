@@ -442,10 +442,27 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             raise WorkflowError(str(exc), 422) from exc
         shot = camera_for(role, cfg, station.s.sim_size, mobile_hub=station.mobile_hub).capture()
         import numpy as np
-        arr = processor.cv2.imdecode(np.frombuffer(shot.jpeg, np.uint8), processor.cv2.IMREAD_COLOR)
+        cv2 = processor.cv2
+        arr = cv2.imdecode(np.frombuffer(shot.jpeg, np.uint8), cv2.IMREAD_COLOR)
         blur_score = station.compute_blur_score(arr)
-        return {"ok": True, "jpeg_base64": base64.b64encode(shot.jpeg).decode(),
-                "time": round(shot.camera_time, 2), "blur_score": blur_score}
+        rot = int(cfg.rotation) % 360
+        fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+        out_arr = cv2.rotate(arr, fwd[rot]) if (arr is not None and rot in fwd) else arr
+        jpeg_bytes = shot.jpeg
+        if out_arr is not arr and out_arr is not None:
+            ok_enc, enc = cv2.imencode(".jpg", out_arr, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+            if ok_enc:
+                jpeg_bytes = enc.tobytes()
+        h, w = (int(out_arr.shape[0]), int(out_arr.shape[1])) if out_arr is not None else (0, 0)
+        return {
+            "ok": True,
+            "jpeg_base64": base64.b64encode(jpeg_bytes).decode(),
+            "rotation": cfg.rotation,
+            "width": w,
+            "height": h,
+            "time": round(shot.camera_time, 2),
+            "blur_score": blur_score,
+        }
 
     @app.post("/api/cameras/{role}/preview")
     def preview_camera_role(role: str, op: dict = Depends(current_agent)):

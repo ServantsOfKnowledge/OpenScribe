@@ -236,8 +236,15 @@ def test_upright_image_follows_the_leaf_rotation(client):
 
 
 def test_camera_test_shot_and_detect(client):
-    shot = client.post("/api/station/cameras/test", json={"role": "insert", "config": {"backend": "simulated"}})
+    import base64, io
+    shot = client.post("/api/station/cameras/test", json={"role": "insert", "config": {"backend": "simulated", "rotation": 0}})
     assert shot.status_code == 200 and shot.json()["jpeg_base64"]
+    assert shot.json()["width"] == 300 and shot.json()["height"] == 200 and shot.json()["rotation"] == 0
+    shot_rot = client.post("/api/station/cameras/test", json={"role": "right", "config": {"backend": "simulated", "rotation": -90}})
+    assert shot_rot.status_code == 200
+    rd = shot_rot.json()
+    assert rd["rotation"] == -90 and rd["width"] == 200 and rd["height"] == 300
+    assert Image.open(io.BytesIO(base64.b64decode(rd["jpeg_base64"]))).size == (200, 300)
     bad = client.post("/api/station/cameras/test", json={"role": "left", "config": {"backend": "gphoto2"}})
     assert bad.status_code == 422  # gphoto2 needs a port
     detect = client.get("/api/station/cameras/detect").json()

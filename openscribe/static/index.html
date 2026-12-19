@@ -4034,7 +4034,11 @@ function camCard(role, status) {
     </details>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" data-test="${role}">Test shot</button><button type="button" data-pullcfg="${role}">Pull config</button><span class="small" data-testmsg="${role}"></span></div>
     <div class="camcfg" data-cfgbox="${role}" hidden></div>
-    <img data-testimg="${role}" alt="Test shot from the ${role} camera" hidden>
+    <div data-testwrap="${role}" hidden style="position:relative;aspect-ratio:1/1;max-height:240px;width:100%;background:#141619;border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:hidden">
+      <span style="position:absolute;top:5px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(15,23,42,.75);color:#fff;font-size:10px;font-weight:600;letter-spacing:.04em;padding:1px 6px;border-radius:999px;pointer-events:none;border:1px solid rgba(255,255,255,.18)">TOP ↑</span>
+      <span data-testrot="${role}" style="position:absolute;top:5px;right:6px;z-index:2;background:rgba(15,23,42,.75);color:#fff;font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;pointer-events:none"></span>
+      <img data-testimg="${role}" alt="Test shot from the ${role} camera" style="width:auto;height:auto;max-width:100%;max-height:100%;background:transparent;transition:transform .16s ease">
+    </div>
   </div>`;
 }
 function renderStation(res) {
@@ -4275,6 +4279,16 @@ function bindStation() {
   });
   form.addEventListener('input', () => { stDirty = true; $('#stsave').textContent = 'Save station settings •'; });
   $$('[data-cam="backend"]').forEach(s => s.onchange = () => showCamFields(s.closest('.camcard')));
+  $$('[data-cam="rotation"]').forEach(s => s.onchange = () => {
+    const card = s.closest('.camcard'), role = card?.dataset.role;
+    const wrap = card?.querySelector(`[data-testwrap="${role}"]`);
+    const img = card?.querySelector(`[data-testimg="${role}"]`);
+    const badge = card?.querySelector(`[data-testrot="${role}"]`);
+    if (!wrap || wrap.hidden || !img || !img.src) return;
+    const delta = (+s.value) - (+img.dataset.baseRot || 0);
+    img.style.transform = delta ? `rotate(${delta}deg)` : '';
+    if (badge) badge.textContent = `${s.value}°`;
+  });
   $$('[data-cam="port"]').forEach(p => p.addEventListener('input', () => {
     const card = p.closest('.camcard');
     if (card.querySelector('[data-cam="backend"]').value === 'mobile') showCamFields(card);
@@ -4305,14 +4319,18 @@ function bindStation() {
     } catch (err) { say(err.message, true); }
   };
   $$('[data-test]').forEach(b => b.onclick = async () => {
-    const role = b.dataset.test, msgEl = $(`[data-testmsg="${role}"]`), img = $(`[data-testimg="${role}"]`);
+    const role = b.dataset.test, msgEl = $(`[data-testmsg="${role}"]`), wrap = $(`[data-testwrap="${role}"]`), img = $(`[data-testimg="${role}"]`), badge = $(`[data-testrot="${role}"]`);
     msgEl.textContent = 'Shooting…'; b.disabled = true;
     try {
       const res = await api('POST', '/api/station/cameras/test', {role, config: readCam(role)});
-      img.src = 'data:image/jpeg;base64,' + res.jpeg_base64; img.hidden = false;
+      img.src = 'data:image/jpeg;base64,' + res.jpeg_base64;
+      img.dataset.baseRot = String(res.rotation ?? 0);
+      img.style.transform = '';
+      if (wrap) wrap.hidden = false;
+      if (badge) badge.textContent = `${res.rotation ?? 0}°${res.width && res.height ? ` · ${res.width}×${res.height}` : ''}`;
       const sharp = res.blur_score >= 0 ? ` · sharpness ${res.blur_score}${st.blur_threshold > 0 && res.blur_score < st.blur_threshold ? ' (BLURRY)' : ''}` : '';
       msgEl.textContent = `Shot in ${res.time} s${sharp}. Not saved until you save the station settings.`;
-    } catch (err) { msgEl.textContent = err.message; img.hidden = true; }
+    } catch (err) { msgEl.textContent = err.message; if (wrap) wrap.hidden = true; }
     b.disabled = false;
   });
   const renderCamCfg = (role, data) => {
