@@ -271,10 +271,21 @@ if [[ "${USB_PASSTHROUGH}" -eq 1 ]]; then
 fi
 
 BUILD_SHA=""
+BUILD_FULL_SHA=""
 BUILD_DATE=""
 if [[ -d "${REPO_DIR}/.git" ]] && command -v git >/dev/null 2>&1; then
-  BUILD_SHA="$(git -C "${REPO_DIR}" rev-parse --short HEAD 2>/dev/null || true)"
-  BUILD_DATE="$(git -C "${REPO_DIR}" log -1 --format=%cI 2>/dev/null || true)"
+  BUILD_SHA="$(git -c safe.directory=* -C "${REPO_DIR}" rev-parse --short HEAD 2>/dev/null || true)"
+  BUILD_FULL_SHA="$(git -c safe.directory=* -C "${REPO_DIR}" rev-parse HEAD 2>/dev/null || true)"
+  BUILD_DATE="$(git -c safe.directory=* -C "${REPO_DIR}" log -1 --format=%cI 2>/dev/null || true)"
+fi
+if [[ -n "${BUILD_SHA}" ]]; then
+  python3 - "${DATA_DIR}/build_info.json" "${BUILD_SHA}" "${BUILD_FULL_SHA}" "${BUILD_DATE}" <<'PY' || true
+import json, sys
+from pathlib import Path
+p, sha, full_sha, dt = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(json.dumps({"commit": sha, "full_commit": full_sha or sha, "committed_at": dt, "branch": "main", "source": "install"}, indent=2) + "\n", encoding="utf-8")
+PY
 fi
 
 cat > .env <<EOF

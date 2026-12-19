@@ -62,11 +62,11 @@ if [[ ! -d "${REPO_DIR}/.git" ]]; then
   exit 1
 fi
 
-LOCAL_SHA="$(git rev-parse HEAD)"
-git fetch -q origin "${BRANCH}"
-REMOTE_SHA="$(git rev-parse "origin/${BRANCH}")"
-LOCAL_SHORT="$(git rev-parse --short HEAD)"
-REMOTE_SHORT="$(git rev-parse --short "origin/${BRANCH}")"
+LOCAL_SHA="$(git -c safe.directory=* rev-parse HEAD)"
+git -c safe.directory=* fetch -q origin "${BRANCH}"
+REMOTE_SHA="$(git -c safe.directory=* rev-parse "origin/${BRANCH}")"
+LOCAL_SHORT="$(git -c safe.directory=* rev-parse --short HEAD)"
+REMOTE_SHORT="$(git -c safe.directory=* rev-parse --short "origin/${BRANCH}")"
 
 echo "OpenScribe Station (${REPO_DIR})"
 echo "  Local : ${LOCAL_SHORT} (${LOCAL_SHA})"
@@ -83,12 +83,21 @@ fi
 
 if [[ "${LOCAL_SHA}" != "${REMOTE_SHA}" ]]; then
   echo "Pulling fast-forward update from origin/${BRANCH}..."
-  git pull --ff-only origin "${BRANCH}"
+  git -c safe.directory=* pull --ff-only origin "${BRANCH}"
 fi
 
-NEW_SHA="$(git rev-parse HEAD)"
-NEW_SHORT="$(git rev-parse --short HEAD)"
-NEW_DATE="$(git log -1 --format=%cI)"
+NEW_SHA="$(git -c safe.directory=* rev-parse HEAD)"
+NEW_SHORT="$(git -c safe.directory=* rev-parse --short HEAD)"
+NEW_DATE="$(git -c safe.directory=* log -1 --format=%cI)"
+
+# Persist data/build_info.json + .env build metadata so containers and native processes report exact commit
+python3 - "${DATA_DIR}/build_info.json" "${NEW_SHORT}" "${NEW_SHA}" "${NEW_DATE}" "${BRANCH}" <<'PY'
+import json, sys
+from pathlib import Path
+p, sha, full_sha, dt, br = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(json.dumps({"commit": sha, "full_commit": full_sha, "committed_at": dt, "branch": br, "source": "updater"}, indent=2) + "\n", encoding="utf-8")
+PY
 
 # Refresh .env build metadata so Docker containers report exact running commit
 if [[ -f "${REPO_DIR}/.env" ]]; then

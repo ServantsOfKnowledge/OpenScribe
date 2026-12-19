@@ -2007,6 +2007,46 @@ def test_camera_keepalive_if_idle_and_jp2_encoders(tmp_path, monkeypatch):
             assert im.format == "JPEG2000" and im.size == (240, 320)
 
 
+def test_build_info_git_head_and_fallbacks(tmp_path, monkeypatch):
+    import json
+    from openscribe import updater
+
+    for var in ("OPENSCRIBE_BUILD_SHA", "OPENSCRIBE_BUILD_FULL_SHA", "OPENSCRIBE_BUILD_DATE", "OPENSCRIBE_BUILD_TAG", "OPENSCRIBE_BUILD_BRANCH"):
+        monkeypatch.delenv(var, raising=False)
+
+    # 1. Pure-Python .git/HEAD + refs fallback (simulating git CLI ownership/missing error)
+    repo1 = tmp_path / "repo_git"
+    data1 = tmp_path / "data_git"
+    (repo1 / ".git" / "refs" / "heads").mkdir(parents=True)
+    (repo1 / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (repo1 / ".git" / "refs" / "heads" / "main").write_text("abc1234deadbeef9876543210000111122223333\n", encoding="utf-8")
+    monkeypatch.setattr(updater, "_run_git", lambda *a, **kw: None)
+    b1 = updater.current_build_info(repo1, data1)
+    assert b1["commit"] == "abc1234"
+    assert b1["full_commit"] == "abc1234deadbeef9876543210000111122223333"
+    assert b1["branch"] == "main"
+
+    # 2. Docker/non-git checkout falling back cleanly to BUILD_INFO.json / data/build_info.json / .env
+    repo2 = tmp_path / "repo_pkg"
+    data2 = tmp_path / "data_pkg"
+    repo2.mkdir()
+    data2.mkdir()
+    (data2 / "build_info.json").write_text(json.dumps({"commit": "7654fed", "full_commit": "7654fedcba9876543210"}), encoding="utf-8")
+    b2 = updater.current_build_info(repo2, data2)
+    assert b2["commit"] == "7654fed"
+    assert b2["full_commit"] == "7654fedcba9876543210"
+
+    # 3. Legacy host .env fallback when neither .git nor JSON metadata exists
+    repo3 = tmp_path / "repo_env"
+    data3 = tmp_path / "data_env"
+    repo3.mkdir()
+    data3.mkdir()
+    (repo3 / ".env").write_text("OPENSCRIBE_BUILD_SHA=99aa88b\nOPENSCRIBE_BUILD_DATE=2026-12-20T00:00:00Z\n", encoding="utf-8")
+    b3 = updater.current_build_info(repo3, data3)
+    assert b3["commit"] == "99aa88b"
+    assert b3["committed_at"] == "2026-12-20T00:00:00Z"
+
+
 
 
 

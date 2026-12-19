@@ -16,7 +16,7 @@ DEFAULT_BRANCH = "main"
 def _run_git(repo_dir: Path, args: list[str], timeout: float = 15.0) -> str | None:
     try:
         res = subprocess.run(
-            ["git", "-C", str(repo_dir), *args],
+            ["git", "-c", "safe.directory=*", "-C", str(repo_dir), *args],
             capture_output=True, text=True, timeout=timeout,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
@@ -25,6 +25,63 @@ def _run_git(repo_dir: Path, args: list[str], timeout: float = 15.0) -> str | No
     except Exception:
         pass
     return None
+
+
+def _resolve_git_dir(repo_dir: Path) -> Path | None:
+    dot_git = repo_dir / ".git"
+    if dot_git.is_dir():
+        return dot_git
+    if dot_git.is_file():
+        try:
+            first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+            if first.startswith("gitdir:"):
+                gd = Path(first[7:].strip())
+                return gd if gd.is_absolute() else (repo_dir / gd).resolve()
+        except Exception:
+            pass
+    return None
+
+
+def _read_git_head(repo_dir: Path) -> dict:
+    """Pure-Python `.git/HEAD` & refs reader when git CLI fails (ownership, missing git)."""
+    gdir = _resolve_git_dir(repo_dir)
+    if not gdir:
+        return {}
+    head = gdir / "HEAD"
+    if not head.exists():
+        return {}
+    try:
+        raw = head.read_text(encoding="utf-8", errors="replace").strip()
+    except Exception:
+        return {}
+    full = ""
+    branch = ""
+    if raw.startswith("ref:"):
+        ref = raw[4:].strip()
+        if ref.startswith("refs/heads/"):
+            branch = ref[len("refs/heads/"):]
+        ref_file = gdir / ref
+        if ref_file.is_file():
+            try:
+                full = ref_file.read_text(encoding="utf-8", errors="replace").strip()
+            except Exception:
+                pass
+        if not full:
+            packed = gdir / "packed-refs"
+            if packed.is_file():
+                try:
+                    for line in packed.read_text(encoding="utf-8", errors="replace").splitlines():
+                        if not line or line.startswith(("#", "^")):
+                            continue
+                        parts = line.split(" ", 1)
+                        if len(parts) == 2 and parts[1].strip() == ref:
+                            full = parts[0].strip()
+                            break
+                except Exception:
+                    pass
+    elif len(raw) >= 7 and all(c in "0123456789abcdefABCDEF" for c in raw):
+        full = raw
+    return {"commit": full[:7] if full else "", "full_commit": full, "branch": branch}
 
 
 def _deploy_mode(repo_dir: Path) -> str:
@@ -70,31 +127,61 @@ def current_build_info(
             branch = g_branch
         if g_tag:
             tag = g_tag
-    else:
-        for cand in (repo_dir / "BUILD_INFO.json", data_dir / "build_info.json"):
-            if cand.exists():
-                try:
-                    info = json.loads(cand.read_text(encoding="utf-8"))
-                    commit = commit or str(info.get("commit") or "")
-                    full_commit = full_commit or str(info.get("full_commit") or "")
-                    committed_at = committed_at or str(info.get("committed_at") or "")
-                    tag = tag or str(info.get("tag") or "")
-                    branch = str(info.get("branch") or branch)
-                except Exception:
-                    pass
+        if not commit:
+            parsed = _read_git_head(repo_dir)
+            commit = parsed.get("commit") or commit
+            full_commit = full_commit or parsed.get("full_commit") or ""
+            branch = parsed.get("branch") or branch
+
+    # Baked Docker BUILD_INFO.json from git buildmeta overrides stale .env BUILD_SHA if needed
+    baked = repo_dir / "BUILD_INFO.json"
+    if baked.exists():
+        try:
+            binfo = json.loads(baked.read_text(encoding="utf-8"))
+            if isinstance(binfo, dict) and binfo.get("commit"):
+                if mode == "docker" and binfo.get("source") == "docker-build" and binfo.get("full_commit"):
+                    commit = str(binfo["commit"])
+                    full_commit = str(binfo["full_commit"])
+                else:
+                    commit = commit or str(binfo.get("commit") or "")
+                    full_commit = full_commit or str(binfo.get("full_commit") or "")
+                committed_at = committed_at or str(binfo.get("committed_at") or "")
+                tag = tag or str(binfo.get("tag") or "")
+                branch = str(binfo.get("branch") or branch)
+        except Exception:
+            pass
+
+    # Fall back to runtime data build_info.json, update-result.json, or .env on host
+    for cand in (data_dir / "build_info.json", data_dir / "update-result.json"):
+        if cand.exists():
+            try:
+                info = json.loads(cand.read_text(encoding="utf-8"))
+                if not isinstance(info, dict):
+                    continue
+                commit = commit or str(info.get("commit") or "")
+                full_commit = full_commit or str(info.get("full_commit") or "")
+                committed_at = committed_at or str(info.get("committed_at") or "")
+                tag = tag or str(info.get("tag") or "")
+                branch = str(info.get("branch") or branch)
+            except Exception:
+                pass
+
+    if not commit:
+        env_file = repo_dir / ".env"
+        if env_file.is_file():
+            try:
+                for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith(f"{env_prefix}_BUILD_SHA="):
+                        val = line.split("=", 1)[1].strip().strip("\"'")
+                        if val:
+                            commit = val
+                    elif not committed_at and line.startswith(f"{env_prefix}_BUILD_DATE="):
+                        committed_at = line.split("=", 1)[1].strip().strip("\"'")
+            except Exception:
+                pass
 
     if not commit and full_commit:
         commit = full_commit[:7]
-
-    # Check if host updater completed a Docker rebuild cleanly
-    res_file = data_dir / "update-result.json"
-    if res_file.exists():
-        try:
-            rinfo = json.loads(res_file.read_text(encoding="utf-8"))
-            if rinfo.get("commit") and not has_git and not commit:
-                commit = str(rinfo["commit"])[:12]
-        except Exception:
-            pass
 
     return {
         "version": tag or fallback_version,

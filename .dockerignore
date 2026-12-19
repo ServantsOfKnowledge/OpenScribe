@@ -1,5 +1,9 @@
-# Keep the image small, but never exclude the code or the requirements it installs.
-.git/
+# Keep the image small, but keep minimal .git refs so Docker builds always know the commit SHA.
+.git/*
+!.git/HEAD
+!.git/refs
+!.git/packed-refs
+!.git/commondir
 .autopilot/
 __pycache__/
 *.pyc
