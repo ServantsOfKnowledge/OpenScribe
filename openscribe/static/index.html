@@ -130,13 +130,15 @@ details.more[open] summary{margin-bottom:10px}
 .book-top .ident{font-weight:400;font-size:12.5px}
 .book-head .tabs{border-bottom:0;margin:0}
 .steps{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:6px}
-.step{flex:1;padding:6px 12px;border-right:1px solid var(--line);font-size:12.5px;display:flex;gap:8px;align-items:center;min-width:0;text-decoration:none;color:inherit;cursor:pointer}
-.step:hover{background:var(--soft)}
+.step{flex:1;padding:6px 12px;border:0;border-right:1px solid var(--line);border-radius:0;background:#fff;font:inherit;font-size:12.5px;display:flex;gap:8px;align-items:center;min-width:0;text-align:left;color:inherit;cursor:pointer;transition:background .12s ease}
+.step:hover:not(:disabled){background:var(--soft)}
 .step:last-of-type{border-right:0}
 .step b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line2);font-size:11.5px;color:var(--ink);flex:0 0 auto}
-.step.done b{background:var(--ink);color:#fff;border-color:var(--ink)}
-.step.now{background:var(--mark)}
-.step.now b{border-color:var(--ink)}
+.step.done{background:#eef7f3}
+.step.done b{background:var(--ok);color:#fff;border-color:var(--ok)}
+.step.now{background:var(--mark);box-shadow:inset 0 -3px 0 var(--ink)}
+.step.now b{background:var(--ink);color:#fff;border-color:var(--ink)}
+.step.now:hover:not(:disabled){background:var(--mark)}
 .step span{color:var(--ink);font-weight:500}
 .step small{display:block;color:var(--text);font-weight:400;font-size:11px;line-height:1.2}
 .stage{display:flex;gap:8px;align-items:center;padding:6px 12px;background:var(--soft);flex:0 0 auto}
@@ -479,7 +481,7 @@ let showShots = localStorage.showShots !== '0';
 let showArchScale = localStorage.showArchScale !== '0';
 let showAlignGrid = localStorage.showAlignGrid === '1';
 let tiltChime = localStorage.tiltChime === '1';
-let scanLogOpen = false, scanLogRows = null, lastChimeSig = '', pageTimer = null;
+let scanLogOpen = false, scanLogRows = null, lastChimeSig = '', pageTimer = null, activeStep = null;
 let viewRaw = false;
 let measureTarget = null; // {leaf, realMm, label, points:[]}
 let outputData = null, outDoc = 'meta', outLoading = false;
@@ -886,10 +888,14 @@ async function openBook(id, which) {
   tab = ['capture', 'pages', 'details', 'output'].includes(which) ? which : 'capture';
   if (switching) {
     sel = null; pageFilter = 'all'; skewDraft = 0; cropDraft = null; selectedLeaves.clear(); outputData = null; message = {text:'', err:false};
-    scanLogOpen = false; scanLogRows = null; lastChimeSig = ''; clearTimeout(pageTimer);
+    scanLogOpen = false; scanLogRows = null; lastChimeSig = ''; clearTimeout(pageTimer); activeStep = null;
     shown = ['left', 'right'].map(s => [...item.leaves].reverse().find(l => l.side === s)).filter(Boolean).map(l => l.leaf_number);
     if (!shown.length && item.leaves.length) shown = [item.leaves[item.leaves.length - 1].leaf_number];
   }
+  if (tab === 'capture') activeStep = 1;
+  else if (tab === 'pages') activeStep = 2;
+  else if (tab === 'output') { if (activeStep !== 3 && activeStep !== 4) activeStep = ['upload_queued', 'under_correction'].includes(item.state) ? 4 : 3; }
+  else activeStep = null;
   selectedLeaves = new Set([...selectedLeaves].filter(n => leafBy(n)));
   if (tab === 'pages' && sel === null && item.leaves.length) sel = item.leaves[0].leaf_number;
   render();
@@ -965,19 +971,23 @@ const jp2Text = () => item.jp2.background
 
 function steps() {
   const i = BOOK_STATES.indexOf(item.state);
-  const at = item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
+  const progressAt = item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
+  const curStep = activeStep || progressAt;
   const list = [
-    ['Capture', 'Shoot spreads and inserts', 'capture'],
-    ['Review', 'Check, retype, retake', 'pages'],
-    ['Package', 'JP2, scandata, metadata', 'output'],
-    ['Send to Repub', item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (item.repub_state || 'Queued') : 'Hand off the package', 'output']];
+    ['Capture', 'Shoot spreads and inserts'],
+    ['Review', 'Check, retype, retake'],
+    ['Package', 'JP2, scandata, metadata'],
+    ['Send to Repub', item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (item.repub_state || 'Queued') : 'Hand off the package']];
   let action = '';
   if (isOpen()) action = `<button class="primary ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
   else if (item.state === 'ready_for_packaging') action = `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button>`;
   else if (item.state === 'packaging_completed') action = `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
   else if (item.state === 'upload_queued') action = `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
   else if (item.state === 'under_correction') action = `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
-  return `<div class="steps" role="list">${list.map(([t, s, stepTab], k) => `<a href="#/book/${encodeURIComponent(item.identifier)}/${stepTab}" class="step ${k + 1 < at ? 'done' : ''} ${k + 1 === at ? 'now' : ''}" role="listitem" ${k + 1 === at ? 'aria-current="step"' : ''}><b>${k + 1 < at ? '✓' : k + 1}</b><span>${t}<small>${s}</small></span></a>`).join('')}<div class="stage">${action}</div></div>`;
+  return `<div class="steps" role="list">${list.map(([t, s], k) => {
+    const n = k + 1, isNow = n === curStep, isDone = n < progressAt && !isNow;
+    return `<button type="button" data-step-btn="${n}" class="step ${isDone ? 'done' : ''} ${isNow ? 'now' : ''}" role="listitem" ${isNow ? 'aria-current="step"' : ''}><b>${n < progressAt ? '✓' : n}</b><span>${t}<small>${s}</small></span></button>`;
+  }).join('')}<div class="stage">${action}</div></div>`;
 }
 function bookCheckState() {
   if (!item) return {errors: [], warnings: [], html: '', count: 0, title: ''};
@@ -1751,7 +1761,37 @@ function bindBook() {
     sel = n; shown = m ? [...m.pair] : [n]; skewDraft = 0; cropDraft = null; tab = 'capture'; render();
   });
   bind('finish', () => run('finish', 'finish', 'Checking the book'));
-  bind('goReviewBtn', () => { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; });
+  bind('goReviewBtn', () => { activeStep = 2; location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; });
+  $$('[data-step-btn]').forEach(b => b.onclick = () => {
+    const n = +b.dataset.stepBtn;
+    activeStep = n;
+    const bookUrl = t => `#/book/${encodeURIComponent(item.identifier)}/${t}`;
+    if (n === 1) {
+      if (tab !== 'capture') location.hash = bookUrl('capture');
+      else render();
+    } else if (n === 2) {
+      if (tab !== 'pages') location.hash = bookUrl('pages');
+      else render();
+    } else if (n === 3) {
+      if (item.state === 'ready_for_packaging' && tab === 'output') { render(); handlePackageTrigger(); return; }
+      if (tab !== 'output') { location.hash = bookUrl('output'); }
+      else { render(); }
+      if (isOpen()) say('Finish capture first (Step 1), then click Package (⇧↵).');
+    } else if (n === 4) {
+      if (item.state === 'packaging_completed') {
+        if (tab !== 'output') { tab = 'output'; history.replaceState(null, '', bookUrl('output')); }
+        render();
+        run('push', 'push', 'Sending to Repub');
+      } else if (item.state === 'upload_queued' || item.state === 'under_correction') {
+        if (tab !== 'output') location.hash = bookUrl('output');
+        else { render(); loadOutput(); }
+      } else {
+        if (tab !== 'output') location.hash = bookUrl('output');
+        else render();
+        say(isOpen() ? 'Finish capture and Package (Step 3) before sending to Repub.' : 'Package the book (Step 3) first, then click Send to Repub.');
+      }
+    }
+  });
   bind('reopen', () => { if (item.state !== 'packaging_completed' || confirm('Reopen capture? The package built for this book will be discarded and built again later.')) run('reopen', 'reopen', 'Reopening'); });
   bind('package', () => handlePackageTrigger());
   bind('reviewMetaBtn', () => openMetadataConfirmModal());
@@ -2676,8 +2716,10 @@ async function run(kind, path, working, body = undefined) {
     stepOk = true;
   } catch (err) { say(err.message, true); }
   busy = false;
-  if (kind === 'finish' && stepOk && tab !== 'pages') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; return; }
-  if (kind === 'reopen' && tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; }
+  if (kind === 'finish' && stepOk) { activeStep = 2; if (tab !== 'pages') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; return; } }
+  if (kind === 'reopen') { activeStep = 1; if (tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; } }
+  if (kind === 'package' && stepOk) { activeStep = 3; if (tab !== 'output') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/output`; return; } }
+  if (kind === 'push' && stepOk) { activeStep = 4; if (tab !== 'output') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/output`; return; } }
   await reload();
   if (['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && item) {
     const al = item.alignment || {};
