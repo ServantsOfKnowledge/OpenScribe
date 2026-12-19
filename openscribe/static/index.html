@@ -550,8 +550,9 @@ function renderPortal(p) {
   ind.hidden = false;
   ind.href = me && me.role === 'admin' ? '#/station/portal' : '#/';
   const ago = pt.last_sync ? Math.round((Date.now() / 1000 - pt.last_sync) / 60) : null;
-  ind.title = pt.online ? `Synced with ${pt.url}` : (pt.revoked ? 'Revoked in the portal' : `Cannot reach ${pt.url}: ${pt.last_error || 'not synced yet'}. Scanning goes on; changes sync later.`);
-  ind.innerHTML = `<i class="dot ${pt.online ? 'ok' : ''}"></i>Portal${pt.online ? '' : ago !== null ? ` offline ${ago < 1 ? '' : ago + ' min'}` : ' offline'}`;
+  const waitN = (pt.pending_online_books || 0) + (pt.unsynced_books || 0);
+  ind.title = pt.online ? `Synced with ${pt.url}` : (pt.revoked ? 'Revoked in the portal' : `Cannot reach ${pt.url}: ${pt.last_error || 'not synced yet'}. Items stay open and sync when connection returns.`);
+  ind.innerHTML = `<i class="dot ${pt.online ? 'ok' : ''}"></i>Portal${pt.online ? '' : ago !== null ? ` offline ${ago < 1 ? '' : ago + ' min'}` : ' offline'}${waitN ? ` · ${waitN} open` : ''}`;
 }
 setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
 function setNav(page) {
@@ -703,36 +704,77 @@ async function showBooks() {
         <span class="small"><b>${activeProf === 'folio' ? 'Folio' : 'Book'} rig calibrated</b> · Left ${activeCal.rot_left ?? -90}°, Right ${activeCal.rot_right ?? 90}°, Insert ${activeCal.rot_insert ?? 90}°${activeCal.scale_ppi ? ` · ${activeCal.scale_ppi} PPI` : ''}</span>
         <button type="button" class="sm ico" id="startupCalibBtn">${ico('sliders')}<span>Recalibrate</span></button>
       </div>` : '');
+  const openOnlineItems = items.filter(i => i.kept_open || i.unsynced_to_portal);
+  let openOnlyFilter = false;
+  const applyBooksFilter = () => {
+    const q = ($('#filter')?.value || '').trim().toLowerCase();
+    $$('tr.row').forEach(r => {
+      const matchQ = !q || r.dataset.text.includes(q);
+      const matchOpen = !openOnlyFilter || r.dataset.open === '1';
+      r.hidden = !(matchQ && matchOpen);
+      r.removeAttribute('aria-selected');
+    });
+    bookIdx = -1;
+  };
+  const openBanner = openOnlineItems.length
+    ? `<div class="calib-banner" id="openOnlineBanner" style="background:rgba(154,103,0,.09);border-color:rgba(154,103,0,.28)">
+        <div><b>${openOnlineItems.length} item${openOnlineItems.length === 1 ? '' : 's'} kept open awaiting internet / portal sync</b> — external ISBN lookups, Repub hand-offs &amp; portal catch-up sync automatically when connection is restored.</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="sm primary ico" id="syncRetryOnlineBtn">${ico('refresh')}<span>Sync &amp; retry online</span></button>
+        </div>
+      </div>`
+    : '';
+  const rowBadges = i => {
+    const parts = [];
+    const pend = Array.isArray(i.pending_online) ? i.pending_online : [];
+    if (pend.length) parts.push(`<span class="chip warn" title="${esc(pend.map(p => p.reason || p.label).join('; '))}">Open · ${esc(pend.map(p => p.label || p.type).join(', '))}</span>`);
+    else if (i.kept_open) parts.push(`<span class="chip warn">Open · awaiting upload</span>`);
+    if (i.local_staged) parts.push(`<span class="qa-pill">scribe_books</span>`);
+    if (i.unsynced_to_portal) parts.push(`<span class="qa-pill warn">Unsynced</span>`);
+    return parts.join(' ');
+  };
   $('#view').innerHTML = `<div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>SOK OpenScribe</h1><p>Capture, check and package books for Repub. Station <b class="ident">${esc(cfg.station.scanner)}</b>.</p></div></div>
     <div class="books">
-      ${calBanner}
+      ${calBanner}${openBanner}
       <div class="books-head">
         <h2>Books <span class="muted num small">${items.length}</span></h2>
         <div class="right">
+          ${openOnlineItems.length ? `<button type="button" class="sm" id="filterOpenBtn" aria-pressed="false">Open · awaiting internet (${openOnlineItems.length})</button>` : ''}
           <input id="filter" type="search" placeholder="Filter by identifier or title (/)" aria-label="Filter books">
           <button type="button" class="primary ico" id="newBookBtn" title="Start a new book (N)">${ico('plus')}<span>New book<kbd>N</kbd></span></button>
         </div>
       </div>
       <div class="books-scroll">
         <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Leaves</th><th>Collection set</th></tr></thead><tbody>
-        ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-text="${esc((i.identifier + ' ' + i.title).toLowerCase())}"><td class="ident">${esc(i.identifier)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num">${i.leaf_count}</td><td class="small">${esc(i.collection_set)}</td></tr>`).join('')}
+        ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-open="${(i.kept_open || i.unsynced_to_portal) ? '1' : '0'}" data-text="${esc((i.identifier + ' ' + i.title + ' ' + (i.isbn || '')).toLowerCase())}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num">${i.leaf_count}</td><td class="small">${esc(i.collection_set)}</td></tr>`).join('')}
         </tbody></table>
         ${items.length ? '' : '<p class="empty">No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.</p>'}
       </div>
     </div>`;
   if ($('#startupCalibBtn')) $('#startupCalibBtn').onclick = () => openScaleCalib(null, {stationProfile: activeProf});
   if ($('#skipStartupCalibBtn')) $('#skipStartupCalibBtn').onclick = () => { sessionStorage.skipStartupCalib = '1'; $('#startupCalibBanner')?.remove(); };
+  if ($('#filterOpenBtn')) $('#filterOpenBtn').onclick = () => {
+    openOnlyFilter = !openOnlyFilter;
+    $('#filterOpenBtn').setAttribute('aria-pressed', openOnlyFilter ? 'true' : 'false');
+    applyBooksFilter();
+  };
+  if ($('#syncRetryOnlineBtn')) $('#syncRetryOnlineBtn').onclick = async () => {
+    const btn = $('#syncRetryOnlineBtn'); btn.disabled = true;
+    try {
+      const r = await api('POST', '/api/station/retry-online');
+      cfg.portal = r.portal || cfg.portal; renderPortal();
+      await showBooks();
+      const resN = (r.resolved || []).length, openN = (r.still_open || []).length;
+      say(resN ? `Resolved ${resN} pending online task${resN === 1 ? '' : 's'} & synced to portal.${openN ? ` ${openN} still waiting.` : ''}` : (openN ? `${openN} task${openN === 1 ? '' : 's'} still waiting for connection; station synced.` : 'Station synced with portal.'));
+    } catch (err) { btn.disabled = false; say(err.message, true); }
+  };
   $('#newBookBtn').onclick = openNewBookModal;
   $$('tr.row').forEach(r => {
     const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
     r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
   });
   const filter = $('#filter');
-  if (filter) filter.oninput = () => {
-    const q = filter.value.trim().toLowerCase();
-    $$('tr.row').forEach(r => { r.hidden = q && !r.dataset.text.includes(q); r.removeAttribute('aria-selected'); });
-    bookIdx = -1;
-  };
+  if (filter) filter.oninput = applyBooksFilter;
 }
 
 /* ---------- book ---------- */
@@ -885,7 +927,7 @@ function steps() {
   if (isOpen()) action = `<button class="primary ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
   else if (item.state === 'ready_for_packaging') action = `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button>`;
   else if (item.state === 'packaging_completed') action = `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
-  else if (item.state === 'upload_queued') action = `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
+  else if (item.state === 'upload_queued') action = `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
   else if (item.state === 'under_correction') action = `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
   return `<div class="steps" role="list">${list.map(([t, s], k) => `<div class="step ${k + 1 < at ? 'done' : ''} ${k + 1 === at ? 'now' : ''}" role="listitem" ${k + 1 === at ? 'aria-current="step"' : ''}><b>${k + 1 < at ? '✓' : k + 1}</b><span>${t}<small>${s}</small></span></div>`).join('')}<div class="stage">${action}</div></div>`;
 }
@@ -1344,8 +1386,10 @@ function detailsTab() {
           const idxLeaves = item.leaves.filter(x => x.page_type === 'Index').map(x => `L${x.leaf_number}`);
           const ms = item.metadata_suggestion || {};
           const er = item.effective_rights || {};
+          const po = item.pending_online || [];
           const pend = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
-          return `<dl class="facts">
+          return `${po.length || item.unsynced_to_portal ? `<div class="notice warn" style="margin:0 0 10px"><b>Kept open · awaiting internet</b><ul style="margin:4px 0 0 18px;padding:0">${po.map(t => `<li><b>${esc(t.label)}</b>: ${esc(t.reason || 'Waiting')}${t.attempts ? ` (${t.attempts} attempt${t.attempts === 1 ? '' : 's'})` : ''}</li>`).join('')}${item.unsynced_to_portal ? '<li><b>Portal sync</b>: changes queued locally for central portal</li>' : ''}</ul></div>` : ''}
+          <dl class="facts">
             <dt>Rights status</dt><dd><span class="qa-pill ${er.decided ? (er.noindex || er.printdisabled ? 'warn' : 'ok') : ''}">${esc(er.label || 'Not reviewed')}</span></dd>
             <dt>Archive flags</dt><dd>${er.noindex ? '<code>noindex</code>' : '<span class="muted">indexed</span>'} · ${er.printdisabled ? '<code>printdisabled</code>' : '<span class="muted">open access</span>'}</dd>
             <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
@@ -1354,6 +1398,7 @@ function detailsTab() {
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
             ${can ? `<button type="button" class="sm" id="reviewRightsBtn">${pend ? 'Review &amp; Confirm' : 'Review Technical &amp; Rights'}</button>` : ''}
+            ${(po.length || item.unsynced_to_portal) ? `<button type="button" class="sm ico" id="retryOnlineBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Online &amp; Sync</span></button>` : ''}
           </div>`;
         })()}
       </div>
@@ -1556,6 +1601,14 @@ function bindBook() {
   });
   bind('push', () => run('push', 'push', 'Sending to Repub'));
   bind('retryPush', () => run('retryPush', 'retry-push', 'Retrying push to Repub'));
+  bind('retryOnlineBookBtn', async () => {
+    try {
+      const r = await api('POST', `${base()}/retry-online`);
+      item = r.item; render();
+      const resN = (r.resolved || []).length, openN = (r.still_open || []).length;
+      say(resN ? 'Online tasks resolved and synced!' : (openN ? 'Still offline — item remains open until connection returns.' : 'Synced with portal.'));
+    } catch (err) { say(err.message, true); }
+  });
   bind('repubStatus', () => run('repubStatus', 'repub-status', 'Checking Repub status'));
   bind('submitCorrections', () => run('submitCorrections', 'submit-corrections', 'Submitting corrections to Repub'));
   bind('retake', () => { const tn = $('#retake')?.dataset.n !== undefined ? +$('#retake').dataset.n : sel; if (tn !== null && tn !== undefined) { sel = tn; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); } });
@@ -3356,8 +3409,9 @@ function portalSection() {
   return `<section id="st-portal"><h2>Central portal</h2><p>Connected. Identity, packaging, page-type rules, new-book defaults, collection sets and agents come from the portal; cameras are set here.</p>
     <dl class="facts" style="max-width:700px"><dt>Portal</dt><dd>${esc(p.url)}</dd><dt>Station</dt><dd>${esc(p.station)}${p.center ? ', ' + esc(p.center) : ''}</dd>
       <dt>Status</dt><dd>${p.revoked ? 'Revoked in the portal. Ask an admin for a new code.' : p.online ? 'Online' : 'Cannot reach the portal. Scanning goes on; changes sync when it is back.'}</dd>
-      <dt>Last sync</dt><dd>${p.last_sync ? new Date(p.last_sync * 1000).toLocaleString() : 'never'}</dd>${p.last_error ? `<dt>Last problem</dt><dd>${esc(p.last_error)}</dd>` : ''}</dl>
-    <p><button type="button" id="p-sync">Sync now</button> <button type="button" id="p-disc">Disconnect</button> <span class="small" id="p-msg"></span></p></section>`;
+      <dt>Last sync</dt><dd>${p.last_sync ? new Date(p.last_sync * 1000).toLocaleString() : 'never'}</dd>${p.last_error ? `<dt>Last problem</dt><dd>${esc(p.last_error)}</dd>` : ''}
+      <dt>Pending offline queue</dt><dd class="num">${p.pending_online_books || 0} open online task${(p.pending_online_books || 0) === 1 ? '' : 's'} · ${p.unsynced_books || 0} unsynced book${(p.unsynced_books || 0) === 1 ? '' : 's'} · ${p.local_staged_books || 0} in <code>scribe_books</code></dd></dl>
+    <p><button type="button" id="p-sync">Sync now</button> <button type="button" id="p-retry-online">Retry online tasks &amp; sync</button> <button type="button" id="p-disc">Disconnect</button> <span class="small" id="p-msg"></span></p></section>`;
 }
 async function showStation(section) {
   item = null; message = {text:'', err:false};
@@ -3541,6 +3595,11 @@ function bindPortal() {
     catch (err) { note(err.message, true); }
   };
   if ($('#p-sync')) $('#p-sync').onclick = async () => { note('Syncing…'); try { await api('POST', '/api/portal/sync'); await refresh(); } catch (err) { note(err.message, true); } };
+  if ($('#p-retry-online')) $('#p-retry-online').onclick = async () => {
+    note('Retrying open online tasks & syncing…');
+    try { const r = await api('POST', '/api/station/retry-online'); await refresh(); note(`Done: ${(r.resolved || []).length} resolved, ${(r.still_open || []).length} still waiting.`); }
+    catch (err) { note(err.message, true); }
+  };
   if ($('#p-disc')) $('#p-disc').onclick = async () => {
     if (!confirm('Disconnect from the portal? The station keeps its current settings and agents as local ones and stops syncing.')) return;
     try { await api('POST', '/api/portal/disconnect'); await refresh(); } catch (err) { note(err.message, true); }

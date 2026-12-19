@@ -25,6 +25,7 @@ from . import auth
 from .auth import AuthError
 from .cameras.gphoto2_driver import release_macos_ptp
 from .diagnostics import collect_diagnostics, detect_all_cameras, pull_all_camera_configs
+from .packager import classify_book_size
 
 log = logging.getLogger("openscribe.portal")
 STATE_FILE = "portal.json"
@@ -76,10 +77,18 @@ class PortalLink:
 
     def status(self) -> dict:
         last = self.state.get("last_sync")
+        store = self.station.store
+        open_items = store.items_with_pending_online()
+        books_through = float(self.state.get("books_through") or 0)
+        unsynced = len(store.items_updated_since(books_through, limit=2000)) if self.enrolled else 0
+        staged = sum(1 for b in store.list_items() if self.station._is_local_staged(b["identifier"]))
         return {"enrolled": self.enrolled, "url": self.state.get("url"), "station": self.state.get("station_name"),
                 "center": self.state.get("center"), "last_sync": last, "last_error": self.state.get("last_error"),
                 "online": bool(self.enrolled and last and time.time() - last < ONLINE_WITHIN and not self.state.get("last_error")),
-                "revoked": bool(self.state.get("revoked"))}
+                "revoked": bool(self.state.get("revoked")),
+                "pending_online_books": len(open_items),
+                "unsynced_books": unsynced,
+                "local_staged_books": staged}
 
     # ---- http -----------------------------------------------------------------
     def _client(self):
@@ -133,14 +142,65 @@ class PortalLink:
             self.station.s.save()  # station.json now carries the central values too
 
     # ---- sync -----------------------------------------------------------------
+    def _serialize_book(self, b: dict) -> dict:
+        st, store = self.station, self.station.store
+        pending = st._decode_pending_online(b)
+        local_staged = st._is_local_staged(b["identifier"])
+        ms = st._decode_json_field(b.get("metadata_suggestion"), {})
+        book_size = classify_book_size(
+            b.get("book_width_mm", 0), b.get("book_height_mm", 0), b.get("book_size_source", "")
+        )
+        leaves = store.list_leaves(b["id"])
+        threshold = float(st.s.blur_threshold or 0)
+        qa_flagged = 0
+        for leaf in leaves:
+            notes = st._decode_json_field(leaf.get("qa_notes"), [])
+            blurry = bool(threshold > 0 and 0 <= float(leaf.get("blur_score", -1)) < threshold)
+            if notes or blurry:
+                qa_flagged += 1
+        return {
+            "identifier": b["identifier"],
+            "title": b["title"],
+            "creator": b.get("creator", ""),
+            "publisher": b.get("publisher", ""),
+            "date": b.get("date", ""),
+            "language": b.get("language", ""),
+            "volume": b.get("volume", ""),
+            "isbn": b.get("isbn", ""),
+            "notes": b.get("notes", ""),
+            "page_progression": b.get("page_progression", "lr"),
+            "collection_set": b["collection_set"],
+            "operator": b["operator"],
+            "state": b["state"],
+            "leaf_count": b["leaf_count"],
+            "repub_job_id": b.get("repub_job_id", ""),
+            "repub_state": b.get("repub_state", ""),
+            "rights_status": b.get("rights_status", ""),
+            "rights_noindex": bool(b.get("rights_noindex")),
+            "rights_printdisabled": bool(b.get("rights_printdisabled")),
+            "rights_note": b.get("rights_note", ""),
+            "rights_decided_by": b.get("rights_decided_by", ""),
+            "rights_decided_at": b.get("rights_decided_at"),
+            "book_size": book_size,
+            "ppi": b.get("ppi"),
+            "scan_mode": st._item_scan_mode(b),
+            "pending_online": pending,
+            "kept_open": bool(pending or b.get("repub_state") == "local_queued"),
+            "local_staged": local_staged,
+            "metadata_status": str(ms.get("status") or ""),
+            "qa_flagged_count": qa_flagged,
+            "created_at": b["created_at"],
+            "updated_at": b["updated_at"],
+        }
+
     def _payload(self) -> dict:
         st, store = self.station, self.station.store
-        books = [{"identifier": b["identifier"], "title": b["title"], "creator": b["creator"],
-                  "collection_set": b["collection_set"], "operator": b["operator"], "state": b["state"],
-                  "leaf_count": b["leaf_count"], "repub_job_id": b.get("repub_job_id", ""),
-                  "repub_state": b.get("repub_state", ""), "created_at": b["created_at"],
-                  "updated_at": b["updated_at"]}
-                 for b in store.items_updated_since(self.state.get("books_through", 0))]
+        by_id: dict[str, dict] = {}
+        for b in store.items_updated_since(self.state.get("books_through", 0)):
+            by_id[b["identifier"]] = b
+        for b in store.items_with_pending_online():
+            by_id.setdefault(b["identifier"], b)
+        books = [self._serialize_book(b) for b in sorted(by_id.values(), key=lambda x: x["updated_at"])]
         events = store.events_since(self.state.get("events_through", 0))
         try:
             cameras = st.rig.status()
@@ -152,9 +212,15 @@ class PortalLink:
             diagnostics = collect_diagnostics(st)
         except Exception as exc:
             diagnostics = {"error": str(exc)}
+        offline_summary = {
+            "kept_open_count": len(store.items_with_pending_online()),
+            "local_staged_count": sum(1 for b in store.list_items() if st._is_local_staged(b["identifier"])),
+            "unsynced_events_count": len(events),
+        }
         return {"version": st.s.software, "station_time": time.time(), "cameras": cameras,
                 "queue": {"jp2_pending": queued}, "books": books, "events": events,
-                "books_through": self.state.get("books_through", 0), "diagnostics": diagnostics}
+                "books_through": self.state.get("books_through", 0), "diagnostics": diagnostics,
+                "offline_summary": offline_summary}
 
     def sync_now(self, _run_commands: bool = True) -> dict:
         if not self.enrolled:
@@ -201,6 +267,14 @@ class PortalLink:
                     ran = True
             if ran:
                 return self.sync_now(_run_commands=False)
+            # Connection to portal is live: retry any open internet-dependent book tasks (ISBN lookup, Repub push/corrections)
+            if self.station.store.items_with_pending_online():
+                try:
+                    online_res = self.station.process_pending_online()
+                    if online_res.get("resolved"):
+                        return self.sync_now(_run_commands=False)
+                except Exception as exc:
+                    log.warning("Pending online catch-up error: %s", exc)
         return self.status()
 
     def _apply(self, cfg: dict, startup: bool = False) -> None:

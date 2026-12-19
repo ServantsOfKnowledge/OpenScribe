@@ -515,7 +515,17 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     # ---- books ----------------------------------------------------------------
     @app.get("/api/items")
     def items(op: dict = Depends(current_agent)):
-        return station.store.list_items()
+        return station.list_items()
+
+    @app.post("/api/station/retry-online")
+    def station_retry_online(op: dict = Depends(current_agent)):
+        res = station.process_pending_online(actor=op)
+        if station.portal.enrolled:
+            try:
+                station.portal.sync_now()
+            except PortalError:
+                pass
+        return {**res, "portal": station.portal.status()}
 
     @app.post("/api/items", status_code=201)
     def create_item(body: NewItem, op: dict = Depends(current_agent)):
@@ -625,6 +635,16 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/items/{identifier}/retry-push")
     def retry_push(identifier: str, op: dict = Depends(current_agent)):
         return station.retry_upload(identifier, op)
+
+    @app.post("/api/items/{identifier}/retry-online")
+    def retry_item_online(identifier: str, op: dict = Depends(current_agent)):
+        res = station.process_pending_online(identifier, actor=op)
+        if station.portal.enrolled:
+            try:
+                station.portal.sync_now()
+            except PortalError:
+                pass
+        return {**res, "item": station.get_item(identifier)}
 
     @app.post("/api/items/{identifier}/repub-status")
     def repub_status(identifier: str, op: dict = Depends(current_agent)):

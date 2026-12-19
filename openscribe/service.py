@@ -39,7 +39,7 @@ from .diagnostics import StationLogBuffer
 from .metadata_extract import build_metadata_suggestion, suggestion_signature
 from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
 from .portal_link import PortalError, PortalLink
-from .repub import RepubClient, RepubError, build_repub_client
+from .repub import RepubApiClient, RepubClient, RepubError, build_repub_client
 from .store import BOOK_FIELDS, Store
 
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,100}$")
@@ -774,7 +774,77 @@ class Station:
         item["technical_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Technical"]
         item["index_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Index"]
         item["effective_rights"] = self.effective_rights(item)
+        self._attach_online_state(item)
         return item
+
+    def _decode_pending_online(self, item: dict) -> list[dict]:
+        raw = self._decode_json_field(item.get("pending_online"), [])
+        if not isinstance(raw, list):
+            return []
+        return [dict(x) for x in raw if isinstance(x, dict) and x.get("type")]
+
+    def _is_local_staged(self, identifier: str) -> bool:
+        p = self.local_books_dir() / identifier
+        return p.exists() and any(p.iterdir())
+
+    def _attach_online_state(self, item: dict) -> dict:
+        pending = self._decode_pending_online(item)
+        local_staged = self._is_local_staged(item["identifier"])
+        books_through = float((self.portal.state or {}).get("books_through") or 0) if getattr(self, "portal", None) and self.portal.enrolled else 0.0
+        unsynced = bool(getattr(self, "portal", None) and self.portal.enrolled and float(item.get("updated_at") or 0) > books_through)
+        item["pending_online"] = pending
+        item["local_staged"] = local_staged
+        item["unsynced_to_portal"] = unsynced
+        item["kept_open"] = bool(pending or item.get("repub_state") == "local_queued")
+        return item
+
+    def list_items(self) -> list[dict]:
+        rows = self.store.list_items()
+        for row in rows:
+            row["effective_rights"] = self.effective_rights(row)
+            self._attach_online_state(row)
+        return rows
+
+    def _upsert_pending_online(
+        self,
+        item: dict,
+        task_type: str,
+        *,
+        label: str,
+        reason: str = "",
+        isbn: str = "",
+        error: str = "",
+        extra: dict | None = None,
+    ) -> list[dict]:
+        tasks = self._decode_pending_online(item)
+        now = round(time.time(), 2)
+        prev = next((t for t in tasks if t.get("type") == task_type), None)
+        attempts = int((prev or {}).get("attempts") or 0) + 1
+        entry = {
+            "type": task_type,
+            "label": label,
+            "reason": reason or label,
+            "isbn": isbn or (prev or {}).get("isbn", ""),
+            "queued_at": (prev or {}).get("queued_at") or now,
+            "last_attempt_at": now,
+            "attempts": attempts,
+            "last_error": str(error or "")[:240],
+        }
+        if extra:
+            entry.update(extra)
+        new_tasks = [t for t in tasks if t.get("type") != task_type] + [entry]
+        self.store.set_pending_online(item["id"], json.dumps(new_tasks))
+        item["pending_online"] = json.dumps(new_tasks)
+        return new_tasks
+
+    def _clear_pending_online(self, item: dict, task_type: str) -> list[dict]:
+        tasks = self._decode_pending_online(item)
+        if not any(t.get("type") == task_type for t in tasks):
+            return tasks
+        new_tasks = [t for t in tasks if t.get("type") != task_type]
+        self.store.set_pending_online(item["id"], json.dumps(new_tasks))
+        item["pending_online"] = json.dumps(new_tasks)
+        return new_tasks
 
     def effective_rights(self, item: dict) -> dict:
         """Compute resolved copyright/publishing posture and noindex/printdisabled flags for one book."""
@@ -2335,6 +2405,25 @@ class Station:
                 and prev.get("signature") == suggestion.get("signature")
                 and prev.get("status") in ("confirmed", "dismissed")):
             suggestion["status"] = prev["status"]
+        ext_sources = suggestion.get("external_sources") or {}
+        if lookup_isbn and suggestion.get("chosen_isbn"):
+            has_found = any(isinstance(v, dict) and v.get("status") == "found" for v in ext_sources.values())
+            err_msgs = [f"{k}: {v.get('detail') or 'unreachable'}"
+                        for k, v in ext_sources.items() if isinstance(v, dict) and v.get("status") == "error"]
+            if err_msgs and not has_found:
+                suggestion["online_pending"] = True
+                self._upsert_pending_online(
+                    item,
+                    "isbn_lookup",
+                    label="External ISBN catalog lookup",
+                    reason=f"ISBN {suggestion['chosen_isbn']} queued — Open Library / Google Books offline",
+                    isbn=suggestion["chosen_isbn"],
+                    error="; ".join(err_msgs),
+                )
+                self._event(item, f"online_task_queued (isbn_lookup {suggestion['chosen_isbn']})", actor)
+            elif ext_sources:
+                suggestion["online_pending"] = False
+                self._clear_pending_online(item, "isbn_lookup")
         self.store.set_metadata_suggestion(item["id"], json.dumps(suggestion))
         if not quiet_if_empty:
             isbn_note = f" (ISBN {suggestion['chosen_isbn']})" if suggestion.get("chosen_isbn") else ""
@@ -2363,6 +2452,7 @@ class Station:
             suggestion["status"] = "dismissed"
             suggestion["dismissed_at"] = round(time.time(), 2)
             self.store.set_metadata_suggestion(item["id"], json.dumps(suggestion))
+            self._clear_pending_online(item, "isbn_lookup")
             self._event(item, "metadata_suggestion_dismissed", actor)
             return self.get_item(identifier)
 
@@ -2436,14 +2526,22 @@ class Station:
                 raise WorkflowError(str(exc), exc.status) from exc
             target = self._stage_local_book(identifier)
             self.store.set_repub_status(item["id"], repub_job_id="", repub_state="local_queued")
+            self._upsert_pending_online(
+                item,
+                "repub_upload",
+                label="Repub upload",
+                reason=f"Staged in {target} — waiting for Repub connection",
+                error=str(exc),
+            )
             self._event(item, "staged_locally", actor)
+            self._event(item, "online_task_queued (repub_upload)", actor)
             self._event(item, "upload_queued", actor)
             self.store.set_state(item["id"], "upload_queued")
             shutil.rmtree(self.item_dir(identifier) / "upright", ignore_errors=True)
             return {
                 "submitted": False, "job_id": "", "repub_state": "local_queued",
-                "staged_locally": True, "local_path": str(target),
-                "detail": f"Repub unreachable ({exc}) — saved locally in {target}. Retry push when Repub is online.",
+                "staged_locally": True, "local_path": str(target), "kept_open": True,
+                "detail": f"Repub unreachable ({exc}) — saved locally in {target} and kept open until connection is restored.",
             }
         if result.get("staged_locally") and result.get("local_path"):
             raw_dir = self.item_dir(identifier) / "raw"
@@ -2455,6 +2553,13 @@ class Station:
         repub_job_id = str(result.get("job_id") or "")
         repub_state = str(result.get("repub_state") or ("pending" if result.get("submitted") else ""))
         self.store.set_repub_status(item["id"], repub_job_id=repub_job_id, repub_state=repub_state)
+        if result.get("submitted"):
+            self._clear_pending_online(item, "repub_upload")
+        elif repub_state == "local_queued" and (self.s.repub_url or "").strip():
+            self._upsert_pending_online(
+                item, "repub_upload", label="Repub upload",
+                reason="Staged locally — waiting for Repub connection",
+            )
         self._event(item, "upload_queued", actor)
         self.store.set_state(item["id"], "upload_queued")
         shutil.rmtree(self.item_dir(identifier) / "upright", ignore_errors=True)
@@ -2624,6 +2729,7 @@ class Station:
         repub_state = str(result.get("repub_state") or ("pending" if result.get("submitted") else "local_queued"))
         self.store.set_repub_status(item["id"], repub_job_id=repub_job_id, repub_state=repub_state)
         if result.get("submitted"):
+            self._clear_pending_online(item, "repub_upload")
             self._event(item, "repub_submitted", actor)
         return result
 
@@ -2682,15 +2788,118 @@ class Station:
         try:
             res = self.repub.submit_corrections(identifier, corr_zip)
         except RepubError as exc:
-            raise WorkflowError(str(exc), exc.status) from exc
+            if exc.status < 500:
+                raise WorkflowError(str(exc), exc.status) from exc
+            local_dir = self.local_books_dir() / identifier
+            local_dir.mkdir(parents=True, exist_ok=True)
+            dest = local_dir / corr_zip.name
+            shutil.copy2(corr_zip, dest)
+            self._upsert_pending_online(
+                item,
+                "repub_corrections",
+                label="Repub corrections upload",
+                reason=f"Corrections staged at {dest} — waiting for Repub connection",
+                error=str(exc),
+                extra={"leaves": corrected},
+            )
+            self._event(item, "online_task_queued (repub_corrections)", actor)
+            return {
+                "submitted": False, "repub_state": "local_queued", "staged_locally": True,
+                "local_path": str(dest), "leaves": corrected, "kept_open": True,
+                "detail": f"Repub unreachable ({exc}) — corrections saved locally and kept open until connection returns.",
+            }
         repub_job_id = str(res.get("job_id") or item.get("repub_job_id") or "")
         repub_state = str(res.get("repub_state") or ("pending" if res.get("submitted") else ""))
         self.store.set_repub_status(item["id"], repub_job_id=repub_job_id, repub_state=repub_state,
                                     correction_notes="{}", corrected_leaves="[]")
+        self._clear_pending_online(item, "repub_corrections")
         self.store.set_state(item["id"], "upload_queued")
         self._event(item, "corrections_submitted", actor)
         shutil.rmtree(self.item_dir(identifier) / "upright", ignore_errors=True)
         return {**res, "leaves": corrected}
+
+    def process_pending_online(self, identifier: str | None = None, *, actor: dict | None = None) -> dict:
+        """Retry internet-dependent tasks on open items once connection is available."""
+        if identifier:
+            rows = [self._item(identifier)]
+        else:
+            rows = self.store.items_with_pending_online()
+        checked = 0
+        resolved: list[dict] = []
+        still_open: list[dict] = []
+        for item in rows:
+            ident = item["identifier"]
+            tasks = self._decode_pending_online(item)
+            if not tasks and item.get("repub_state") == "local_queued" and isinstance(self.repub, RepubApiClient):
+                tasks = [{"type": "repub_upload", "label": "Repub upload", "isbn": ""}]
+            if not tasks:
+                continue
+            checked += 1
+            for task in tasks:
+                ttype = task.get("type")
+                if ttype == "isbn_lookup":
+                    try:
+                        res = self.extract_metadata(
+                            ident,
+                            lookup_isbn=True,
+                            isbn_override=task.get("isbn") or item.get("isbn") or "",
+                            run_ocr=False,
+                            quiet_if_empty=True,
+                            actor=actor,
+                        )
+                        still = any(t.get("type") == "isbn_lookup" for t in res["item"].get("pending_online", []))
+                        if not still:
+                            resolved.append({"identifier": ident, "task": "isbn_lookup",
+                                             "chosen_isbn": res["suggestion"].get("chosen_isbn", "")})
+                            self._event(item, "isbn_lookup_completed", actor)
+                        else:
+                            still_open.append({"identifier": ident, "task": "isbn_lookup"})
+                    except Exception as exc:
+                        still_open.append({"identifier": ident, "task": "isbn_lookup", "error": str(exc)})
+                elif ttype == "repub_upload":
+                    if not isinstance(self.repub, RepubApiClient) or item.get("repub_job_id"):
+                        if not isinstance(self.repub, RepubApiClient):
+                            still_open.append({"identifier": ident, "task": "repub_upload", "error": "Repub URL not configured"})
+                        continue
+                    try:
+                        up = self.retry_upload(ident, actor)
+                        if up.get("submitted"):
+                            resolved.append({"identifier": ident, "task": "repub_upload", "job_id": up.get("job_id", "")})
+                        else:
+                            still_open.append({"identifier": ident, "task": "repub_upload"})
+                    except WorkflowError as exc:
+                        self._upsert_pending_online(
+                            self._item(ident), "repub_upload", label="Repub upload",
+                            reason="Still waiting for Repub connection", error=str(exc),
+                        )
+                        still_open.append({"identifier": ident, "task": "repub_upload", "error": str(exc)})
+                elif ttype == "repub_corrections":
+                    if not isinstance(self.repub, RepubApiClient):
+                        still_open.append({"identifier": ident, "task": "repub_corrections", "error": "Repub URL not configured"})
+                        continue
+                    corr_zip = self.local_books_dir() / ident / f"{ident}_corrections.zip"
+                    if not corr_zip.exists():
+                        corr_zip = self.item_dir(ident) / "package" / f"{ident}_corrections.zip"
+                    if not corr_zip.exists():
+                        self._clear_pending_online(item, "repub_corrections")
+                        continue
+                    try:
+                        res = self.repub.submit_corrections(ident, corr_zip)
+                        repub_job_id = str(res.get("job_id") or item.get("repub_job_id") or "")
+                        repub_state = str(res.get("repub_state") or ("pending" if res.get("submitted") else ""))
+                        self.store.set_repub_status(item["id"], repub_job_id=repub_job_id, repub_state=repub_state,
+                                                    correction_notes="{}", corrected_leaves="[]")
+                        self._clear_pending_online(item, "repub_corrections")
+                        self.store.set_state(item["id"], "upload_queued")
+                        self._event(item, "corrections_submitted", actor)
+                        resolved.append({"identifier": ident, "task": "repub_corrections", "job_id": repub_job_id})
+                    except RepubError as exc:
+                        self._upsert_pending_online(
+                            self._item(ident), "repub_corrections", label="Repub corrections upload",
+                            reason="Still waiting for Repub connection", error=str(exc),
+                        )
+                        still_open.append({"identifier": ident, "task": "repub_corrections", "error": str(exc)})
+        return {"checked": checked, "resolved": resolved, "still_open": still_open}
 
     def history(self, identifier: str) -> list[dict]:
         return self.store.events(self._item(identifier)["id"])

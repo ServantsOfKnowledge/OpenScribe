@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS items (
     correction_notes TEXT NOT NULL DEFAULT '{}',
     corrected_leaves TEXT NOT NULL DEFAULT '[]',
     metadata_suggestion TEXT NOT NULL DEFAULT '{}',
+    pending_online TEXT NOT NULL DEFAULT '[]',
     rights_status TEXT NOT NULL DEFAULT '',
     rights_noindex INTEGER NOT NULL DEFAULT 0,
     rights_printdisabled INTEGER NOT NULL DEFAULT 0,
@@ -106,6 +107,7 @@ ITEM_MIGRATIONS = {
     "correction_notes": "TEXT NOT NULL DEFAULT '{}'",
     "corrected_leaves": "TEXT NOT NULL DEFAULT '[]'",
     "metadata_suggestion": "TEXT NOT NULL DEFAULT '{}'",
+    "pending_online": "TEXT NOT NULL DEFAULT '[]'",
     "rights_status": "TEXT NOT NULL DEFAULT ''",
     "rights_noindex": "INTEGER NOT NULL DEFAULT 0",
     "rights_printdisabled": "INTEGER NOT NULL DEFAULT 0",
@@ -247,6 +249,22 @@ class Store:
                 (suggestion_json, time.time(), item_id),
             )
 
+    def set_pending_online(self, item_id: str, pending_json: str) -> None:
+        with self.conn() as c:
+            c.execute(
+                "UPDATE items SET pending_online = ?, updated_at = ? WHERE id = ?",
+                (pending_json, time.time(), item_id),
+            )
+
+    def items_with_pending_online(self) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count FROM items i "
+                "WHERE (i.pending_online != '[]' AND i.pending_online != '') OR i.repub_state = 'local_queued' "
+                "ORDER BY i.updated_at"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def set_book_rotations(self, item_id: str, **rots: int | None) -> None:
         fields = {k: v for k, v in rots.items() if k in ("rot_left", "rot_right", "rot_insert")}
         if not fields:
@@ -333,7 +351,7 @@ class Store:
             "state", "title", "creator", "language", "collection_set", "page_progression",
             "publisher", "date", "volume", "isbn", "operator", "ppi", "notes", "scan_mode",
             "rot_left", "rot_right", "rot_insert", "scale_ppi", "scale_unit", "scale_source",
-            "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves", "metadata_suggestion",
+            "book_width_mm", "book_height_mm", "book_size_source", "corrected_leaves", "metadata_suggestion", "pending_online",
             "rights_status", "rights_noindex", "rights_printdisabled", "rights_note", "rights_decided_by", "rights_decided_at",
         }
         clean_item = {k: v for k, v in item_fields.items() if k in allowed_item_cols}

@@ -285,3 +285,97 @@ def test_diagnostics_and_remote_detect_reach_portal(portal, tmp_path):
     after = portal.get(f"/api/stations/{ps['id']}").json()
     assert after["pending_cameras"] is None
     assert after["status"]["diagnostics"]["camera_configs"]["cameras"]["left"]["backend"] == "mobile"
+
+
+def test_offline_remote_station_keeps_internet_items_open_and_auto_catches_up_to_portal(portal, tmp_path, monkeypatch):
+    from fastapi import FastAPI as _FastAPI
+    from fastapi.responses import JSONResponse as _JSONResponse
+    import openscribe.metadata_extract as me
+    from openscribe.repub import RepubApiClient
+    from test_repub import fake_repub_app
+
+    client, st, ps = connect(portal, tmp_path)
+
+    # Configure Repub pointing to an unreachable upstream initially
+    offline_repub = _FastAPI()
+    @offline_repub.post("/submit/")
+    def _down_submit():
+        return _JSONResponse({"error": "offline"}, status_code=503)
+
+    portal.patch(f"/api/stations/{ps['id']}/settings", json={"repub_url": "http://repub.local", "repub_token": "tok-1"})
+    client.post("/api/portal/sync")
+    st.repub = RepubApiClient("http://repub.local", "tok-1", http=TestClient(offline_repub))
+    st._custom_repub = True
+
+    # Remote station loses internet: Portal unreachable & external ISBN lookup fails
+    st.portal._http = Down()
+    st._isbn_fetcher = lambda url, timeout=5.0: (_ for _ in ()).throw(OSError("no internet"))
+    monkeypatch.setattr(
+        me,
+        "ocr_leaf_text",
+        lambda *a, **kw: {"text": "Remote Heritage Volume\nCopyright 2022\nISBN 978-0-14-032872-1", "engine": "tesseract"},
+    )
+
+    ident = "sok.offline.remote.1"
+    base = f"/api/items/{ident}"
+    assert client.post("/api/items", json={"identifier": ident, "title": "Remote Heritage Volume"}).status_code == 201
+    assert client.post(f"{base}/shoot").status_code == 200
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "left", "page_type": "Title"}).status_code == 200
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "right", "page_type": "Technical"}).status_code == 200
+    assert client.post(f"{base}/shoot").status_code == 200
+
+    # Offline metadata + ISBN extraction queues isbn_lookup in pending_online
+    ext = client.post(f"{base}/extract-metadata", json={"lookup_isbn": True})
+    assert ext.status_code == 200
+    b_mid = ext.json()["item"]
+    assert b_mid["kept_open"] is True
+    assert any(t["type"] == "isbn_lookup" and t["isbn"] == "9780140328721" for t in b_mid["pending_online"])
+
+    # Staff confirms Technical rights decision while still offline (In Copyright -> noindex & printdisabled)
+    assert client.post(f"{base}/confirm-metadata", json={"fields": {"isbn": "9780140328721"}, "rights_status": "in_copyright"}).status_code == 200
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+
+    # Push to Repub fails offline -> staged to scribe_books and kept open with repub_upload too
+    pushed = client.post(f"{base}/push")
+    assert pushed.status_code == 200 and pushed.json()["repub_state"] == "local_queued" and pushed.json()["kept_open"] is True
+    b_offline = client.get(base).json()
+    assert {t["type"] for t in b_offline["pending_online"]} == {"isbn_lookup", "repub_upload"}
+    assert b_offline["kept_open"] is True and b_offline["local_staged"] is True
+    p_stat = client.get("/api/portal").json()
+    assert p_stat["pending_online_books"] == 1 and p_stat["unsynced_books"] == 1 and p_stat["local_staged_books"] == 1
+
+    # Stage 1 reconnect: Portal returns while Repub & ISBN API are STILL down -> Portal sees open item + full rights/metadata
+    st.portal._http = portal
+    assert client.post("/api/portal/sync").status_code == 200
+    open_list = portal.get("/api/books?open_only=true").json()
+    assert len(open_list) == 1 and open_list[0]["identifier"] == ident
+    detail_mid = portal.get(f"/api/stations/{ps['id']}/books/{ident}").json()
+    assert detail_mid["kept_open"] is True
+    assert detail_mid["local_staged"] is True
+    assert detail_mid["isbn"] == "9780140328721"
+    assert detail_mid["rights_status"] == "in_copyright"
+    assert detail_mid["rights_noindex"] is True and detail_mid["rights_printdisabled"] is True
+    assert {t["type"] for t in detail_mid["pending_online"]} == {"isbn_lookup", "repub_upload"}
+    assert portal.get("/api/overview").json()["kept_open_books"] == 1
+
+    # Stage 2 reconnect: Repub & ISBN API come back -> single sync_now auto-resolves pending online tasks and updates Portal
+    repub_app, repub_state = fake_repub_app("tok-1")
+    st.repub = RepubApiClient("http://repub.local", "tok-1", http=TestClient(repub_app))
+    st._isbn_fetcher = lambda url, timeout=5.0: (
+        {"ISBN:9780140328721": {"title": "Remote Heritage Volume", "authors": [{"name": "A. Archivist"}], "publishers": [{"name": "SoK Press"}], "publish_date": "2022"}}
+        if "openlibrary.org" in url else {}
+    )
+    assert client.post("/api/portal/sync").status_code == 200
+
+    b_after = client.get(base).json()
+    assert b_after["kept_open"] is False and b_after["pending_online"] == []
+    assert b_after["repub_job_id"] == "job-0001" and b_after["repub_state"] == "pending"
+    assert b_after["metadata_suggestion"]["proposals"]["creator"]["proposed"] == "A. Archivist"
+
+    detail_final = portal.get(f"/api/stations/{ps['id']}/books/{ident}").json()
+    assert detail_final["kept_open"] is False
+    assert detail_final["pending_online"] == []
+    assert detail_final["repub_job_id"] == "job-0001" and detail_final["repub_state"] == "pending"
+    assert portal.get("/api/books?open_only=true").json() == []
+    assert portal.get("/api/overview").json()["kept_open_books"] == 0
