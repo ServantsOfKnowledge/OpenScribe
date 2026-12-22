@@ -154,7 +154,7 @@ LEAF_MIGRATIONS = {
 }
 OPERATOR_MIGRATIONS = {"source": "TEXT NOT NULL DEFAULT 'local'"}  # local, or portal (synced)
 EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
-BOOK_FIELDS = ("title", "creator", "language", "collection_set", "page_progression", "operator",
+BOOK_FIELDS = ("identifier", "title", "creator", "language", "collection_set", "page_progression", "operator",
                "ppi", "scan_mode", "publisher", "date", "volume", "isbn", "notes",
                "rights_status", "rights_noindex", "rights_printdisabled", "rights_note",
                "license_url", "rights_statement")

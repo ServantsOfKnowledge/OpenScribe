@@ -2190,6 +2190,56 @@ def test_auto_preset_default_and_canny_page_edge_detection(tmp_path):
     assert b2["laser_workflow"]["stage"] == "locked"
 
 
+def test_edit_book_identifier(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book")
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    assert client.post("/api/items", json={"identifier": "old.book.id", "title": "Rename Test"}).status_code == 201
+    assert client.post("/api/items", json={"identifier": "other.book.id", "title": "Existing Book"}).status_code == 201
+    assert client.post("/api/items/old.book.id/shoot").status_code == 200
+    assert client.post("/api/items/old.book.id/shoot").status_code == 200
+    assert client.post("/api/items/old.book.id/shoot").status_code == 200
+    assert client.patch("/api/items/old.book.id/leaves/5", json={"page_type": "Color Card"}).status_code == 200
+
+    # Reject invalid / duplicate identifiers before modifying anything
+    assert client.patch("/api/items/old.book.id", json={"identifier": "bad id!"}).status_code == 422
+    assert client.patch("/api/items/old.book.id", json={"identifier": "other.book.id"}).status_code == 409
+
+    # Rename via Details PATCH
+    r = client.patch("/api/items/old.book.id", json={"identifier": "new.book.id", "title": "Renamed Title"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["identifier"] == "new.book.id"
+    assert body["title"] == "Renamed Title"
+    assert len(body["leaves"]) == 6
+    assert client.get("/api/items/old.book.id").status_code == 404
+    assert not svc.item_dir("old.book.id").exists()
+    assert (svc.item_dir("new.book.id") / "capture" / "0000.jpg").exists()
+    assert client.get("/api/items/new.book.id/leaves/0/image").status_code == 200
+
+    # Rename via confirm-metadata shortcut
+    r2 = client.post("/api/items/new.book.id/confirm-metadata", json={"fields": {"identifier": "final.book.id"}})
+    assert r2.status_code == 200
+    assert r2.json()["identifier"] == "final.book.id"
+    assert not svc.item_dir("new.book.id").exists()
+
+    # Finish & package uses the new identifier for output files, and locks further renames
+    assert client.post("/api/items/final.book.id/finish").status_code == 200
+    pkg = client.post("/api/items/final.book.id/package")
+    assert pkg.status_code == 200
+    out = client.get("/api/items/final.book.id/output").json()
+    assert any(f["name"] == "final.book.id_preimage.zip" and f["size"] > 0 for f in out["files"])
+    assert client.patch("/api/items/final.book.id", json={"identifier": "too.late.id"}).status_code == 409
+
+
+
 
 
 

@@ -1329,6 +1329,9 @@ class Station:
                 value = 1 if bool(value) and str(value).lower() not in ("0", "false", "no") else 0
             else:
                 value = str(value or "").strip()
+            if key == "identifier":
+                if not IDENTIFIER_RE.match(value):
+                    raise WorkflowError("Identifier needs 3 to 101 letters, digits, dots, dashes or underscores", 422)
             if key == "title" and not value:
                 raise WorkflowError("Title is required", 422)
             if key == "collection_set":
@@ -1361,7 +1364,7 @@ class Station:
             raise WorkflowError("Identifier needs 3 to 101 letters, digits, dots, dashes or underscores", 422)
         if self.store.get_item(identifier):
             raise WorkflowError(f"Identifier {identifier} already exists")
-        defaults = {k: v for k, v in self.s.book_defaults.items() if k in BOOK_FIELDS}
+        defaults = {k: v for k, v in self.s.book_defaults.items() if k in BOOK_FIELDS and k != "identifier"}
         given = {k: v for k, v in fields.items() if v not in (None, "")}
         if actor:  # the signed-in agent is the book's operator
             given["operator"] = actor["username"]
@@ -1401,6 +1404,48 @@ class Station:
         self._event(item, "identifier_assigned", actor)
         return self.get_item(identifier)
 
+    def _validate_rename_identifier(self, old_id: str, new_id: str) -> None:
+        if new_id == old_id:
+            return
+        if self.store.get_item(new_id):
+            raise WorkflowError(f"Identifier {new_id} already exists")
+        if self.item_dir(new_id).exists():
+            raise WorkflowError(f"Directory for {new_id} already exists")
+        with self._jobs_lock:
+            if (self._pkg_jobs.get(old_id) or {}).get("state") == "running":
+                raise WorkflowError("Cannot rename identifier while packaging is running")
+
+    def _apply_rename_identifier_fs(self, old_id: str, new_id: str) -> None:
+        """Drain background jobs and move book directory from old_id to new_id before updating DB."""
+        if new_id == old_id:
+            return
+        self._wait_jp2(old_id)
+        self._wait_ocr(old_id)
+        self._wait_meta(old_id)
+        old_dir = self.item_dir(old_id)
+        new_dir = self.item_dir(new_id)
+        if old_dir.exists():
+            new_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_dir), str(new_dir))
+            shutil.rmtree(new_dir / "package", ignore_errors=True)
+        else:
+            new_dir.mkdir(parents=True, exist_ok=True)
+        with self._jobs_lock:
+            self._pkg_jobs.pop(old_id, None)
+        presets_path = self._laser_presets_path()
+        if presets_path.exists():
+            try:
+                pdata = json.loads(presets_path.read_text())
+                changed_p = False
+                for mdata in (pdata or {}).values():
+                    if isinstance(mdata, dict) and mdata.get("saved_from") == old_id:
+                        mdata["saved_from"] = new_id
+                        changed_p = True
+                if changed_p:
+                    presets_path.write_text(json.dumps(pdata, indent=2))
+            except Exception:
+                pass
+
     def update_book(self, identifier: str, fields: dict, actor: dict | None = None) -> dict:
         item = self._item(identifier)
         if "operator" in fields and actor and actor["role"] != "admin":
@@ -1410,13 +1455,25 @@ class Station:
         clean = self._check_book_fields(fields, current_collection_set=item.get("collection_set", ""))
         if not clean:
             raise WorkflowError("Nothing to change", 422)
+        old_id = item["identifier"]
+        new_id = clean.get("identifier", old_id)
+        renamed = new_id != old_id
+        if renamed:
+            self._validate_rename_identifier(old_id, new_id)
+        else:
+            clean.pop("identifier", None)
         self._push_undo(item, "Edit book details")
+        if renamed:
+            self._apply_rename_identifier_fs(old_id, new_id)
         self.store.update_item(item["id"], **clean)
         if "rights_status" in clean and clean["rights_status"]:
             with self.store.conn() as c:
                 c.execute("UPDATE items SET rights_decided_by = ?, rights_decided_at = ? WHERE id = ?",
                           (actor["username"] if actor else "", round(time.time(), 2), item["id"]))
-        return self.get_item(identifier)
+        if renamed:
+            item["identifier"] = new_id
+            self._event(item, f"identifier_renamed ({old_id} -> {new_id})", actor)
+        return self.get_item(new_id)
 
     # ---- undo stack per book (bounded last 10 actions) --------------------
     _UNDO_LIMIT = 10
@@ -3841,7 +3898,7 @@ class Station:
 
         if item["state"] not in REVIEWING:
             raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
-        allowed = {"title", "creator", "language", "publisher", "date", "volume", "isbn", "notes", "page_progression"}
+        allowed = {"identifier", "title", "creator", "language", "publisher", "date", "volume", "isbn", "notes", "page_progression"}
         incoming = {k: v for k, v in (fields or {}).items() if k in allowed}
         if rights_status is not None:
             incoming["rights_status"] = rights_status
@@ -3856,11 +3913,20 @@ class Station:
         if rights_statement is not None:
             incoming["rights_statement"] = rights_statement
 
-        clean = self._check_book_fields(incoming) if incoming else {}
+        clean = self._check_book_fields(incoming, current_collection_set=item.get("collection_set", "")) if incoming else {}
         if not clean:
             raise WorkflowError("Select metadata fields or a publishing rights option to confirm.", 422)
+        old_id = item["identifier"]
+        new_id = clean.get("identifier", old_id)
+        renamed = new_id != old_id
+        if renamed:
+            self._validate_rename_identifier(old_id, new_id)
+        else:
+            clean.pop("identifier", None)
 
         self._push_undo(item, "Confirm metadata & rights" if "rights_status" in clean else "Confirm extracted metadata")
+        if renamed:
+            self._apply_rename_identifier_fs(old_id, new_id)
         if fields or "rights_status" in clean:
             suggestion["status"] = "confirmed"
             suggestion["confirmed_by"] = actor["username"] if actor else ""
@@ -3879,11 +3945,14 @@ class Station:
                           (actor["username"] if actor else "", round(time.time(), 2), item["id"]))
         self.store.update_item(item["id"], **clean)
         self.store.set_metadata_suggestion(item["id"], json.dumps(suggestion))
+        if renamed:
+            item["identifier"] = new_id
+            self._event(item, f"identifier_renamed ({old_id} -> {new_id})", actor)
         evt_parts = sorted(clean.keys())
         self._event(item, f"metadata_confirmed ({', '.join(evt_parts)})", actor)
         if "rights_status" in clean and clean["rights_status"]:
             self._event(item, f"rights_decided ({clean['rights_status']})", actor)
-        return self.get_item(identifier)
+        return self.get_item(new_id)
 
     def _camera_model(self) -> str:
         models = {c["model"] for c in self.rig.status() if c.get("model")}

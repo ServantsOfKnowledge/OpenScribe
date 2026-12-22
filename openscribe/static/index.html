@@ -1323,7 +1323,7 @@ function render() {
         : 'Metadata &amp; Rights';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}<span class="ident muted">${esc(item.identifier)}</span></div>
+      <div class="book-top"><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}</div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
@@ -1823,6 +1823,7 @@ function detailsTab() {
     <form class="panel grid" id="book">
       <h2>Book details</h2>
       ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
+      <label class="f">Identifier<input name="identifier" value="${esc(item.identifier)}" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" autocomplete="off" ${can ? '' : 'disabled'}><span class="hint">3–101 characters: letters, digits, dots (.), dashes (-), or underscores (_). Renaming updates the folder, URL, and deliverable filenames.</span></label>
       ${f('title', 'Title', 'required')}
       ${f('creator', 'Creator')}
       <div class="two">${f('language', 'Language')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
@@ -2055,6 +2056,10 @@ function shotBy() {
 }
 function bindBook() {
   const bind = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
+  bind('editIdentBtn', () => {
+    if (tab !== 'details') location.hash = `#/book/${encodeURIComponent(item.identifier)}/details`;
+    requestAnimationFrame(() => { const inp = $('#book input[name="identifier"]'); inp?.focus(); inp?.select?.(); });
+  });
   bind('shoot', () => handleCaptureTrigger(bookMode() === 'folio' ? 'folio' : 'shoot'));
   bind('insert', () => openInsertModal());
   bind('undoBtn', () => runUndo());
@@ -2301,12 +2306,18 @@ function bindBook() {
   }
   if (form) form.onsubmit = async e => {
     e.preventDefault();
+    const prevId = item.identifier;
     const prevProf = calibProfileFor(bookMode());
     const body = Object.fromEntries(new FormData(form));
     body.ppi = +body.ppi;
     if (me.role !== 'admin') delete body.operator;
     try {
       item = await api('PATCH', base(), body);
+      const renamed = item.identifier !== prevId;
+      if (renamed) {
+        outputData = null;
+        history.replaceState(null, '', '#/book/' + encodeURIComponent(item.identifier) + '/' + tab);
+      }
       const nextMode = item.scan_mode || (cfg && cfg.scan_mode) || 'book_folio';
       const nextProf = calibProfileFor(nextMode);
       render();
@@ -2317,7 +2328,7 @@ function bindBook() {
           onClick: () => openScaleCalib(sel, {stationProfile: nextProf}),
         });
       } else {
-        say('Book details saved.');
+        say(renamed ? `Book identifier updated to ${item.identifier}.` : 'Book details saved.');
       }
     } catch (err) { say(err.message, true); }
   };
@@ -2895,7 +2906,7 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
     ${(() => {
       const propSet = new Set(rows.map(r => r.field));
       const directSpecs = [
-        ['title', 'Title'], ['creator', 'Creator'], ['publisher', 'Publisher'], ['date', 'Date / Year'],
+        ['identifier', 'Identifier'], ['title', 'Title'], ['creator', 'Creator'], ['publisher', 'Publisher'], ['date', 'Date / Year'],
         ['language', 'Language'], ['volume', 'Volume'], ['isbn', 'ISBN / ISSN'], ['notes', 'Notes'],
       ].filter(([f]) => !propSet.has(f));
       if (!directSpecs.length) return '';
@@ -3035,6 +3046,7 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
       return;
     }
     const restrict = (pickedRights === 'in_copyright' || pickedRights === 'unsure');
+    const prevId = item.identifier;
     const btn = $('#metaConfirmBtn', el); btn.disabled = true;
     try {
       item = await api('POST', `${base()}/confirm-metadata`, {
@@ -3046,6 +3058,10 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
         license_url: licUrl,
         rights_statement: rightsStmt,
       });
+      if (item.identifier !== prevId) {
+        outputData = null;
+        history.replaceState(null, '', '#/book/' + encodeURIComponent(item.identifier) + '/' + tab);
+      }
       lastMetaNotifiedSig = (item.metadata_suggestion && item.metadata_suggestion.signature) || '';
       closeModal();
       const rightsSummary = pickedRights ? ` · Rights: ${item.effective_rights?.label || pickedRights}` : '';
