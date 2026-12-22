@@ -2650,6 +2650,71 @@ def test_assemble_book_ocr_pdf_normalizes_facing_page_sizes(tmp_path, monkeypatc
         assert rects[0] == (400.0, 600.0)
 
 
+def test_stage2_review_rerun_qa_autocrop_deskew_skew_and_batch(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book", sim_size=(1800, 1400), auto_crop_on_capture=False, background_process=False)
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert client.post("/api/items", json={"identifier": "review.qa.book", "title": "Review QA"}).status_code == 201
+    assert client.post("/api/items/review.qa.book/shoot").status_code == 200  # Spread 0: Color Card + Cover
+    assert client.post("/api/items/review.qa.book/shoot").status_code == 200  # Spread 1: Leaves 2 & 3
+    assert client.post("/api/items/review.qa.book/shoot").status_code == 200  # Spread 2: Leaves 4 & 5
+    assert client.post("/api/items/review.qa.book/shoot").status_code == 200  # Spread 3: Cover + Color Card
+    assert client.patch("/api/items/review.qa.book/leaves/6", json={"page_type": "Cover"}).status_code == 200
+    assert client.patch("/api/items/review.qa.book/leaves/7", json={"page_type": "Color Card"}).status_code == 200
+
+    # Transition cleanly into Stage 2 Review (ready_for_packaging)
+    fin = client.post("/api/items/review.qa.book/finish")
+    assert fin.status_code == 200
+    assert client.get("/api/items/review.qa.book").json()["state"] == "ready_for_packaging"
+
+    # Simulate an initial over-tight crop on Leaf 2
+    assert client.post("/api/items/review.qa.book/leaves/2/process", json={"action": "crop", "crop_box": [0.25, 0.25, 0.75, 0.75]}).status_code == 200
+    narrow = client.get("/api/items/review.qa.book").json()["leaves"][2]
+    assert narrow["width"] < 1200
+
+    # Re-running auto_crop in Stage 2 Review must re-detect from full raw/original (recovering edges, not double-cropping!)
+    seen_shapes = []
+
+    def wider_detect(img, mode=None):
+        h, w = img.shape[:2]
+        seen_shapes.append((w, h))
+        return [round(0.1 * w), round(0.1 * h), round(0.9 * w), round(0.9 * h)]
+
+    monkeypatch.setattr(svc, "_detect_crop", wider_detect)
+    rerun_one = client.post("/api/items/review.qa.book/leaves/2/process", json={"action": "auto_crop"})
+    assert rerun_one.status_code == 200
+    recovered = {l["leaf_number"]: l for l in rerun_one.json()["item"]["leaves"]}[2]
+    # Note simulated camera 1800x1400 rotated upright -> 1400x1800; 0.8 * 1400 = 1120 wide, seen raw width == 1400
+    assert seen_shapes[0] == (1400, 1800)
+    assert recovered["width"] > narrow["width"]
+
+    # Multi-spread batch auto_all & skew & auto_deskew across Leaves [2, 3, 4, 5] in Stage 2 Review
+    batch_all = client.post("/api/items/review.qa.book/leaves/process", json={"leaves": [2, 3, 4, 5], "action": "auto_all"})
+    assert batch_all.status_code == 200
+    by_n = {l["leaf_number"]: l for l in batch_all.json()["item"]["leaves"]}
+    assert by_n[2]["width"] == by_n[3]["width"]
+    assert by_n[4]["width"] == by_n[5]["width"]
+
+    assert client.post("/api/items/review.qa.book/leaves/process", json={"leaves": [2, 3], "action": "skew", "angle": 1.25}).status_code == 200
+    assert client.post("/api/items/review.qa.book/leaves/process", json={"leaves": [2, 3], "action": "auto_deskew"}).status_code == 200
+
+    # UI markers for Stage 2 Review batch QA & inline QA re-run actions
+    html = client.get("/").text
+    for marker in (
+        'id="selFlagged"', 'data-batch-proc="auto_crop"', 'data-batch-proc="auto_deskew"',
+        'data-batch-proc="auto_all"', 'data-batch-proc="auto_crop_laser"', 'data-qa-spread-proc="auto_crop"',
+        'async function runBatchProcess(', 'Re-run QA tools:',
+    ):
+        assert marker in html
+
+
+
 
 
 

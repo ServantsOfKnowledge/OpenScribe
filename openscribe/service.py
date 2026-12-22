@@ -2412,6 +2412,7 @@ class Station:
         push_undo: bool = True,
         refresh_size: bool = True,
         clear_upright: bool = True,
+        from_raw: bool = False,
         actor: dict | None = None,
     ) -> tuple[bool, float, str]:
         identifier = item["identifier"]
@@ -2455,7 +2456,12 @@ class Station:
             raise WorkflowError("rotate_type must be vertical, horizontal, or overall", 422)
 
         cv2 = processor.cv2
-        img = cv2.imread(str(src))
+        use_raw_source = from_raw or action in ("auto_crop", "auto_all", "auto_crop_laser")
+        work_src = (orig if orig.exists() else src) if use_raw_source else src
+        img = cv2.imread(str(work_src))
+        if img is None and work_src != src:
+            work_src = src
+            img = cv2.imread(str(src))
         if img is None:
             raise WorkflowError("Could not read leaf image", 500)
 
@@ -2465,6 +2471,7 @@ class Station:
         work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
         h, w = work.shape[:2]
         changed = False
+        rebased = work_src != src
         detail_parts = []
         applied_angle = 0.0
 
@@ -2525,6 +2532,10 @@ class Station:
             changed = True
             detail_parts.append("dewarped")
 
+        if not changed and rebased:
+            # Re-running auto-crop/auto-all on an already-cropped leaf that now detects no tighter frame restores full raw
+            changed = True
+            detail_parts.append("re-checked full uncropped frame")
         if not changed:
             msg = ("Already straight." if action == "auto_deskew"
                    else f"No {(self.s.laser_guide or {}).get('color', 'red')} laser beam lines detected on edges — adjust laser guides and click Crop." if action == "auto_crop_laser"
@@ -2652,71 +2663,112 @@ class Station:
         details: list[str] = []
         last_angle = 0.0
 
-        # For paired Left/Right spread auto-crop, detect both sides, match to identical size, and persist laser edges
-        if action in ("auto_crop", "auto_all") and len(targets) == 2 and {lf.get("side") for lf in targets} == {"left", "right"}:
+        # Group contiguous Left/Right spread pairs when re-running auto_crop or auto_all across spreads or batches
+        if action in ("auto_crop", "auto_all"):
+            all_leaves_seq = self.store.list_leaves(item["id"])
+            spread_pairs: list[tuple[dict, dict]] = []
+            idx_seq = 0
+            target_set = set(target_nums)
+            handled_nums: set[int] = set()
+            while idx_seq < len(all_leaves_seq):
+                cur_l = all_leaves_seq[idx_seq]
+                nxt_l = all_leaves_seq[idx_seq + 1] if idx_seq + 1 < len(all_leaves_seq) else None
+                if (
+                    nxt_l
+                    and cur_l.get("side") == "left"
+                    and nxt_l.get("side") == "right"
+                ):
+                    if cur_l["leaf_number"] in target_set and nxt_l["leaf_number"] in target_set:
+                        spread_pairs.append((cur_l, nxt_l))
+                        handled_nums.add(cur_l["leaf_number"])
+                        handled_nums.add(nxt_l["leaf_number"])
+                    idx_seq += 2
+                    continue
+                idx_seq += 1
+
             cv2 = processor.cv2
             fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
-            per_side_box: dict[str, list[float]] = {}
-            per_side_deg: dict[str, float] = {}
-            for lf in targets:
-                n = lf["leaf_number"]
-                role = lf["side"]
-                src_p = self._raw_path(identifier, n) if self._raw_path(identifier, n).exists() else self._capture_path(identifier, n)
-                img = cv2.imread(str(src_p)) if src_p.exists() else None
-                if img is None:
-                    continue
-                rot = int(lf.get("rotate_degree") or 0) % 360
-                work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
-                if action == "auto_all":
-                    deg = self._detect_skew(work)
-                    per_side_deg[role] = deg
-                    if abs(deg) > 0.15:
-                        work = processor.rotate_image(work, deg)
-                box = self._detect_crop(work)
-                if box is not None and work.shape[1] > 0 and work.shape[0] > 0:
-                    per_side_box[role] = [
-                        round(box[0] / work.shape[1], 4), round(box[1] / work.shape[0], 4),
-                        round(box[2] / work.shape[1], 4), round(box[3] / work.shape[0], 4),
-                    ]
-            if per_side_box.get("left") and per_side_box.get("right"):
-                lb, rb = self._equalize_spread_boxes(per_side_box["left"], per_side_box["right"])
-                per_side_box["left"], per_side_box["right"] = lb, rb
-                for lf in targets:
+            for lf_l, lf_r in spread_pairs:
+                per_side_box: dict[str, list[float]] = {}
+                per_side_deg: dict[str, float] = {}
+                for lf in (lf_l, lf_r):
                     n = lf["leaf_number"]
                     role = lf["side"]
-                    if action == "auto_all" and abs(per_side_deg.get(role, 0.0)) > 0.15:
-                        ch_s, ang_s, det_s = self._process_leaf_one(
-                            item, n, "skew", angle=-per_side_deg[role],
-                            push_undo=False, refresh_size=False, clear_upright=False, actor=actor,
+                    orig_p = folder / "originals" / f"{n:04d}.jpg"
+                    src_p = orig_p if orig_p.exists() else self._capture_path(identifier, n)
+                    img = cv2.imread(str(src_p)) if src_p.exists() else None
+                    if img is None:
+                        continue
+                    rot = int(lf.get("rotate_degree") or 0) % 360
+                    work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
+                    if action == "auto_all":
+                        deg = self._detect_skew(work)
+                        per_side_deg[role] = deg
+                        if abs(deg) > 0.15:
+                            work = processor.rotate_image(work, deg)
+                    box = self._detect_crop(work)
+                    if box is not None and work.shape[1] > 0 and work.shape[0] > 0:
+                        per_side_box[role] = [
+                            round(box[0] / work.shape[1], 4), round(box[1] / work.shape[0], 4),
+                            round(box[2] / work.shape[1], 4), round(box[3] / work.shape[0], 4),
+                        ]
+                if per_side_box.get("left") and per_side_box.get("right"):
+                    lb, rb = self._equalize_spread_boxes(per_side_box["left"], per_side_box["right"])
+                    per_side_box["left"], per_side_box["right"] = lb, rb
+                    for lf in (lf_l, lf_r):
+                        n = lf["leaf_number"]
+                        role = lf["side"]
+                        skewed_from_raw = False
+                        if action == "auto_all" and abs(per_side_deg.get(role, 0.0)) > 0.15:
+                            ch_s, ang_s, det_s = self._process_leaf_one(
+                                item, n, "skew", angle=-per_side_deg[role],
+                                push_undo=False, refresh_size=False, clear_upright=False,
+                                from_raw=True, actor=actor,
+                            )
+                            if ch_s:
+                                any_changed = True
+                                skewed_from_raw = True
+                                last_angle = ang_s
+                                details.append(det_s)
+                        ch_c, _, det_c = self._process_leaf_one(
+                            item, n, "crop", crop_box=per_side_box[role],
+                            push_undo=False, refresh_size=False, clear_upright=False,
+                            from_raw=(not skewed_from_raw), actor=actor,
                         )
-                        if ch_s:
+                        if ch_c:
                             any_changed = True
-                            last_angle = ang_s
-                            details.append(det_s)
-                    ch_c, _, det_c = self._process_leaf_one(
-                        item, n, "crop", crop_box=per_side_box[role],
-                        push_undo=False, refresh_size=False, clear_upright=False, actor=actor,
-                    )
-                    if ch_c:
-                        any_changed = True
-                        details.append(det_c)
-                if lock_laser and item["state"] in CAPTURING:
-                    lc = self._decode_json_field(item.get("laser_crops"), {})
-                    if not isinstance(lc, dict):
-                        lc = {}
-                    if not lc.get("locked"):
-                        lc["left"] = per_side_box["left"]
-                        lc["right"] = per_side_box["right"]
-                        lc["auto_detected"] = True
-                        lc["locked"] = True
-                        lc["locked_at"] = round(time.time(), 2)
-                        lc.setdefault("color", (self.s.laser_guide or {}).get("color", "red"))
-                        self.store.set_laser_crops(item["id"], json.dumps(lc))
-                        self._save_laser_preset(self._item_scan_mode(item), lc, identifier)
-                if any_changed:
-                    self._maybe_auto_size(identifier, actor=actor)
-                summary = " · ".join(details) if details else "Spread edges matched and locked."
-                return {"changed": any_changed, "angle_applied": last_angle, "detail": summary, "item": self.get_item(identifier)}
+                            details.append(det_c)
+                    if lock_laser and len(targets) == 2 and item["state"] in CAPTURING:
+                        lc = self._decode_json_field(item.get("laser_crops"), {})
+                        if not isinstance(lc, dict):
+                            lc = {}
+                        if not lc.get("locked"):
+                            lc["left"] = per_side_box["left"]
+                            lc["right"] = per_side_box["right"]
+                            lc["auto_detected"] = True
+                            lc["locked"] = True
+                            lc["locked_at"] = round(time.time(), 2)
+                            lc.setdefault("color", (self.s.laser_guide or {}).get("color", "red"))
+                            self.store.set_laser_crops(item["id"], json.dumps(lc))
+                            self._save_laser_preset(self._item_scan_mode(item), lc, identifier)
+                else:
+                    handled_nums.discard(lf_l["leaf_number"])
+                    handled_nums.discard(lf_r["leaf_number"])
+
+            for n in [num for num in target_nums if num not in handled_nums]:
+                ch, ang, det = self._process_leaf_one(
+                    item, n, action, angle=angle, crop_box=crop_box,
+                    rotate_type=rotate_type, push_undo=False, refresh_size=False,
+                    clear_upright=False, actor=actor,
+                )
+                if ch:
+                    any_changed = True
+                    last_angle = ang
+                    details.append(det)
+            if any_changed:
+                self._maybe_auto_size(identifier, actor=actor)
+            summary = " · ".join(details[:8]) + (f" (+{len(details) - 8} more)" if len(details) > 8 else "") if details else "Spread edges matched."
+            return {"changed": any_changed, "angle_applied": last_angle, "detail": summary, "item": self.get_item(identifier)}
 
         for n in target_nums:
             ch, ang, det = self._process_leaf_one(

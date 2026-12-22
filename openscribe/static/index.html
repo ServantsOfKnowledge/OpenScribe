@@ -1695,11 +1695,13 @@ function leafAttentionBanner(l) {
   if (!issues.length) return '';
   const m = spreadMap().get(l.leaf_number) || {spread: null, pair: [l.leaf_number]};
   const can = canEditLeaves();
-  const hasSkew = issues.some(x => x.code === 'skewed');
   const btns = can ? `<span class="qa-acts">
+    <button type="button" class="sm ico" data-leaf-proc="auto_crop" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Re-run Auto-crop on leaf ${l.leaf_number}">${ico('autoCrop')}<span>Auto-crop</span></button>
+    <button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Re-run Auto-deskew on leaf ${l.leaf_number}">${ico('straighten')}<span>Deskew</span></button>
+    <button type="button" class="sm ico" data-leaf-proc="auto_all" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Re-run Deskew + Auto-crop on leaf ${l.leaf_number}">${ico('wand')}<span>Auto all</span></button>
+    ${l.has_original ? `<button type="button" class="sm ico" data-leaf-proc="reset" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Restore untouched raw capture">${ico('undo')}<span>Restore raw</span></button>` : ''}
     <button type="button" class="sm ico" data-retake-leaf="${l.leaf_number}" ${busy ? 'disabled' : ''}>${ico('retake')}<span>Retake L${l.leaf_number}</span></button>
     ${m.pair.length === 2 ? `<button type="button" class="sm ico" data-retake-spread="${l.leaf_number}" ${busy ? 'disabled' : ''}>${ico('retake')}<span>Retake Spread ${m.spread}</span></button>` : ''}
-    ${hasSkew ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Deskew</span></button>` : ''}
   </span>` : '';
   return `<div class="qa-attn-banner">
     <span><b>Attention (${esc(leafPlaceLabel(l))}):</b> ${esc(issues.map(i => i.note).join(' · '))}</span>
@@ -2028,13 +2030,22 @@ function pagesTab() {
 
   const allVisChecked = visible.length > 0 && visible.every(x => selectedLeaves.has(x.leaf_number));
   const hasBlurry = item.leaves.some(x => x.blurry);
+  const hasFlagged = item.leaves.some(x => leafIssues(x).length > 0);
   return `<div class="pages-wrap">
       <div class="pages-list">
         <div class="pages-bar">
           <span class="num"><b style="color:var(--ink)">${bookPageCount()}</b> page${bookPageCount() === 1 ? '' : 's'} (<b style="color:var(--ink)">${item.leaves.length}</b> leaves · <b style="color:var(--ink)">${sc}</b> spread${sc === 1 ? '' : 's'})</span>
           ${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (U or Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span><kbd>U</kbd></button>` : ''}
-          ${delOk && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
-          ${delOk && selectedLeaves.size ? `<button type="button" class="sm danger ico" id="delSelected" ${busy ? 'disabled' : ''}>${ico('trash')}<span>Delete selected (${selectedLeaves.size})</span></button><button type="button" class="sm" id="clearSelLeaves">Clear</button>` : ''}
+          ${can && hasFlagged ? `<button type="button" class="sm" id="selFlagged" title="Select all QA-flagged / attention leaves for batch crop, deskew, or delete">Select flagged</button>` : ''}
+          ${can && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
+          ${can && selectedLeaves.size ? `
+            <button type="button" class="sm ico" data-batch-proc="auto_crop" ${busy ? 'disabled' : ''} title="Re-run Auto-crop on ${selectedLeaves.size} selected leaf(ves)">${ico('autoCrop')}<span>Auto-crop (${selectedLeaves.size})</span></button>
+            <button type="button" class="sm ico" data-batch-proc="auto_deskew" ${busy ? 'disabled' : ''} title="Re-run Auto-deskew on ${selectedLeaves.size} selected leaf(ves)">${ico('straighten')}<span>Deskew</span></button>
+            <button type="button" class="sm ico" data-batch-proc="auto_all" ${busy ? 'disabled' : ''} title="Re-run Auto deskew + crop on ${selectedLeaves.size} selected leaf(ves)">${ico('wand')}<span>Auto all</span></button>
+            <button type="button" class="sm ico" data-batch-proc="auto_crop_laser" ${busy ? 'disabled' : ''} title="Re-run Laser border crop on ${selectedLeaves.size} selected leaf(ves)">${ico('laser')}<span>Laser crop</span></button>
+            <button type="button" class="sm ico" data-batch-proc="reset" ${busy ? 'disabled' : ''} title="Restore untouched raw captures for selected leaves">${ico('undo')}<span>Restore raw</span></button>
+            ${delOk ? `<button type="button" class="sm danger ico" id="delSelected" ${busy ? 'disabled' : ''}>${ico('trash')}<span>Delete (${selectedLeaves.size})</span></button>` : ''}
+            <button type="button" class="sm" id="clearSelLeaves">Clear</button>` : ''}
           <span class="gap"></span>
           <span class="seg" role="group" aria-label="Filter pages">${filters.map(([k, t]) => `<button data-pfilter="${k}" aria-pressed="${pageFilter === k}">${t}</button>`).join('')}</span>
         </div>
@@ -2099,6 +2110,18 @@ function pagesTab() {
             <strong>QA Observations</strong>
             <span class="small muted">${(l.qa_notes || []).length ? `${(l.qa_notes || []).length} note${(l.qa_notes || []).length === 1 ? '' : 's'}` : 'Clean — no issues detected'}</span>
           </div>
+          ${can ? `<div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)">
+            <span class="small muted">Re-run QA tools:</span>
+            <button type="button" class="sm ico" data-leaf-proc="auto_crop" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Re-run Auto-crop on Leaf ${l.leaf_number} from raw">${ico('autoCrop')}<span>Auto-crop</span></button>
+            <button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Re-run Auto-deskew on Leaf ${l.leaf_number}">${ico('straighten')}<span>Deskew</span></button>
+            <button type="button" class="sm ico" data-leaf-proc="auto_all" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Re-run Deskew + Auto-crop on Leaf ${l.leaf_number} from raw">${ico('wand')}<span>Auto all</span></button>
+            <button type="button" class="sm ico" data-leaf-proc="auto_crop_laser" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Re-run Laser border crop on Leaf ${l.leaf_number}">${ico('laser')}<span>Laser crop</span></button>
+            <button type="button" class="sm ico" id="qaCropBtn" ${busy ? 'disabled' : ''} title="Manual crop box on Leaf ${l.leaf_number} (X)">${ico('crop')}<span>Manual crop</span></button>
+            ${l.has_original ? `<button type="button" class="sm ico" data-leaf-proc="reset" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Restore untouched raw capture">${ico('undo')}<span>Restore raw</span></button>` : ''}
+            ${selPair ? `<button type="button" class="sm ico" data-qa-spread-proc="auto_crop" ${busy ? 'disabled' : ''} title="Re-run equalized Auto-crop on Spread ${selMeta.spread} (${selMeta.pair.join(' & ')})">${ico('autoCrop')}<span>Spread Auto-crop</span></button>
+            <button type="button" class="sm ico" data-qa-spread-proc="auto_deskew" ${busy ? 'disabled' : ''} title="Re-run Auto-deskew on Spread ${selMeta.spread}">${ico('straighten')}<span>Spread Deskew</span></button>
+            <button type="button" class="sm ico" data-qa-spread-proc="auto_all" ${busy ? 'disabled' : ''} title="Re-run equalized Auto all on Spread ${selMeta.spread}">${ico('wand')}<span>Spread Auto all</span></button>` : ''}
+          </div>` : ''}
           ${(l.qa_notes || []).length ? `<ul class="qa-list">${(l.qa_notes || []).map(n => `<li class="qa-item"><span><span class="qa-pill ${esc(n.severity || 'info')}">${esc(n.source === 'operator' ? (n.author || 'Operator') : 'System QA')}</span> ${esc(n.note)}</span><button type="button" class="sm" data-qadel="${esc(n.code)}" title="Dismiss note" style="padding:1px 6px">×</button></li>`).join('')}</ul>` : ''}
           ${conditionPillsHtml(l)}
           <form id="qaAddForm" style="display:flex;gap:6px"><input id="qaNoteInput" placeholder="Add operator QA / condition note…" style="flex:1;padding:4px 8px;font-size:12.5px"><button type="submit" class="sm ico">${ico('plus')}<span>Add</span></button></form>
@@ -2577,12 +2600,22 @@ function bindBook() {
     $$('.leaf-chk').forEach(c => { const n = +c.dataset.chk; if (e.target.checked) selectedLeaves.add(n); else selectedLeaves.delete(n); });
     render();
   };
+  if ($('#selFlagged')) $('#selFlagged').onclick = () => {
+    item.leaves.filter(x => leafIssues(x).length > 0).forEach(x => selectedLeaves.add(x.leaf_number));
+    render();
+  };
   if ($('#selBlurry')) $('#selBlurry').onclick = () => {
     item.leaves.filter(x => x.blurry).forEach(x => selectedLeaves.add(x.leaf_number));
     render();
   };
   if ($('#clearSelLeaves')) $('#clearSelLeaves').onclick = () => { selectedLeaves.clear(); render(); };
   if ($('#delSelected')) $('#delSelected').onclick = () => openBatchDeleteModal([...selectedLeaves]);
+  $$('[data-batch-proc]').forEach(b => b.onclick = () => runBatchProcess(b.dataset.batchProc, [...selectedLeaves]));
+  $$('[data-qa-spread-proc]').forEach(b => b.onclick = () => {
+    const sm = l ? spreadMap().get(l.leaf_number) : null;
+    if (sm && sm.pair.length) runBatchProcess(b.dataset.qaSpreadProc, sm.pair);
+  });
+  if ($('#qaCropBtn')) $('#qaCropBtn').onclick = () => $('#cropToggle')?.click();
   $$('[data-proc]').forEach(b => b.onclick = () => runProcess(b.dataset.proc));
   $$('[data-leaf-proc]').forEach(b => b.onclick = e => { e.stopPropagation(); runProcess(b.dataset.leafProc, {}, +b.dataset.n); });
   if ($('#cropToggle')) $('#cropToggle').onclick = async () => {
@@ -2948,6 +2981,28 @@ function openBatchDeleteModal(nums) {
     busy = false; render(); watchJp2();
   };
   go.focus();
+}
+
+async function runBatchProcess(action, leavesList, extra = {}) {
+  if (busy) return;
+  const nums = [...new Set((leavesList || []).map(Number).filter(n => !Number.isNaN(n) && leafBy(n)))];
+  if (!nums.length) return;
+  busy = true;
+  say(action === 'reset' ? `Restoring ${nums.length} leaf(ves) to raw…`
+    : action === 'auto_deskew' ? `Re-running auto-deskew on ${nums.length} leaf(ves)…`
+    : action === 'auto_crop' ? `Re-running auto-crop on ${nums.length} leaf(ves)…`
+    : action === 'auto_all' ? `Re-running deskew + auto-crop on ${nums.length} leaf(ves)…`
+    : `Re-processing ${nums.length} leaf(ves)…`);
+  render();
+  try {
+    const res = await api('POST', `${base()}/leaves/process`, {leaves: nums, action, ...extra});
+    item = res.item;
+    if (action === 'skew' || action === 'reset') skewDraft = 0;
+    if (action === 'crop' || action === 'auto_crop' || action === 'auto_all' || action === 'reset') cropDraft = null;
+    say(res.detail || `Updated ${nums.length} leaf(ves).`);
+  } catch (err) { queuedCapture = null; say(err.message, true); }
+  captureInFlight = false;
+  busy = false; render(); watchJp2();
 }
 
 async function runProcess(action, extra = {}, leafOverride = null, onDone = null) {
