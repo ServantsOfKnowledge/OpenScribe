@@ -267,9 +267,10 @@ figcaption .cap-r{display:inline-flex;align-items:center;gap:6px}
 .pin-loupe-dot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1.5px var(--ink),0 0 5px rgba(0,0,0,.45);background:rgba(255,241,168,.35);pointer-events:none;z-index:3}
 .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 4px}
 .controls .gap{flex:1}
-.strip{display:flex;gap:4px;overflow-x:auto;padding:5px 8px;background:var(--soft);border-radius:8px}
+.strip{display:flex;gap:4px;overflow-x:auto;padding:5px 110px 5px 8px;background:var(--soft);border-radius:8px;scroll-behavior:auto}
 .tile{flex:0 0 auto;width:42px;height:48px;border:2px solid transparent;border-radius:6px;padding:0;display:grid;grid-template-rows:1fr auto;text-align:center;background:none;cursor:pointer}
 .tile:hover:not(:disabled){background:#e9e9e9}
+.tile.showing{border-color:rgba(23,23,23,.38);background:var(--mark)}
 .tile[aria-pressed=true]{border-color:var(--ink);background:var(--mark)}
 .tile .patch{background:var(--c);border-radius:3px;margin:2px 2px 0;position:relative}
 .tile .patch.card,.sw.card{background:var(--card)}
@@ -1575,6 +1576,18 @@ function renderEdgeNotices() {
   });
 }
 
+function syncStripScroll() {
+  const strip = $('.strip');
+  if (!strip || !item || !item.leaves.length) return;
+  const nums = sel !== null ? [sel] : (shown.length ? shown : [item.leaves[item.leaves.length - 1].leaf_number]);
+  const tFirst = strip.querySelector(`.tile[data-n="${nums[0]}"]`) || strip.querySelector('.tile.showing') || strip.querySelector('.tile[aria-pressed="true"]');
+  if (!tFirst) return;
+  const tLast = strip.querySelector(`.tile[data-n="${nums[nums.length - 1]}"]`) || tFirst;
+  const spanMid = (tFirst.offsetLeft + (tLast.offsetLeft + tLast.offsetWidth)) * 0.5;
+  const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+  strip.scrollLeft = Math.max(0, Math.min(maxScroll, spanMid - strip.clientWidth * 0.5));
+}
+
 function render() {
   const fsOn = syncScribeFullscreen();
   const inScribeTabs = ['capture', 'pages'].includes(tab);
@@ -1607,6 +1620,7 @@ function render() {
     ${steps()}
     ${tab === 'capture' ? captureTab() : tab === 'pages' ? pagesTab() : tab === 'output' ? outputTab() : detailsTab()}</div>`;
   bindBook();
+  syncStripScroll();
   renderCalibBtn();
   renderPkgJobs();
   renderEdgeNotices();
@@ -1794,7 +1808,8 @@ function tile(l) {
   const fixed = item.state === 'under_correction' && (item.corrected_leaves || []).includes(l.leaf_number);
   const issues = leafIssues(l);
   const ci = leafCropInfo(l);
-  const cls = 'tile' + (fixed ? ' fixed' : flagged || l.blurry || issues.length ? ' blurry flagged' : '');
+  const isShowing = shown.includes(l.leaf_number);
+  const cls = 'tile' + (isShowing ? ' showing' : '') + (fixed ? ' fixed' : flagged || l.blurry || issues.length ? ' blurry flagged' : '');
   const sharpHint = l.blur_score >= 0 ? ` · sharpness ${l.blur_score}${l.blurry ? ' (BLURRY)' : ''}` : '';
   const cropHint = ci.cropped ? ` · ${ci.noteText || 'Cropped on the fly'} (raw saved)` : '';
   const pHint = l.printed_page ? ` · printed p.${l.printed_page}` : '';

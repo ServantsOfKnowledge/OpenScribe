@@ -2464,6 +2464,7 @@ def test_books_page_exposes_created_and_modified_timestamps_and_ui_controls(tmp_
         'id="editNewIdentBtn"', 'id="detailEditIdentBtn"', 'id="metaEditIdentBtn"', 'const openBanner =',
         'data-copy-id=', 'id="copyHeaderIdentBtn"', 'id="detailCopyIdentBtn"', 'id="metaCopyIdentBtn"',
         'async function copyText(', '⇧R', '<kbd>U</kbd>', "key === 'Delete' || key === 'Backspace') && reviewing()",
+        'function syncStripScroll()', 'syncStripScroll();', '.tile.showing',
     ):
         assert marker in html
 
