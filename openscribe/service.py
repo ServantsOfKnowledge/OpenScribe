@@ -44,7 +44,8 @@ from .portal_link import PortalError, PortalLink
 from .repub import RepubApiClient, RepubClient, RepubError, build_repub_client
 from .store import BOOK_FIELDS, Store
 
-IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,100}$")
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$")
+IDENTIFIER_ERR = "Identifier needs 5 to 100 characters (Internet Archive limit): start with a letter or digit, using letters, digits, dots, dashes or underscores"
 CAPTURING = ("identifier_assigned", "scribing")                 # shooting allowed
 REVIEWING = CAPTURING + ("ready_for_packaging",)                # leaf and book edits allowed
 LEAF_EDITABLE = REVIEWING + ("under_correction",)               # retake/retype allowed during corrections too
@@ -1331,7 +1332,7 @@ class Station:
                 value = str(value or "").strip()
             if key == "identifier":
                 if not IDENTIFIER_RE.match(value):
-                    raise WorkflowError("Identifier needs 3 to 101 letters, digits, dots, dashes or underscores", 422)
+                    raise WorkflowError(IDENTIFIER_ERR, 422)
             if key == "title" and not value:
                 raise WorkflowError("Title is required", 422)
             if key == "collection_set":
@@ -1361,7 +1362,7 @@ class Station:
     def create_item(self, *, identifier: str, title: str, actor: dict | None = None, **fields) -> dict:
         identifier = identifier.strip()
         if not IDENTIFIER_RE.match(identifier):
-            raise WorkflowError("Identifier needs 3 to 101 letters, digits, dots, dashes or underscores", 422)
+            raise WorkflowError(IDENTIFIER_ERR, 422)
         if self.store.get_item(identifier):
             raise WorkflowError(f"Identifier {identifier} already exists")
         defaults = {k: v for k, v in self.s.book_defaults.items() if k in BOOK_FIELDS and k != "identifier"}

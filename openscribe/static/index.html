@@ -839,7 +839,7 @@ function openNewBookModal() {
   el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book" style="max-width:560px">
     <div class="modal-head"><h2>New book</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <form class="grid" id="new">
-      <label class="f">Identifier<input name="identifier" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" placeholder="rkas.1265.religiouslifeofi0000jnfa" autocomplete="off"></label>
+      <label class="f">Identifier<input name="identifier" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" placeholder="rkas.1265.religiouslifeofi0000jnfa" autocomplete="off"><span class="hint">Internet Archive limit: 5–100 characters (5–80 recommended); start with a letter or digit, using <code>A–Z</code>, <code>0–9</code>, <code>.</code>, <code>-</code>, <code>_</code>.</span></label>
       <div class="two"><label class="f">Title<input name="title" required></label>
         <label class="f">Creator<input name="creator"></label></div>
       <div class="two"><label class="f">Publisher<input name="publisher" placeholder="Optional"></label>
@@ -982,9 +982,9 @@ function openRemoveBookModal(b, {onRemoved} = {}) {
   const leaves = b.leaf_count != null ? b.leaf_count : (b.leaves ? b.leaves.length : 0);
   const submittedRemote = Boolean(b.repub_job_id && b.repub_state && b.repub_state !== 'local_queued');
   const el = document.createElement('div');
-  el.className = 'modal-bg';
+  el.className = 'modal-back';
   el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="max-width:480px">
-    <div style="display:flex;justify-content:space-between;align-items:center"><h2>Remove book from queue</h2><button class="icon" type="button" id="m-close" aria-label="Close">✕</button></div>
+    <div class="modal-head"><h2>Remove book from queue</h2><button class="icon sm" type="button" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <p style="margin:6px 0 8px">Remove <b class="ident">${esc(b.identifier)}</b> (${esc(b.title || 'Untitled')}) from this station queue?</p>
     <p class="small muted" style="margin:0 0 10px">State: <b>${esc(STATE[b.state] || b.state)}</b> · ${leaves ? `${leaves} captured leaf${leaves === 1 ? '' : 'ves'} (${pages} book page${pages === 1 ? '' : 's'})` : 'No captured pages yet'}. This permanently deletes the item's local captures, logs, and staged package files on this station.</p>
     ${submittedRemote ? `<div class="notice err" style="margin:0 0 10px"><b>Warning:</b> This book was already submitted to Repub (job <code>${esc(b.repub_job_id)}</code>). Removing it here only deletes it from this local station queue and will not recall it from Repub.</div>` : ''}
@@ -1868,7 +1868,7 @@ function detailsTab() {
     <form class="panel grid" id="book">
       <h2>Book details</h2>
       ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
-      <label class="f">Identifier<input name="identifier" value="${esc(item.identifier)}" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,100}" autocomplete="off" ${can ? '' : 'disabled'}><span class="hint">3–101 characters: letters, digits, dots (.), dashes (-), or underscores (_). Renaming updates the folder, URL, and deliverable filenames.</span></label>
+      <label class="f">Identifier<input name="identifier" value="${esc(item.identifier)}" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" ${can ? '' : 'disabled'}><span class="hint">Internet Archive limit: 5–100 characters (5–80 recommended), starting with a letter or digit using letters, digits, dots (.), dashes (-), or underscores (_). Renaming updates the folder, URL, and deliverable filenames.</span></label>
       ${f('title', 'Title', 'required')}
       ${f('creator', 'Creator')}
       <div class="two">${f('language', 'Language')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
@@ -2962,7 +2962,7 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
       ].filter(([f]) => !propSet.has(f));
       if (!directSpecs.length) return '';
       const gridHtml = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
-        ${directSpecs.map(([f, lbl]) => `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}"></label>`).join('')}
+        ${directSpecs.map(([f, lbl]) => `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}" ${f === 'identifier' ? 'minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}"' : ''}></label>`).join('')}
         <label class="f">Page progression<select data-mdirect="page_progression" data-orig="${esc(item.page_progression || 'lr')}">${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
       </div>`;
       return rows.length

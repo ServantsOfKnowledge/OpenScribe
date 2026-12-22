@@ -2208,8 +2208,15 @@ def test_edit_book_identifier(tmp_path):
     assert client.post("/api/items/old.book.id/shoot").status_code == 200
     assert client.patch("/api/items/old.book.id/leaves/5", json={"page_type": "Color Card"}).status_code == 200
 
-    # Reject invalid / duplicate identifiers before modifying anything
+    # Reject invalid / out-of-range / duplicate identifiers before modifying anything
     assert client.patch("/api/items/old.book.id", json={"identifier": "bad id!"}).status_code == 422
+    assert client.patch("/api/items/old.book.id", json={"identifier": "abcd"}).status_code == 422      # < 5 chars (IA min)
+    assert client.patch("/api/items/old.book.id", json={"identifier": "a" * 101}).status_code == 422  # > 100 chars (IA max)
+    assert client.patch("/api/items/old.book.id", json={"identifier": ".starts.dot"}).status_code == 422
+    assert client.post("/api/items", json={"identifier": "ab12", "title": "Too Short"}).status_code == 422
+    assert client.post("/api/items", json={"identifier": "b" * 101, "title": "Too Long"}).status_code == 422
+    assert client.post("/api/items", json={"identifier": "a1234", "title": "Min Valid"}).status_code == 201
+    assert client.post("/api/items", json={"identifier": "a" * 100, "title": "Max Valid"}).status_code == 201
     assert client.patch("/api/items/old.book.id", json={"identifier": "other.book.id"}).status_code == 409
 
     # Rename via Details PATCH
