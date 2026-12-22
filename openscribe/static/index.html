@@ -245,6 +245,21 @@ figcaption .cap-r{display:inline-flex;align-items:center;gap:6px}
 .del-opts button.primary-danger:hover:not(:disabled){filter:brightness(.95)}
 .lens{position:absolute;width:240px;height:240px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--ink),0 6px 18px rgba(0,0,0,.35);pointer-events:none;background-color:#fff;background-repeat:no-repeat;background-origin:border-box;display:grid;place-items:center;font-size:12px;text-align:center;padding:30px}
 .lens-z{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);background:rgba(23,23,23,.8);color:#fff;font-size:11px;padding:1px 7px;border-radius:99px;pointer-events:none;font-variant-numeric:tabular-nums}
+.pin-loupe{position:absolute;right:8px;bottom:8px;width:118px;height:118px;border-radius:10px;border:2px solid rgba(255,255,255,.96);box-shadow:0 0 0 1px rgba(23,23,23,.55),0 6px 16px rgba(0,0,0,.35);background:#f8f8f7;overflow:hidden;z-index:4;cursor:ns-resize;user-select:none}
+.pin-loupe.cal{width:102px;height:102px;right:6px;bottom:6px;border-radius:8px}
+.pin-loupe-img{position:absolute;inset:0;background-repeat:no-repeat;transform-origin:center center;pointer-events:none}
+.pin-loupe-cross{position:absolute;inset:0;pointer-events:none;z-index:1}
+.pin-loupe-cross::before,.pin-loupe-cross::after{content:"";position:absolute;background:rgba(23,23,23,.38);box-shadow:0 0 0 .5px rgba(255,255,255,.8)}
+.pin-loupe-cross::before{left:50%;top:calc(50% - 6px);width:1px;height:12px}
+.pin-loupe-cross::after{top:50%;left:calc(50% - 6px);height:1px;width:12px}
+.pin-loupe-msg{position:absolute;inset:0;display:grid;place-items:center;font-size:10px;line-height:1.25;text-align:center;padding:8px;color:var(--text);pointer-events:none;z-index:1}
+.pin-loupe-z{position:absolute;bottom:4px;left:4px;z-index:2;background:rgba(23,23,23,.82);color:#fff;border:0;border-radius:99px;font-size:10px;line-height:1.3;padding:1px 6px;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pin-loupe-z.pinned{background:#1d4ed8}
+.pin-loupe-z:hover{filter:brightness(1.15)}
+.pin-loupe-off{position:absolute;top:3px;right:3px;z-index:2;width:16px;height:16px;border-radius:99px;background:rgba(23,23,23,.72);color:#fff;border:0;font-size:11px;line-height:1;padding:0;display:grid;place-items:center;cursor:pointer}
+.pin-loupe-off:hover{background:#000}
+.pin-loupe-restore{position:absolute;right:6px;bottom:6px;z-index:4;padding:2px 7px;border-radius:99px;background:rgba(23,23,23,.82);color:#fff;border:1px solid rgba(255,255,255,.25);font-size:10.5px;line-height:1.3;cursor:pointer}
+.pin-loupe-dot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1.5px var(--ink),0 0 5px rgba(0,0,0,.45);background:rgba(255,241,168,.35);pointer-events:none;z-index:3}
 .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 4px}
 .controls .gap{flex:1}
 .strip{display:flex;gap:4px;overflow-x:auto;padding:5px 8px;background:var(--soft);border-radius:8px}
@@ -500,7 +515,7 @@ const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','pac
 let cfg = null, me = null, item = null, busy = false, message = {text:'', err:false};
 let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, procTimer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
 let selectedLeaves = new Set();
-let mag = localStorage.mag || '0.1';
+let mag = localStorage.mag || '0.25';
 let showShots = localStorage.showShots !== '0';
 let showArchScale = localStorage.showArchScale !== '0';
 let showAlignGrid = localStorage.showAlignGrid === '1';
@@ -1618,7 +1633,7 @@ function captureTab() {
       <button class="sm ico" id="rawViewToggle" aria-pressed="${viewRaw}" title="Switch preview between processed image and untouched raw camera capture" style="${viewRaw ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('eye')}<span>${viewRaw ? 'Raw' : 'Processed'}</span></button>
       <button class="sm ico" id="bookCalibBtn" title="Quick book orientation &amp; scale calibration (Left / Right / Insert)">${ico('sliders')}<span>Calibrate</span></button>
       <span style="display:inline-flex;align-items:center;gap:6px">${ico('zoom')}${magSeg()}</span>
-      <span class="muted tools-hint">Scroll to zoom · Z lens · F full · E screen · L laser</span>
+      <span class="muted tools-hint">Click to pin · Scroll to zoom · Z lens · F full · E screen · L laser</span>
       <span style="margin-left:auto" class="small muted">${esc(camSummary)}${parBadge}${me.role === 'admin' ? ' · <a href="#/station/cameras">Cameras</a>' : ''}</span>
     </div>
     ${captureStatusBarHtml()}
@@ -3743,6 +3758,7 @@ async function openScaleCalib(leafNum, opts = {}) {
       renderModal();
     });
 
+    const calLoupes = {};
     const syncRolePreview = r => {
       const selEl = $(`[data-calrot-sel="${r}"]`, back);
       const img = $(`[data-calimg="${r}"]`, back);
@@ -3759,6 +3775,7 @@ async function openScaleCalib(leafNum, opts = {}) {
         msg.textContent = 'Capturing sample…';
         msg.style.display = 'block';
         if (img.dataset.srcKey) { img.style.opacity = '.35'; img.style.display = 'block'; }
+        calLoupes[r]?.refresh();
         return;
       }
       if (shot) {
@@ -3774,6 +3791,7 @@ async function openScaleCalib(leafNum, opts = {}) {
         const q = Math.abs(deg % 180) === 90;
         const rw = q ? shot.height : shot.width, rh = q ? shot.width : shot.height;
         meta.textContent = `${shot.model ? `${shot.model} · ` : ''}${rw && rh ? `${rw}×${rh}` : ''}${shot.blur_score >= 0 ? ` · sharp ${shot.blur_score}` : ''}`;
+        calLoupes[r]?.refresh();
         return;
       }
       if (st && st.error) {
@@ -3783,6 +3801,7 @@ async function openScaleCalib(leafNum, opts = {}) {
           msg.textContent = st.error;
           badge.textContent = 'Unavailable';
           meta.textContent = '';
+          calLoupes[r]?.refresh();
           return;
         }
       }
@@ -3798,6 +3817,7 @@ async function openScaleCalib(leafNum, opts = {}) {
         msg.style.display = 'none';
         badge.textContent = `Leaf ${leaf.leaf_number}`;
         meta.textContent = `${leaf.width && leaf.height ? `${leaf.width}×${leaf.height} px · ` : ''}${leaf.page_type}`;
+        calLoupes[r]?.refresh();
         return;
       }
       const ci = camInfoFor(r);
@@ -3809,7 +3829,27 @@ async function openScaleCalib(leafNum, opts = {}) {
         : (stationOnly && isSim ? 'Simulated — detect & assign a hardware camera in Step 1 above (or click camera icon to test)' : 'Click Sample for live preview');
       badge.textContent = !roleActive(r) ? 'Inactive' : (isSim ? 'Simulated' : 'Ready');
       meta.textContent = '';
+      calLoupes[r]?.refresh();
     };
+    ['left', 'right', 'insert'].forEach(r => {
+      const stage = $(`[data-calstage="${r}"]`, back), img = $(`[data-calimg="${r}"]`, back);
+      if (!stage || !img) return;
+      calLoupes[r] = mountEmbeddedMagnifier({
+        stage, hitEl: stage, img, side: r, calMode: true,
+        state: calPinState[r] || (calPinState[r] = {rx: 0.5, ry: 0.35, pinned: false, off: false}),
+        initialZoom: +localStorage.calMagZoom || 0.5,
+        onZoomChange: z => { localStorage.calMagZoom = String(Math.round(z * 100) / 100); },
+        getSource: () => {
+          const selEl = $(`[data-calrot-sel="${r}"]`, back);
+          if (!selEl || img.style.display === 'none' || !img.src || liveState[r] === 'loading') return null;
+          const deg = +selEl.value;
+          const shot = liveShots[r], leaf = leafForSide(r);
+          if (shot) return {url: img.src, deg, boxMode: 'tight'};
+          if (leaf) return {url: fullUrl(leaf), deg: deg - (leaf.rotate_degree || 0), boxMode: 'tight'};
+          return null;
+        },
+      });
+    });
 
     const shootCalRole = async r => {
       liveState[r] = 'loading';
@@ -4343,51 +4383,213 @@ function attachLaser(frameEl) {
   });
 }
 
-/* magnifier: shows the full-resolution image (turned upright) with scroll-wheel zoom + click Full view */
-const LENS = 240, natural = new Map();
-function attachMagnifier(frameEl) {
-  if (mag === 'off') return;
-  const img = frameEl.querySelector('img'), stage = frameEl.querySelector('.frame-stage') || frameEl, url = frameEl.dataset.full;
-  const lens = document.createElement('div'); lens.className = 'lens'; lens.hidden = true;
+/* embedded hands-free magnifier: corner loupe stays visible without holding mouse, scroll-wheel zooms, click pins spot */
+const LENS = 118, CAL_LENS = 102, natural = new Map();
+const leafPinState = {
+  left: {rx: 0.5, ry: 0.35, pinned: false, off: false},
+  right: {rx: 0.5, ry: 0.35, pinned: false, off: false},
+  insert: {rx: 0.5, ry: 0.35, pinned: false, off: false},
+};
+const calPinState = {
+  left: {rx: 0.5, ry: 0.35, pinned: false, off: false},
+  right: {rx: 0.5, ry: 0.35, pinned: false, off: false},
+  insert: {rx: 0.5, ry: 0.35, pinned: false, off: false},
+};
+function normDeg(deg) { return ((Math.round((Number(deg) || 0) / 90) * 90) % 360 + 360) % 360; }
+function screenToNatCoords(sx, sy, deg) {
+  const d = normDeg(deg);
+  if (d === 90) return [sy, 1 - sx];
+  if (d === 180) return [1 - sx, 1 - sy];
+  if (d === 270) return [1 - sy, sx];
+  return [sx, sy];
+}
+function natToScreenCoords(rx, ry, deg) {
+  const d = normDeg(deg);
+  if (d === 90) return [1 - ry, rx];
+  if (d === 180) return [1 - rx, 1 - ry];
+  if (d === 270) return [ry, 1 - rx];
+  return [rx, ry];
+}
+function mountEmbeddedMagnifier({stage, hitEl, img, state, initialZoom, onZoomChange, getSource, calMode = false, allowHide = true}) {
+  const size = calMode ? CAL_LENS : LENS;
+  const loupe = document.createElement('div');
+  loupe.className = `pin-loupe${calMode ? ' cal' : ''}`;
+  loupe.hidden = true;
+  const loupeImg = document.createElement('div');
+  loupeImg.className = 'pin-loupe-img';
+  const cross = document.createElement('span');
+  cross.className = 'pin-loupe-cross';
   const lmsg = document.createElement('span');
-  const zbadge = document.createElement('span'); zbadge.className = 'lens-z';
-  lens.append(lmsg, zbadge);
-  stage.appendChild(lens);
-  let zoom = +mag || 0.1, lastEv = null;
-  const draw = e => {
-    lastEv = e;
-    const r = stage.getBoundingClientRect(), m = imageMetrics(img);
-    if (!m) return;
-    const x = e.clientX - r.left, y = e.clientY - r.top;
-    const rx = (e.clientX - m.ox) / m.dw, ry = (e.clientY - m.oy) / m.dh;
-    if (rx < 0 || rx > 1 || ry < 0 || ry > 1) { lens.hidden = true; return; }
-    fetchFull();
-    lens.hidden = false; lens.style.left = (x - LENS / 2) + 'px'; lens.style.top = (y - LENS / 2) + 'px';
-    zbadge.textContent = Math.round(zoom * 100) + '%';
-    const nat = natural.get(url);
-    if (!nat) { lens.style.backgroundImage = 'none'; lmsg.textContent = 'Loading full resolution…'; lmsg.hidden = false; return; }
-    lmsg.hidden = true;
-    const bw = nat.w * zoom, bh = nat.h * zoom;
-    lens.style.backgroundImage = `url("${url}")`;
-    lens.style.backgroundSize = `${bw}px ${bh}px`;
-    lens.style.backgroundPosition = `${LENS / 2 - rx * bw}px ${LENS / 2 - ry * bh}px`;
+  lmsg.className = 'pin-loupe-msg';
+  lmsg.hidden = true;
+  const zbadge = document.createElement('button');
+  zbadge.type = 'button';
+  zbadge.className = 'pin-loupe-z';
+  zbadge.title = 'Click to pin/unpin inspection point · Scroll wheel over preview or loupe to zoom';
+  loupe.append(loupeImg, cross, lmsg, zbadge);
+  let offBtn = null, restoreBtn = null;
+  if (allowHide) {
+    offBtn = document.createElement('button');
+    offBtn.type = 'button';
+    offBtn.className = 'pin-loupe-off';
+    offBtn.textContent = '×';
+    offBtn.title = 'Minimize embedded magnifier';
+    loupe.append(offBtn);
+    restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'pin-loupe-restore';
+    restoreBtn.textContent = '🔍';
+    restoreBtn.title = 'Show embedded scroll-zoom magnifier';
+    restoreBtn.hidden = true;
+    stage.append(restoreBtn);
+  }
+  const dot = document.createElement('span');
+  dot.className = 'pin-loupe-dot';
+  dot.hidden = true;
+  stage.append(dot, loupe);
+
+  let zoom = initialZoom || 0.25;
+  const getBox = src => {
+    if (!src) return null;
+    if (src.boxMode === 'tight') {
+      const ir = img.getBoundingClientRect();
+      if (!ir.width || !ir.height) return null;
+      return {ox: ir.left, oy: ir.top, dw: ir.width, dh: ir.height};
+    }
+    const m = imageMetrics(img);
+    return m ? {ox: m.ox, oy: m.oy, dw: m.dw, dh: m.dh} : null;
   };
-  const fetchFull = () => {
-    if (natural.has(url)) return;
+  const fetchFull = url => {
+    if (!url || natural.has(url)) return;
     natural.set(url, null);
     const pre = new Image();
-    pre.onload = () => { natural.set(url, {w: pre.naturalWidth, h: pre.naturalHeight}); if (lastEv && !lens.hidden) draw(lastEv); };
+    pre.onload = () => {
+      natural.set(url, {w: pre.naturalWidth, h: pre.naturalHeight});
+      refresh();
+    };
     pre.onerror = () => natural.delete(url);
     pre.src = url;
   };
-  frameEl.addEventListener('pointerenter', fetchFull);
-  frameEl.addEventListener('pointerleave', () => { lens.hidden = true; lastEv = null; });
-  frameEl.addEventListener('pointermove', draw);
-  frameEl.addEventListener('wheel', e => {
+  const refresh = () => {
+    const src = getSource();
+    if (!src || !src.url) {
+      loupe.hidden = true; dot.hidden = true;
+      if (restoreBtn) restoreBtn.hidden = true;
+      return;
+    }
+    if (state.off) {
+      loupe.hidden = true; dot.hidden = true;
+      if (restoreBtn) restoreBtn.hidden = false;
+      return;
+    }
+    if (restoreBtn) restoreBtn.hidden = true;
+    const box = getBox(src);
+    const sr = stage.getBoundingClientRect();
+    const rx = Math.max(0.02, Math.min(0.98, state.rx ?? 0.5));
+    const ry = Math.max(0.02, Math.min(0.98, state.ry ?? 0.35));
+    const deg = normDeg(src.deg || 0);
+    if (box && sr.width && sr.height) {
+      const [sx, sy] = natToScreenCoords(rx, ry, deg);
+      dot.style.left = `${(box.ox - sr.left) + sx * box.dw}px`;
+      dot.style.top = `${(box.oy - sr.top) + sy * box.dh}px`;
+      dot.hidden = false;
+    } else {
+      dot.hidden = true;
+    }
+    loupe.hidden = false;
+    zbadge.textContent = `${state.pinned ? '📌 ' : ''}${Math.round(zoom * 100)}%`;
+    zbadge.classList.toggle('pinned', !!state.pinned);
+
+    let nat = src.url.startsWith('data:') && img.naturalWidth
+      ? {w: img.naturalWidth, h: img.naturalHeight}
+      : natural.get(src.url);
+    if (!nat) {
+      fetchFull(src.url);
+      loupeImg.style.backgroundImage = 'none';
+      lmsg.textContent = 'Loading…';
+      lmsg.hidden = false;
+      return;
+    }
+    lmsg.hidden = true;
+    const bw = nat.w * zoom, bh = nat.h * zoom;
+    loupeImg.style.transform = deg ? `rotate(${deg}deg)` : '';
+    loupeImg.style.backgroundImage = `url("${src.url}")`;
+    loupeImg.style.backgroundSize = `${bw}px ${bh}px`;
+    loupeImg.style.backgroundPosition = `${size / 2 - rx * bw}px ${size / 2 - ry * bh}px`;
+  };
+
+  const aimAtPointer = (e, pinIt = false) => {
+    const src = getSource();
+    if (!src || state.off) return false;
+    const box = getBox(src);
+    if (!box) return false;
+    const sx = (e.clientX - box.ox) / box.dw, sy = (e.clientY - box.oy) / box.dh;
+    if (sx < 0 || sx > 1 || sy < 0 || sy > 1) return false;
+    const [rx, ry] = screenToNatCoords(sx, sy, src.deg || 0);
+    state.rx = Math.max(0.02, Math.min(0.98, rx));
+    state.ry = Math.max(0.02, Math.min(0.98, ry));
+    if (pinIt) state.pinned = true;
+    refresh();
+    return true;
+  };
+  const onWheel = e => {
+    const src = getSource();
+    if (!src || state.off) return;
     e.preventDefault();
-    zoom = Math.min(8, Math.max(0.05, zoom * (e.deltaY < 0 ? 1.25 : 0.8)));
-    draw(e);
-  }, {passive: false});
+    e.stopPropagation();
+    zoom = Math.min(4, Math.max(0.1, zoom * (e.deltaY < 0 ? 1.25 : 0.8)));
+    if (onZoomChange) onZoomChange(zoom);
+    refresh();
+  };
+
+  zbadge.onclick = e => {
+    e.stopPropagation();
+    state.pinned = !state.pinned;
+    refresh();
+  };
+  if (offBtn) offBtn.onclick = e => {
+    e.stopPropagation();
+    state.off = true;
+    refresh();
+  };
+  if (restoreBtn) restoreBtn.onclick = e => {
+    e.stopPropagation();
+    state.off = false;
+    refresh();
+  };
+  loupe.addEventListener('wheel', onWheel, {passive: false});
+  hitEl.addEventListener('wheel', onWheel, {passive: false});
+  hitEl.addEventListener('pointermove', e => {
+    if (state.pinned || e.target.closest('.pin-loupe,.crop-overlay,.measure-overlay,.laser-line,button')) return;
+    aimAtPointer(e, false);
+  });
+  hitEl.addEventListener('click', e => {
+    if (e.target.closest('.pin-loupe,.pin-loupe-restore,.crop-overlay,.measure-overlay,.laser-line,button')) return;
+    aimAtPointer(e, true);
+  });
+  img.addEventListener('load', refresh);
+  img.addEventListener('transitionend', refresh);
+  requestAnimationFrame(refresh);
+  return {refresh, setZoom: z => { zoom = z; refresh(); }};
+}
+
+function attachMagnifier(frameEl) {
+  if (mag === 'off') return;
+  const img = frameEl.querySelector('img'), stage = frameEl.querySelector('.frame-stage') || frameEl, url = frameEl.dataset.full;
+  const side = frameEl.dataset.side || 'left';
+  const st = leafPinState[side] || (leafPinState[side] = {rx: 0.5, ry: 0.35, pinned: false, off: false});
+  st.off = false;
+  mountEmbeddedMagnifier({
+    stage, hitEl: frameEl, img, state: st,
+    initialZoom: +mag || 0.25, allowHide: false,
+    onZoomChange: z => {
+      const rounded = String(Math.round(z * 100) / 100);
+      mag = rounded;
+      localStorage.mag = rounded;
+      $$('[data-mag]').forEach(b => b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.mag - z) < 0.015)));
+    },
+    getSource: () => url ? {url, deg: 0, boxMode: 'contain'} : null,
+  });
 }
 
 let fvEl = null;
@@ -4651,7 +4853,7 @@ document.addEventListener('keydown', e => {
     const order = ['capture', 'pages', 'details', 'output'], i = order.indexOf(tab);
     const next = order[(i + (key === ']' ? 1 : order.length - 1)) % order.length];
     location.hash = `#/book/${encodeURIComponent(item.identifier)}/${next}`;
-  } else if (key === 'z' || key === 'Z') { const next = {'0.1':'0.25', '0.25':'0.5', '0.5':'1', '1':'2', '2':'off', off:'0.1'}[mag] || '0.1'; mag = next; localStorage.mag = mag; render(); }
+  } else if (key === 'z' || key === 'Z') { const next = {'0.1':'0.25', '0.25':'0.5', '0.5':'1', '1':'2', '2':'off', off:'0.25'}[mag] || '0.25'; mag = next; localStorage.mag = mag; render(); }
   else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key) && tab !== 'details') {
     const n = item.leaves.length; if (!n) return; e.preventDefault();
     const d = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
