@@ -468,6 +468,7 @@ tr.inactive td{color:#9a9a98}
   </nav>
   <span class="spacer"></span>
   <a class="cams" id="cams" href="#/station/cameras" title="Camera status" aria-live="polite"></a>
+  <button type="button" class="sm" id="reconnectUsbBtn" hidden style="margin-left:6px" title="Release USB locks &amp; re-attach moved camera ports by serial">Reconnect USB</button>
   <button type="button" class="calib-pill" id="rigCalibBtn" title="Calibrate rig orientation, scale &amp; camera settings for Book or Folio mode" hidden style="margin-left:8px"></button>
   <a class="calib-pill" id="pkgJobsBtn" hidden style="margin-left:6px;text-decoration:none"></a>
   <a class="portal-ind" id="portalind" href="#/station/portal" hidden></a>
@@ -615,18 +616,35 @@ const camDotClass = c => isCamConnected(c) ? 'ok' : isCamSim(c) ? 'sim' : '';
 function renderCams(status) {
   if (status) cfg.cameras = status;
   const roles = activeRoles((cfg && cfg.scan_mode) || 'book_folio');
-  $('#cams').innerHTML = cfg.cameras.filter(c => roles.includes(c.role)).map(c => {
+  const activeCams = cfg.cameras.filter(c => roles.includes(c.role));
+  $('#cams').innerHTML = activeCams.map(c => {
     const label = c.role === 'insert' && cfg.scan_mode === 'folio' ? 'Folio' : (SIDE[c.role] || c.role);
     const simTag = isCamSim(c) ? ' (sim)' : '';
     const title = isCamSim(c)
       ? `${label}: Simulated camera — no physical camera connected`
-      : `${c.model || label} ${c.port || ''} ${c.detail || (isCamConnected(c) ? 'Connected' : 'Not connected')}`.trim();
+      : `${c.model || label} ${c.port || ''}${c.serial ? ` (SN ${c.serial})` : ''} — ${c.detail || (isCamConnected(c) ? 'Connected' : 'Not connected')}`.trim();
     return `<span class="cam" title="${esc(title)}"><i class="dot ${camDotClass(c)}"></i>${esc(label)}${simTag}</span>`;
   }).join('');
+  const rbtn = $('#reconnectUsbBtn');
+  if (rbtn) {
+    const missingUsb = me && activeCams.some(c => !isCamSim(c) && !isCamConnected(c) && String(c.port || '').startsWith('usb:'));
+    rbtn.hidden = !missingUsb;
+  }
   renderCalibBtn();
   renderPortal();
   renderPkgJobs();
 }
+if ($('#reconnectUsbBtn')) $('#reconnectUsbBtn').onclick = async () => {
+  const btn = $('#reconnectUsbBtn'); btn.disabled = true;
+  try {
+    const res = await api('POST', '/api/cameras/reconnect');
+    renderCams(res.cameras);
+    const reb = Object.entries(res.rebound || {}).map(([r, info]) => `${SIDE[r] || r}: ${info.old} → ${info.new}`);
+    const okN = (res.cameras || []).filter(c => isCamConnected(c)).length;
+    say(reb.length ? `Re-attached USB camera(s): ${reb.join(', ')}` : (okN ? 'USB lock released; cameras ready.' : 'USB lock released, but physical cameras are still unreachable — check power/cable.'));
+  } catch (err) { say(err.message, true); }
+  btn.disabled = false;
+};
 let pkgJobTimer = null, knownRunningPkg = new Set();
 function pkgBadgeData() {
   const pj = (cfg && cfg.package_jobs) || {};
@@ -3862,18 +3880,18 @@ async function openScaleCalib(leafNum, opts = {}) {
           return `<button type="button" class="sm ${already ? 'primary' : ''}" data-scassign="${i}" data-scrole="${r}">${already ? `✓ ${esc(lbl)}` : `Assign ${esc(lbl)}`}</button>`;
         }).join(' ');
         return `<li style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span><b>${esc(c.model)}</b> <span class="muted num">${esc(c.backend)} · ${esc(c.port)}</span></span>
+          <span><b>${esc(c.model)}</b> <span class="muted num">${esc(c.backend)} · ${esc(c.port)}${c.serial ? ` · SN ${esc(c.serial)}` : ''}</span></span>
           <span style="display:flex;gap:4px;flex-wrap:wrap">${btns}</span>
         </li>`;
       }).join('')}</ul>`;
       $$('[data-scassign]', box).forEach(btn => btn.onclick = async () => {
         const cam = detectedCams[+btn.dataset.scassign], role = btn.dataset.scrole;
         btn.disabled = true;
-        const patch = {[role]: {backend: cam.backend, port: cam.port, ptp_ip: !!cam.ptp_ip}};
+        const patch = {[role]: {backend: cam.backend, port: cam.port, ptp_ip: !!cam.ptp_ip, serial: cam.serial || '', model: cam.model || ''}};
         ['left', 'right', 'insert'].forEach(other => {
           if (other !== role) {
             const cur = camInfoFor(other);
-            if (!isCamSim(cur) && cur.port === cam.port) patch[other] = {backend: 'simulated', port: null, ptp_ip: false};
+            if (!isCamSim(cur) && cur.port === cam.port) patch[other] = {backend: 'simulated', port: null, ptp_ip: false, serial: '', model: ''};
           }
         });
         await applyCamAssignments(patch, [role], `${cam.model} assigned to ${role === 'insert' && activeMode === 'folio' ? 'Folio' : role} camera (${cam.port}).`);
@@ -3911,17 +3929,17 @@ async function openScaleCalib(leafNum, opts = {}) {
         if (!avail.length) return;
         const patch = {};
         if (activeMode === 'folio') {
-          patch.insert = {backend: avail[0].backend, port: avail[0].port, ptp_ip: !!avail[0].ptp_ip};
+          patch.insert = {backend: avail[0].backend, port: avail[0].port, ptp_ip: !!avail[0].ptp_ip, serial: avail[0].serial || '', model: avail[0].model || ''};
           ['left', 'right'].forEach(other => {
             const cur = camInfoFor(other);
-            if (!isCamSim(cur) && cur.port === avail[0].port) patch[other] = {backend: 'simulated', port: null, ptp_ip: false};
+            if (!isCamSim(cur) && cur.port === avail[0].port) patch[other] = {backend: 'simulated', port: null, ptp_ip: false, serial: '', model: ''};
           });
         } else {
-          patch.left = {backend: avail[0].backend, port: avail[0].port, ptp_ip: !!avail[0].ptp_ip};
-          patch.right = avail[1] ? {backend: avail[1].backend, port: avail[1].port, ptp_ip: !!avail[1].ptp_ip} : {backend: 'simulated', port: null, ptp_ip: false};
+          patch.left = {backend: avail[0].backend, port: avail[0].port, ptp_ip: !!avail[0].ptp_ip, serial: avail[0].serial || '', model: avail[0].model || ''};
+          patch.right = avail[1] ? {backend: avail[1].backend, port: avail[1].port, ptp_ip: !!avail[1].ptp_ip, serial: avail[1].serial || '', model: avail[1].model || ''} : {backend: 'simulated', port: null, ptp_ip: false, serial: '', model: ''};
           patch.insert = (activeMode === 'book_folio' && avail[2])
-            ? {backend: avail[2].backend, port: avail[2].port, ptp_ip: !!avail[2].ptp_ip}
-            : {backend: 'simulated', port: null, ptp_ip: false};
+            ? {backend: avail[2].backend, port: avail[2].port, ptp_ip: !!avail[2].ptp_ip, serial: avail[2].serial || '', model: avail[2].model || ''}
+            : {backend: 'simulated', port: null, ptp_ip: false, serial: '', model: ''};
         }
         const shoot = Object.entries(patch).filter(([, v]) => v.backend !== 'simulated').map(([r]) => r);
         await applyCamAssignments(patch, shoot, `Auto-assigned ${shoot.length} unique camera${shoot.length === 1 ? '' : 's'} for ${activeMode === 'folio' ? 'Folio' : activeMode === 'book_folio' ? 'Book + Folio' : 'Book'} mode.`);
@@ -4684,7 +4702,7 @@ function camCard(role, status) {
     <header><h3>${SIDE[role]}</h3><span class="status"><i class="dot ${camDotClass(s)}"></i>${esc(isCamSim(s) ? 'Simulated (not connected)' : isCamConnected(s) ? (s.model || 'Ready') : (s.detail || 'Not connected'))}</span></header>
     <p class="small" style="margin:0">${ROLE_HINT[role]}</p>
     <label class="f">Connection<select data-cam="backend">${options(cfg.camera_backends, c.backend, b => BACKEND[b])}</select></label>
-    <label class="f" ${needsPort ? '' : 'hidden'}>Port or address<input data-cam="port" value="${esc(c.port || '')}" placeholder="${esc(PORT_HINT[c.backend] || '')}" list="found-ports"></label>
+    <label class="f" ${needsPort ? '' : 'hidden'}>Port or address<input data-cam="port" value="${esc(c.port || '')}" placeholder="${esc(PORT_HINT[c.backend] || '')}" list="found-ports">${(c.serial || c.model) ? `<span class="hint">Bound hardware: ${esc([c.model, c.serial ? `SN ${c.serial}` : ''].filter(Boolean).join(' · '))} (auto-follows USB port changes)</span>` : ''}</label>
     <div class="small" data-cam="mobilebox" ${c.backend === 'mobile' ? '' : 'hidden'} style="background:var(--soft);padding:8px 10px;border-radius:8px;display:grid;gap:6px">
       <span>Open on phone: <a data-cam="mobilelink" href="${esc(mUrl)}" target="_blank" rel="noopener">Camera page (${esc(c.port || role)})</a></span>
       <button type="button" class="sm" data-copymob="${role}" style="justify-self:start">Copy phone link</button>
@@ -4734,7 +4752,7 @@ function renderStation(res) {
         <div class="camcards">${cfg.roles.map(r => camCard(r, res.cameras)).join('')}</div>
         <div class="found" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" id="detect">Detect cameras<kbd>D</kbd></button>
-          <button type="button" id="relusb">Release USB claim (Mac)</button>
+          <button type="button" id="relusb" title="Release host USB locks and auto-reattach moved camera ports by serial">Release &amp; reconnect USB</button>
           <button type="button" id="checkParity">Check config parity</button>
           <button type="button" id="syncCamCfg" title="Copy Left camera settings (ISO, shutter, aperture, white balance, format) to Right &amp; Insert">Match cameras to Left</button>
           <button type="button" id="optimizeCams" title="Optimize ISO, aperture (~f/8), white balance, shutter, and JPEG format on connected DSLR/PTP cameras for archival scanning">Optimize for books</button>
@@ -5014,9 +5032,15 @@ function readStation() {
 }
 function readCam(role) {
   const card = $(`.camcard[data-role="${role}"]`), v = k => card.querySelector(`[data-cam="${k}"]`);
-  const backend = v('backend').value, user = v('user').value.trim(), pass = v('pass').value;
-  return {backend, port: backend === 'simulated' ? null : (v('port').value.trim() || null), rotation: +v('rotation').value,
+  const backend = v('backend').value, portVal = backend === 'simulated' ? null : (v('port').value.trim() || null);
+  const user = v('user').value.trim(), pass = v('pass').value;
+  const detHit = (detected || []).find(d => d.port === portVal);
+  const prev = (st && st.cameras && st.cameras[role]) || {};
+  const serial = backend === 'simulated' ? '' : (detHit ? (detHit.serial || '') : (portVal === prev.port ? (prev.serial || '') : ''));
+  const model = backend === 'simulated' ? '' : (detHit ? (detHit.model || '') : (portVal === prev.port ? (prev.model || '') : ''));
+  return {backend, port: portVal, rotation: +v('rotation').value,
     ptp_ip: backend === 'ptp' && v('ptp_ip').checked, http_auth: backend === 'http' && user ? [user, pass] : null,
+    serial, model,
     sensor_width_mm: +(v('sensor_width_mm')?.value || 22.3),
     focal_length_mm: +(v('focal_length_mm')?.value || 50),
     working_distance_mm: +(v('working_distance_mm')?.value || 700)};
@@ -5159,9 +5183,17 @@ function bindStation() {
     b.disabled = false;
   });
   if ($('#relusb')) $('#relusb').onclick = async () => {
-    $('#detectmsg').textContent = 'Releasing macOS USB claim…';
-    try { const res = await api('POST', '/api/station/release-usb'); renderCams(res.cameras); $('#detectmsg').textContent = 'USB claim released. Try Test shot now.'; loadDiagnostics(); }
-    catch (err) { $('#detectmsg').textContent = err.message; }
+    $('#detectmsg').textContent = 'Releasing USB locks & matching cameras…';
+    try {
+      const res = await api('POST', '/api/station/release-usb');
+      renderCams(res.cameras);
+      const reb = Object.entries(res.rebound || {}).map(([r, info]) => `${SIDE[r] || r}: ${info.old} → ${info.new}`);
+      $('#detectmsg').textContent = reb.length
+        ? `USB re-attached: ${reb.join(', ')}. Refreshing view…`
+        : 'USB locks released. Try Test shot or Detect cameras now.';
+      if (reb.length) showStation('cameras');
+      else loadDiagnostics();
+    } catch (err) { $('#detectmsg').textContent = err.message; }
   };
   const showParity = p => {
     const box = $('#parityBox'); if (!box || !p) return;
@@ -5229,7 +5261,7 @@ function bindStation() {
       $('#found-ports').innerHTML = detected.map(c => `<option value="${esc(c.port)}">${esc(c.model)}</option>`).join('');
       $('#foundlist').innerHTML = detected.map((c, i) => c.unsupported
         ? `<li>${esc(c.model)} <span class="muted num">${esc(c.port)}</span> — <span class="small">${esc(c.note)}</span></li>`
-        : `<li>${esc(c.model)} <span class="muted num">${esc(c.port)}</span> ${cfg.roles.map(r => `<button type="button" class="link" data-use="${i}" data-role="${r}">use as ${r}</button>`).join(' · ')}</li>`).join('');
+        : `<li>${esc(c.model)} <span class="muted num">${esc(c.port)}${c.serial ? ` · SN ${esc(c.serial)}` : ''}</span> ${cfg.roles.map(r => `<button type="button" class="link" data-use="${i}" data-role="${r}">use as ${r}</button>`).join(' · ')}</li>`).join('');
       $$('[data-use]').forEach(b => b.onclick = () => {
         const c = detected[+b.dataset.use], role = b.dataset.role, card = $(`.camcard[data-role="${role}"]`);
         cfg.roles.forEach(other => {
@@ -5583,6 +5615,7 @@ function signedIn(agent) {
 function showFirstRun(station) {
   me = null; item = null; clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
   $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
+  if ($('#reconnectUsbBtn')) $('#reconnectUsbBtn').hidden = true;
   if ($('#pkgJobsBtn')) $('#pkgJobsBtn').hidden = true;
   if ($('#rigCalibBtn')) $('#rigCalibBtn').hidden = true;
   if ($('#helpBtn')) $('#helpBtn').hidden = true;
@@ -5618,6 +5651,7 @@ function showSignIn(note = '', setup = false, station = null) {
   if (setup) return showFirstRun(station);
   me = null; item = null; clearInterval(jp2Timer); clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
   $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
+  if ($('#reconnectUsbBtn')) $('#reconnectUsbBtn').hidden = true;
   if ($('#pkgJobsBtn')) $('#pkgJobsBtn').hidden = true;
   if ($('#rigCalibBtn')) $('#rigCalibBtn').hidden = true;
   if ($('#helpBtn')) $('#helpBtn').hidden = true;

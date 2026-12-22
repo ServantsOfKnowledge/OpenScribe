@@ -150,7 +150,7 @@ Bound per role (left, right, insert) on **Station → Cameras**:
 | HTTP snapshot URL | `http://camera/snapshot.jpg`, optional user and password |
 | Video device (v4l2) | `/dev/video0`; needs `opencv-python-headless` |
 
-USB ports can change when a cable is replugged; detect again after moving cables. Set cameras to
+USB device numbers (`usb:BUS,DEV`) can change after power-cycles, sleep, or replugging cables. OpenScribe stores each camera's hardware **serial number** alongside its port and automatically re-attaches moved cameras on detection, capture, or **Reconnect USB** (`POST /api/cameras/reconnect`) without losing Left/Right pairing—while `scripts/install-station.sh` installs udev power-on rules and masks Linux `gvfs-gphoto2` monitors (or converts Docker stations cleanly with `--to-native`). Set cameras to
 JPEG only. The `gphoto2` backend keeps a persistent `gphoto2 --shell` session open per USB port to skip cold-start PTP initialization between spreads, and is verified on paired Canon EOS M50m2 USB DSLRs alongside Sony A6300 baselines (`gphoto2 2.5.x` / `libgphoto2`).
 
 ## API
@@ -169,7 +169,7 @@ Every route below except `/api/auth/*` needs a signed-in agent; `/api/station*` 
 | `GET` / `POST /api/agents`, `PATCH /api/agents/{id}` | List, add and change agents (admin) |
 | `GET /api/config` | Page types, rotations, allowed `collection_sets` (plus `all_collection_sets`), scanning type default, new-book defaults, camera status |
 | `GET` / `PUT /api/station` | Station settings (PUT takes a partial update including `allowed_collection_sets`, validates, saves, rebinds cameras) |
-| `GET /api/station/cameras/detect`, `POST /api/station/release-usb` | Camera discovery (`gphoto2`, `ptp`, `v4l2`, `mobile`) and macOS USB PTP lock recovery |
+| `GET /api/station/cameras/detect`, `POST /api/station/release-usb`, `POST /api/cameras/reconnect` | Camera discovery (with hardware serials), host USB lock release, and serial-based USB port re-attachment |
 | `POST /api/cameras/prewarm` | Pre-warm persistent `gphoto2 --shell` processes ahead of Spread 0 capture |
 | `POST /api/station/cameras/test` | Rotated test shot with unsaved camera config + sharpness (`rotation`, `width`, `height`) |
 | `POST /api/cameras/{role}/preview` | Operator-accessible live calibration sample frame (`jpeg_base64`, dimensions, blur score) |

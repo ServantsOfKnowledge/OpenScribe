@@ -69,7 +69,9 @@ class Station:
         (self.root / "items").mkdir(parents=True, exist_ok=True)
         self.store = store or Store(self.root / "station.db")
         self.mobile_hub = MobileCameraHub()
-        self.rig = rig or build_rig(settings, mobile_hub=self.mobile_hub)
+        self._cam_rebind_lock = threading.Lock()
+        self._last_rebind_attempt = 0.0
+        self.rig = rig or build_rig(settings, mobile_hub=self.mobile_hub, rebind_fn=self._rebind_camera_port)
         self._custom_repub = repub is not None
         self.repub = repub or build_repub_client(settings, self.local_books_dir())
         self.collection_sets = settings.collection_sets()
@@ -117,6 +119,148 @@ class Station:
         active = roles or list(self.s.active_roles())
         return self.rig.prewarm(active)
 
+    @staticmethod
+    def _usb_port_key(port: str) -> tuple[int, int, str]:
+        m = re.match(r"^usb:(\d+),(\d+)$", (port or "").strip())
+        return (int(m.group(1)), int(m.group(2)), port) if m else (9999, 9999, port or "")
+
+    def rebind_usb_cameras(
+        self,
+        trigger_role: str | None = None,
+        failed_port: str | None = None,
+        *,
+        force: bool = False,
+    ) -> dict[str, dict]:
+        """Re-attach moved USB gphoto2/ptp cameras using saved hardware serial numbers (or model/order)."""
+        usb_roles = [
+            r for r in ROLES
+            if self.s.cameras[r].backend in ("gphoto2", "ptp")
+            and not (self.s.cameras[r].backend == "ptp" and self.s.cameras[r].ptp_ip)
+            and (self.s.cameras[r].port or "").startswith("usb:")
+        ]
+        if not usb_roles:
+            return {}
+        with self._cam_rebind_lock:
+            now = time.monotonic()
+            if not force and (now - self._last_rebind_attempt) < 4.0:
+                return {}
+            self._last_rebind_attempt = now
+            from .cameras.gphoto2_driver import detect_cameras_info
+            try:
+                detected = [
+                    d for d in detect_cameras_info(fresh=True, include_serial=True)
+                    if "iphone" not in (d.get("model") or "").lower()
+                    and "ipad" not in (d.get("model") or "").lower()
+                ]
+            except Exception:
+                return {}
+            if not detected:
+                return {}
+
+            by_port = {d["port"]: d for d in detected}
+            healthy_roles: set[str] = set()
+            dirty = False
+            rebound: dict[str, dict] = {}
+
+            for r in usb_roles:
+                cam = self.s.cameras[r]
+                det = by_port.get(cam.port or "")
+                if not det:
+                    continue
+                if cam.port == failed_port and (trigger_role is None or r == trigger_role) and force:
+                    # Port reported an I/O failure on shoot — verify serial still belongs here
+                    if cam.serial and det.get("serial") and det["serial"] != cam.serial:
+                        continue
+                if cam.serial and det.get("serial") and det["serial"] != cam.serial:
+                    continue
+                healthy_roles.add(r)
+                if det.get("serial") and not cam.serial:
+                    cam.serial = det["serial"]
+                    dirty = True
+                if det.get("model") and not cam.model:
+                    cam.model = det["model"]
+                    dirty = True
+                live_cam = self.rig.cameras.get(r)
+                if live_cam is not None:
+                    if hasattr(live_cam, "serial") and cam.serial:
+                        live_cam.serial = cam.serial
+                    if hasattr(live_cam, "model") and cam.model:
+                        live_cam.model = cam.model
+
+            taken = {self.s.cameras[r].port for r in healthy_roles if self.s.cameras[r].port}
+            free = sorted((d for d in detected if d["port"] not in taken), key=lambda d: self._usb_port_key(d["port"]))
+            missing = [r for r in usb_roles if r not in healthy_roles]
+
+            assignments: list[tuple[str, dict]] = []
+            # Pass 1: Exact hardware serial number match (keeps paired identical cameras distinct)
+            for r in list(missing):
+                want_sn = (self.s.cameras[r].serial or "").strip()
+                if not want_sn:
+                    continue
+                hit = next((d for d in free if (d.get("serial") or "").strip() == want_sn), None)
+                if hit:
+                    assignments.append((r, hit))
+                    free.remove(hit)
+                    missing.remove(r)
+
+            # Pass 2: Legacy configs without saved serial — match unique model or sorted order
+            if missing and free:
+                unserial_missing = [r for r in missing if not (self.s.cameras[r].serial or "").strip()]
+                for r in list(unserial_missing):
+                    want_model = (self.s.cameras[r].model or "").strip().lower()
+                    if want_model:
+                        same_model = [d for d in free if (d.get("model") or "").strip().lower() == want_model]
+                        if len(same_model) == 1:
+                            assignments.append((r, same_model[0]))
+                            free.remove(same_model[0])
+                            missing.remove(r)
+                # Remaining unserialed roles mapped deterministically in USB bus/dev order
+                rem_missing = sorted(
+                    [r for r in missing if not (self.s.cameras[r].serial or "").strip()],
+                    key=lambda r: self._usb_port_key(self.s.cameras[r].port or ""),
+                )
+                for r, hit in zip(rem_missing, list(free)):
+                    assignments.append((r, hit))
+                    free.remove(hit)
+
+            for r, hit in assignments:
+                cam = self.s.cameras[r]
+                old_port = cam.port or ""
+                new_port = hit["port"]
+                new_sn = hit.get("serial") or cam.serial
+                new_model = hit.get("model") or cam.model
+                cam.port = new_port
+                if new_sn:
+                    cam.serial = new_sn
+                if new_model:
+                    cam.model = new_model
+                live_cam = self.rig.cameras.get(r)
+                if live_cam is not None:
+                    if hasattr(live_cam, "port"):
+                        live_cam.port = new_port
+                    if hasattr(live_cam, "serial") and new_sn:
+                        live_cam.serial = new_sn
+                    if hasattr(live_cam, "model") and new_model:
+                        live_cam.model = new_model
+                if old_port != new_port:
+                    rebound[r] = {"old": old_port, "new": new_port, "serial": new_sn, "model": new_model}
+                    logging.getLogger("openscribe").warning(
+                        "Camera %s auto-rebound USB %s -> %s (SN %s)", r, old_port, new_port, new_sn or "n/a",
+                    )
+                dirty = True
+
+            if dirty:
+                try:
+                    self.s.save()
+                except Exception:
+                    pass
+            return rebound
+
+    def _rebind_camera_port(self, role: str, failed_port: str, force: bool = False) -> str | None:
+        self.rebind_usb_cameras(trigger_role=role, failed_port=failed_port, force=force)
+        cam = self.s.cameras.get(role)
+        return cam.port if cam and cam.port else None
+
     def resize_pool(self) -> None:
         old, self._pool = self._pool, ThreadPoolExecutor(max_workers=self.s.worker_count(), thread_name_prefix="jp2")
         old.shutdown(wait=False)
@@ -141,11 +285,22 @@ class Station:
             raise WorkflowError(str(exc), 422) from exc
         self.s.save()
         if "cameras" in data or "sim_size" in data:
+            det_map = {
+                c.get("port"): c for c in ((self.last_detected or {}).get("cameras") or [])
+                if c.get("port")
+            }
+            for role, cam in self.s.cameras.items():
+                if cam.port and cam.port in det_map:
+                    if det_map[cam.port].get("serial") and not cam.serial:
+                        cam.serial = det_map[cam.port]["serial"]
+                    if det_map[cam.port].get("model") and not cam.model:
+                        cam.model = det_map[cam.port]["model"]
+            self.s.save()
             try:
                 self.rig.close()
             except Exception:
                 pass
-            self.rig = build_rig(self.s, mobile_hub=self.mobile_hub)
+            self.rig = build_rig(self.s, mobile_hub=self.mobile_hub, rebind_fn=self._rebind_camera_port)
         if "repub_url" in data or "repub_token" in data or "local_books_dir" in data:
             self.refresh_repub_client()
         if self.s.worker_count() != old_workers:

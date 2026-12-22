@@ -14,7 +14,8 @@ from collections import deque
 from pathlib import Path
 
 from .cameras.base import CameraError
-from .cameras.gphoto2_driver import (detect_cameras as detect_usb, read_camera_config,
+from .cameras.gphoto2_driver import (detect_cameras as detect_usb, detect_cameras_info,
+                                      read_camera_config, release_host_usb,
                                       release_macos_ptp, write_camera_config)
 from .cameras.ptp_camera import detect_ptp_cameras, detect_video_cameras
 from .config import ROLES
@@ -120,15 +121,16 @@ def camera_troubleshoot_hint(backend: str, detail: str, os_name: str | None = No
 def detect_all_cameras(station, release_ptp: bool = False) -> dict:
     """Run all local camera discovery backends and cache the snapshot on ``station``."""
     if release_ptp:
-        release_macos_ptp()
+        release_host_usb()
     found, problems = [], []
     try:
-        for model, port in detect_usb(fresh=True):
+        for cam in detect_cameras_info(fresh=True, include_serial=True):
+            model, port, serial = cam.get("model", ""), cam.get("port", ""), cam.get("serial", "")
             if "iphone" in model.lower() or "ipad" in model.lower():
-                found.append({"model": model, "port": port, "backend": "gphoto2", "unsupported": True,
+                found.append({"model": model, "port": port, "serial": serial, "backend": "gphoto2", "unsupported": True,
                               "note": "Phones cannot capture via gphoto2; choose Mobile phone (browser) instead"})
             else:
-                found.append({"model": model, "port": port, "backend": "gphoto2"})
+                found.append({"model": model, "port": port, "serial": serial, "backend": "gphoto2"})
     except Exception as exc:
         problems.append(str(exc))
     found += [{"model": model, "port": port, "backend": "ptp", "ptp_ip": True}
@@ -138,6 +140,10 @@ def detect_all_cameras(station, release_ptp: bool = False) -> dict:
               for c in station.mobile_hub.connected_channels()]
     snapshot = {"cameras": found, "problems": problems, "checked_at": time.time()}
     station.last_detected = snapshot
+    try:
+        station.rebind_usb_cameras(force=True)
+    except Exception:
+        pass
     return snapshot
 
 

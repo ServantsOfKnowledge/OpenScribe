@@ -66,6 +66,8 @@ class CameraConfig:
     sensor_width_mm: float = 22.3       # physical sensor width in mm (used to measure artifact scale)
     focal_length_mm: float = 50.0       # lens focal length in mm
     working_distance_mm: float = 700.0  # lens-to-book-plane working distance in mm
+    serial: str = ""                    # hardware serial number (survives USB BUS,DEV number changes)
+    model: str = ""                     # detected camera model label
 
     @classmethod
     def from_dict(cls, data: dict, role: str = "") -> "CameraConfig":
@@ -74,6 +76,9 @@ class CameraConfig:
         for num in ("sensor_width_mm", "focal_length_mm", "working_distance_mm"):
             if num in raw and raw[num] is not None:
                 raw[num] = float(raw[num])
+        for txt in ("serial", "model"):
+            if txt in raw:
+                raw[txt] = str(raw[txt] or "").strip()
         cfg = cls(**raw)
         if "rotation" not in data and role:
             cfg.rotation = DEFAULT_ROTATION[role]
@@ -280,7 +285,13 @@ class Settings:
                     for role, cfg in value.items():
                         if role not in ROLES:
                             raise SettingsError(f"Unknown camera role: {role}")
-                        merged[role] = CameraConfig.from_dict({**asdict(self.cameras[role]), **cfg}, role)
+                        prev_cam = asdict(self.cameras[role])
+                        if (cfg.get("backend") == "simulated") or (
+                            cfg.get("port") and cfg.get("port") != prev_cam.get("port") and "serial" not in cfg
+                        ):
+                            prev_cam["serial"] = ""
+                            prev_cam["model"] = ""
+                        merged[role] = CameraConfig.from_dict({**prev_cam, **cfg}, role)
                     value = merged
                 elif key == "book_defaults":
                     value = {**self.book_defaults, **value}

@@ -22,6 +22,23 @@ from pathlib import Path
 from .base import Camera, CameraError, Shot
 
 
+def release_linux_gvfs() -> bool:
+    """On Linux desktops, gvfs-gphoto2 monitors can grab USB DSLRs and cause Error -53."""
+    if not sys.platform.startswith("linux"):
+        return False
+    killed = False
+    for proc in ("gvfs-gphoto2-volume-monitor", "gvfsd-gphoto2", "gvfs-mtp-volume-monitor"):
+        try:
+            res = subprocess.run(["pkill", "-9", "-f", proc], capture_output=True)
+            if res.returncode == 0:
+                killed = True
+        except FileNotFoundError:
+            break
+    if killed:
+        time.sleep(0.08)
+    return killed
+
+
 def release_macos_ptp() -> None:
     """On macOS, launchd spawns ptpcamerad / mscamerad-xpc which claim USB PTP devices (-53)."""
     if sys.platform != "darwin":
@@ -35,6 +52,12 @@ def release_macos_ptp() -> None:
         time.sleep(0.06)
         for proc in ("ptpcamerad", "mscamerad-xpc"):
             subprocess.run(["pkill", "-9", "-x", proc], capture_output=True)
+
+
+def release_host_usb() -> None:
+    """Clear OS desktop daemons (macOS ptpcamerad or Linux gvfs-gphoto2) holding USB cameras."""
+    release_macos_ptp()
+    release_linux_gvfs()
 
 
 _SUMMARY_KEYS = ("cameramodel", "manufacturer", "serialnumber", "deviceversion", "batterylevel")
@@ -440,17 +463,54 @@ def write_camera_config(port: str, path: str, value: str, ptp_ip: bool = False) 
     _run_gphoto2(["--port", _port_arg(port, ptp_ip), "--set-config", f"{path}={value}"], ptp_ip=ptp_ip, timeout=20)
 
 
+_USB_ERR_HINTS = (
+    "could not find the requested device",
+    "unknown port",
+    "ptp i/o error",
+    "io-library",
+    "could not claim the usb device",
+    "error (-53",
+    "error (-52",
+    "error (-6",
+)
+
+
+def _is_usb_reconnect_error(text: str) -> bool:
+    low = (text or "").lower()
+    return any(h in low for h in _USB_ERR_HINTS)
+
+
+def read_camera_serial(port: str, ptp_ip: bool = False, timeout: float = 8.0) -> str:
+    """Query hardware serial number for a camera so role bindings survive USB number shifts."""
+    if not port or ptp_ip or not str(port).startswith("usb:"):
+        return ""
+    parg = _port_arg(port, False)
+    for key in ("/main/status/serialnumber", "/main/status/eosserialnumber"):
+        try:
+            run = _run_gphoto2(["--port", parg, "--get-config", key], ptp_ip=False, timeout=int(timeout))
+            for line in run.stdout.splitlines():
+                if line.startswith("Current:"):
+                    val = line.split(":", 1)[1].strip()
+                    if val and val.lower() not in ("unknown", "none", "(null)"):
+                        return val
+        except CameraError:
+            continue
+    return ""
+
+
 _DETECT_CACHE: tuple[float, list] = (0.0, [])
+_DETECT_INFO_CACHE: tuple[float, list[dict]] = (0.0, [])
 _DETECT_TTL = 5.0  # seconds; status checks for three cameras share one auto-detect
 
 
 def detect_cameras(fresh: bool = False) -> list[tuple[str, str]]:
     """Return [(model, port)] from `gphoto2 --auto-detect`."""
-    global _DETECT_CACHE
+    global _DETECT_CACHE, _DETECT_INFO_CACHE
     if not fresh and time.monotonic() - _DETECT_CACHE[0] < _DETECT_TTL:
         return _DETECT_CACHE[1]
     if fresh:
         release_shell_sessions()
+        release_host_usb()
     try:
         out = subprocess.run(["gphoto2", "--auto-detect"], capture_output=True, text=True, timeout=15)
     except FileNotFoundError as exc:
@@ -463,30 +523,78 @@ def detect_cameras(fresh: bool = False) -> list[tuple[str, str]]:
         if m:
             found.append((m.group(1).strip(), m.group(2)))
     _DETECT_CACHE = (time.monotonic(), found)
+    _DETECT_INFO_CACHE = (0.0, [])
     return found
 
 
+def detect_cameras_info(fresh: bool = False, include_serial: bool = True) -> list[dict]:
+    """Return [{"model": ..., "port": ..., "serial": ...}] for connected USB cameras."""
+    global _DETECT_INFO_CACHE
+    if not fresh and _DETECT_INFO_CACHE[1] and (time.monotonic() - _DETECT_INFO_CACHE[0] < _DETECT_TTL):
+        return _DETECT_INFO_CACHE[1]
+    pairs = detect_cameras(fresh=fresh)
+    if not pairs:
+        _DETECT_INFO_CACHE = (time.monotonic(), [])
+        return []
+    serials: dict[str, str] = {}
+    if include_serial:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(4, len(pairs))) as pool:
+            futs = {port: pool.submit(read_camera_serial, port) for model, port in pairs
+                    if "iphone" not in model.lower() and "ipad" not in model.lower()}
+            for port, fut in futs.items():
+                try:
+                    serials[port] = fut.result() or ""
+                except Exception:
+                    serials[port] = ""
+    info = [{"model": model, "port": port, "serial": serials.get(port, "")} for model, port in pairs]
+    _DETECT_INFO_CACHE = (time.monotonic(), info)
+    return info
+
+
 class Gphoto2Camera(Camera):
-    def __init__(self, role: str, port: str):
+    def __init__(self, role: str, port: str, *, serial: str = "", model: str = "", rebind_fn=None):
         super().__init__(role)
         self.port = port
+        self.serial = serial
+        self.model = model
+        self._rebind_fn = rebind_fn
 
     def status(self) -> dict:
         try:
             ports = {p: model for model, p in detect_cameras()}
         except CameraError as exc:
-            return {"role": self.role, "model": "", "port": self.port, "ok": False, "detail": str(exc)}
+            return {"role": self.role, "model": self.model, "port": self.port, "serial": self.serial, "ok": False, "detail": str(exc)}
         ok = self.port in ports
+        if not ok and self._rebind_fn is not None:
+            new_port = self._rebind_fn(self.role, self.port)
+            if new_port:
+                self.port = new_port
+                try:
+                    ports = {p: model for model, p in detect_cameras()}
+                except CameraError:
+                    ports = {}
+                ok = self.port in ports
         return {
             "role": self.role,
-            "model": ports.get(self.port, ""),
+            "model": ports.get(self.port, "") or self.model,
             "port": self.port,
+            "serial": self.serial,
             "ok": ok,
             "detail": "" if ok else f"No camera on {self.port}",
         }
 
     def capture(self, scene: str | None = None) -> Shot:
-        return capture_via_gphoto2(self.port, self.role, ptp_ip=False, timeout=30)
+        try:
+            return capture_via_gphoto2(self.port, self.role, ptp_ip=False, timeout=30)
+        except CameraError as exc:
+            if self._rebind_fn is not None and _is_usb_reconnect_error(str(exc)):
+                prev_port = self.port
+                new_port = self._rebind_fn(self.role, prev_port, force=True)
+                if new_port and new_port != prev_port:
+                    self.port = new_port
+                    return capture_via_gphoto2(self.port, self.role, ptp_ip=False, timeout=30)
+            raise
 
     def close(self) -> None:
         release_shell_sessions(_port_arg(self.port, False))
@@ -494,4 +602,13 @@ class Gphoto2Camera(Camera):
     def prewarm(self) -> bool:
         if os.environ.get("OPENSCRIBE_GPHOTO2_PERSISTENT", "1") == "0":
             return False
+        if self._rebind_fn is not None:
+            try:
+                ports = {p for _, p in detect_cameras()}
+                if self.port not in ports:
+                    new_port = self._rebind_fn(self.role, self.port)
+                    if new_port:
+                        self.port = new_port
+            except Exception:
+                pass
         return _get_shell_session(_port_arg(self.port, False), ptp_ip=False).prewarm(claim_usb=(sys.platform == "darwin"))

@@ -19,7 +19,10 @@ Archival book capture station — developed by [Servants of Knowledge (servantso
 # Install desktop launcher + system tray applet (HTTPS camera status & quick launch):
 python3 -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:8443
 
-# Enable Docker host auto-updater watcher (processes Portal & UI "Update now" triggers safely):
+# Convert an existing Docker station to a native Python + systemd install (preserves data/, books, Portal & config):
+sudo ./scripts/install-station.sh --to-native
+
+# Enable host auto-updater watcher (processes Portal & UI "Update now" triggers for Docker or systemd):
 ./scripts/update-station.sh --install-cron
 
 # Or pull & update manually (or check CLI release status):
@@ -40,7 +43,7 @@ pytest                        # 102 passing automated tests (after: pip install 
 ## Docker Bottlenecks & Notes
 
 - **macOS Docker USB Limit:** Docker Desktop for macOS runs inside a Linux VM that cannot pass USB DSLRs (`gphoto2`) into containers. Use `./scripts/install-station.sh --mode native` (or `python -m openscribe app`) for USB DSLRs on macOS, or `--mode docker` for Mobile Phone LAN Cameras (`https://<ip>:8443/camera`) and Simulator testing.
-- **Linux USB Lock (`Error -53`):** Desktop `gvfs-gphoto2-volume-monitor` steals USB DSLRs before containers claim them. `scripts/install-station.sh` stops/masks it automatically and combines `docker-compose.yml` + `docker-compose.usb.yml`.
+- **Linux USB Drops / Port Shifts (`Error -53` / Changing `usb:BUS,DEV`):** Desktop `gvfs-gphoto2-volume-monitor` and Linux USB autosuspend can drop or re-number cameras across sessions. OpenScribe now binds cameras by **hardware serial number** (`serial`), auto-reattaches moved USB ports on detection/capture/reconnect (`POST /api/cameras/reconnect`), disables camera USB autosuspend via udev rules + mounts `/run/udev` in `docker-compose.usb.yml`, or lets you switch cleanly from Docker to native Linux + `systemd` with `sudo ./scripts/install-station.sh --to-native`.
 - **Offline Remote Stations:** External ISBN lookups and Repub uploads stay flagged **Open · awaiting internet**, stage cleanly in `./scribe_books/`, and sync/catch up automatically when the Portal returns.
 
 Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscribe_handbook.md](docs/openscribe_handbook.md) · Station Feature Handout (PDF): [docs/SOK_OpenScribe_Handout.pdf](docs/SOK_OpenScribe_Handout.pdf)

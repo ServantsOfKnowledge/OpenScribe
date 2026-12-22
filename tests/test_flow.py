@@ -2047,6 +2047,70 @@ def test_build_info_git_head_and_fallbacks(tmp_path, monkeypatch):
     assert b3["committed_at"] == "2026-12-20T00:00:00Z"
 
 
+def test_usb_camera_serial_auto_rebind_and_reconnect_api(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.cameras import gphoto2_driver
+    from openscribe.cameras.base import CameraError, Shot
+    from openscribe.config import Settings
+
+    s = Settings(
+        data_dir=str(tmp_path / "data"),
+        cameras={
+            **Settings().cameras,
+            "left": Settings().cameras["left"].__class__(backend="gphoto2", port="usb:003,010", rotation=-90, serial="SN_LEFT_001", model="Canon EOS M50m2"),
+            "right": Settings().cameras["right"].__class__(backend="gphoto2", port="usb:003,011", rotation=90, serial="SN_RIGHT_002", model="Canon EOS M50m2"),
+        },
+        scan_mode="book",
+    )
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app)
+
+    # Bootstrapped admin & signed-in agent
+    r = client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}, headers={"X-OpenScribe": "1"})
+    assert r.status_code == 200
+
+    # Simulate USB device number shift AND port order swap on reconnect: SN_LEFT_001 moved to usb:003,081, SN_RIGHT_002 to usb:003,080
+    moved = [
+        {"model": "Canon EOS M50m2", "port": "usb:003,080", "serial": "SN_RIGHT_002"},
+        {"model": "Canon EOS M50m2", "port": "usb:003,081", "serial": "SN_LEFT_001"},
+    ]
+    monkeypatch.setattr(gphoto2_driver, "detect_cameras_info", lambda fresh=False, include_serial=True: list(moved))
+    monkeypatch.setattr(gphoto2_driver, "detect_cameras", lambda fresh=False: [(d["model"], d["port"]) for d in moved])
+    monkeypatch.setattr(gphoto2_driver, "release_host_usb", lambda: None)
+    monkeypatch.setattr(gphoto2_driver, "release_shell_sessions", lambda port_arg=None: None)
+
+    def fake_capture(port: str, role: str, *, ptp_ip: bool = False, timeout: int = 30) -> Shot:
+        if port in ("usb:003,010", "usb:003,011"):
+            raise CameraError(f"{role} camera on {port} failed: Could not find the requested device on the USB port")
+        return Shot(role, b"\xff\xd8\xff\xe0" + b"0" * 100, 0.1, f"{role}.jpg")
+
+    monkeypatch.setattr(gphoto2_driver, "capture_via_gphoto2", fake_capture)
+
+    # Capturing right when old ports vanished auto-rebinds BOTH roles strictly by serial and completes the shot
+    shot_l = svc.rig.cameras["left"].capture()
+    assert shot_l.role == "left"
+    assert svc.s.cameras["left"].port == "usb:003,081"
+    assert svc.s.cameras["right"].port == "usb:003,080"
+
+    # Simulate another USB number shift tested via operator /api/cameras/reconnect
+    moved2 = [
+        {"model": "Canon EOS M50m2", "port": "usb:003,091", "serial": "SN_LEFT_001"},
+        {"model": "Canon EOS M50m2", "port": "usb:003,092", "serial": "SN_RIGHT_002"},
+    ]
+    monkeypatch.setattr(gphoto2_driver, "detect_cameras_info", lambda fresh=False, include_serial=True: list(moved2))
+    monkeypatch.setattr(gphoto2_driver, "detect_cameras", lambda fresh=False: [(d["model"], d["port"]) for d in moved2])
+
+    rec = client.post("/api/cameras/reconnect", headers={"X-OpenScribe": "1"})
+    assert rec.status_code == 200
+    body = rec.json()
+    assert body["rebound"]["left"]["old"] == "usb:003,081"
+    assert body["rebound"]["left"]["new"] == "usb:003,091"
+    assert body["rebound"]["right"]["new"] == "usb:003,092"
+    assert all(c["ok"] for c in body["cameras"] if c["role"] in ("left", "right"))
+
+
 
 
 

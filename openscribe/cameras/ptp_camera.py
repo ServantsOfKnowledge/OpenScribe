@@ -16,16 +16,19 @@ from pathlib import Path
 from typing import Optional
 
 from .base import Camera, CameraError, Shot
-from .gphoto2_driver import _port_arg, capture_via_gphoto2, release_macos_ptp, release_shell_sessions
+from .gphoto2_driver import _is_usb_reconnect_error, _port_arg, capture_via_gphoto2, detect_cameras, release_macos_ptp, release_shell_sessions
 
 
 class PtpCamera(Camera):
     """PTP camera using gphoto2 with PTP-specific options."""
     
-    def __init__(self, role: str, port: str, use_ptp_ip: bool = False):
+    def __init__(self, role: str, port: str, use_ptp_ip: bool = False, *, serial: str = "", model: str = "", rebind_fn=None):
         super().__init__(role)
         self.port = port
         self.use_ptp_ip = use_ptp_ip
+        self.serial = serial
+        self.model = model
+        self._rebind_fn = rebind_fn
         self._capabilities: Optional[dict] = None
 
     def status(self) -> dict:
@@ -33,16 +36,43 @@ class PtpCamera(Camera):
             caps = self._get_capabilities()
             return {
                 "role": self.role,
-                "model": caps.get("model", "PTP Camera"),
+                "model": caps.get("model", "") or self.model or "PTP Camera",
                 "port": self.port,
+                "serial": self.serial,
                 "ok": True,
                 "detail": f"PTP{' over IP' if self.use_ptp_ip else ''}",
             }
         except CameraError as e:
-            return {"role": self.role, "model": "", "port": self.port, "ok": False, "detail": str(e)}
+            if not self.use_ptp_ip and self._rebind_fn is not None:
+                prev_port = self.port
+                new_port = self._rebind_fn(self.role, prev_port)
+                if new_port and new_port != prev_port:
+                    self.port = new_port
+                    try:
+                        caps = self._get_capabilities()
+                        return {
+                            "role": self.role,
+                            "model": caps.get("model", "") or self.model or "PTP Camera",
+                            "port": self.port,
+                            "serial": self.serial,
+                            "ok": True,
+                            "detail": "PTP",
+                        }
+                    except CameraError:
+                        pass
+            return {"role": self.role, "model": self.model, "port": self.port, "serial": self.serial, "ok": False, "detail": str(e)}
 
     def capture(self, scene: str | None = None) -> Shot:
-        return capture_via_gphoto2(self.port, self.role, ptp_ip=self.use_ptp_ip, timeout=30)
+        try:
+            return capture_via_gphoto2(self.port, self.role, ptp_ip=self.use_ptp_ip, timeout=30)
+        except CameraError as exc:
+            if not self.use_ptp_ip and self._rebind_fn is not None and _is_usb_reconnect_error(str(exc)):
+                prev_port = self.port
+                new_port = self._rebind_fn(self.role, prev_port, force=True)
+                if new_port and new_port != prev_port:
+                    self.port = new_port
+                    return capture_via_gphoto2(self.port, self.role, ptp_ip=self.use_ptp_ip, timeout=30)
+            raise
 
     def close(self) -> None:
         release_shell_sessions(_port_arg(self.port, self.use_ptp_ip))

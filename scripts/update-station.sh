@@ -113,8 +113,18 @@ env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 fi
 
-# Rebuild Docker container if running under Docker Compose
-if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && [[ -f "${REPO_DIR}/.env" ]]; then
+# Restart systemd service in native mode, otherwise rebuild Docker container
+if [[ "${OPENSCRIBE_DEPLOY_MODE:-}" == "native" ]] || (command -v systemctl >/dev/null 2>&1 && systemctl is-enabled openscribe.service >/dev/null 2>&1); then
+  if [[ -x "${REPO_DIR}/.venv/bin/pip" ]]; then
+    "${REPO_DIR}/.venv/bin/pip" install -q -r "${REPO_DIR}/requirements.txt" || true
+  fi
+  echo "Restarting native OpenScribe service at ${NEW_SHORT}..."
+  if [[ "$(id -u)" -eq 0 ]]; then
+    systemctl restart openscribe.service
+  else
+    sudo systemctl restart openscribe.service
+  fi
+elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && [[ -f "${REPO_DIR}/.env" ]]; then
   echo "Rebuilding and restarting OpenScribe container at ${NEW_SHORT}..."
   docker compose up -d --build
 elif [[ -n "${OPENSCRIBE_RESTART_CMD:-}" ]]; then

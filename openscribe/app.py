@@ -482,10 +482,20 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.post("/api/station/release-usb")
     def release_usb(op: dict = Depends(admin)):
-        from .cameras.gphoto2_driver import release_macos_ptp, release_shell_sessions
+        from .cameras.gphoto2_driver import release_host_usb, release_shell_sessions
         release_shell_sessions()
-        release_macos_ptp()
-        return {"ok": True, "cameras": station.rig.status()}
+        release_host_usb()
+        rebound = station.rebind_usb_cameras(force=True)
+        return {"ok": True, "rebound": rebound, "cameras": station.rig.status()}
+
+    @app.post("/api/cameras/reconnect")
+    def reconnect_cameras(op: dict = Depends(current_agent)):
+        """Operator-accessible USB camera reset + serial-based port re-attachment."""
+        from .cameras.gphoto2_driver import release_host_usb, release_shell_sessions
+        release_shell_sessions()
+        release_host_usb()
+        rebound = station.rebind_usb_cameras(force=True)
+        return {"ok": True, "rebound": rebound, "cameras": station.rig.status()}
 
     @app.post("/api/station/cameras/test")
     def test_camera(body: CameraTest, op: dict = Depends(admin)):

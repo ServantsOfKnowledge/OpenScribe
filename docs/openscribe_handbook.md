@@ -302,11 +302,17 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
   ```
   Detects Ubuntu `apt` dependencies (`gphoto2`, `libgphoto2-dev`, `tesseract-ocr`, `usbutils`, `v4l-utils`, `libgl1`, `openssl`) and installs missing packages, adds an idempotent `127.0.0.1 <station-name>` entry to `/etc/hosts` for easy browser access (`http://ttscribe01.local:8001`), mounts `./data` and `./scribe_books`, exposes `:8001` (HTTP UI) + `:8443` (LAN HTTPS), masks host `gvfs-gphoto2` conflicts, and auto-enables `/dev/bus/usb` via `docker-compose.usb.yml`. Inspect live status of all underlying tools, services, and synced fleet tool versions anytime on **Station → System info** (`#/station/system`) and Portal **System & Settings** (`#/system`).
 
+- **Convert Existing Docker Station to Native + `systemd` (Ubuntu/Debian)**:
+  ```bash
+  sudo ./scripts/install-station.sh --to-native
+  ```
+  Preserves your existing `.env`, `./data`, `./scribe_books`, agents, and Portal enrollment, stops Docker Compose safely, fixes host ownership on `./data` & `./scribe_books`, installs `udev` USB power-on rules + `libopenjp2-tools`, configures `gvfs-gphoto2` masking, and launches a native `openscribe.service` (`systemctl status openscribe`).
+
 ### 5.4 Docker Architecture Bottlenecks & Where Each Component Must Run
 | Component | Where It Runs | Real Bottleneck / Constraint & Mitigation |
 | :--- | :--- | :--- |
 | **OpenScribe-Portal** | Main cloud/HQ server behind Caddy HTTPS | SQLite WAL expects **single-writer (`--workers 1`)**. Handles ~100–150 stations (~3 syncs/s); migrate to PostgreSQL beyond that fleet size. Portal stores metadata/events/rights only (~5–20 KB per sync), **never** raw page images. |
-| **OpenScribe Station (Linux)** | Cradle PC / mini-PC | Docker works great with `-f docker-compose.yml -f docker-compose.usb.yml` (`/dev/bus/usb` + `privileged: true`). Disable host `gvfs-gphoto2-volume-monitor` so it doesn't lock the USB DSLR (`Error -53`). |
+| **OpenScribe Station (Linux)** | Cradle PC / mini-PC | `docker-compose.usb.yml` mounts `/dev/bus/usb` + `/run/udev:ro`, `install-station.sh` disables USB autosuspend via udev rules & masks `gvfs-gphoto2`, and **serial-based auto-rebind** recovers shifted `usb:BUS,DEV` numbers automatically. For maximum USB stability, convert anytime with `sudo ./scripts/install-station.sh --to-native`. |
 | **OpenScribe Station (macOS)** | Cradle Mac | **Docker Desktop VM on macOS cannot pass USB DSLRs (`gphoto2`) into containers.** Use `./scripts/install-station.sh --mode native` (or `python -m openscribe app`) for USB DSLRs on macOS, and Docker for Mobile Phone / HTTP / simulator rigs. |
 | **Offline Remote Stations** | Station w/ flaky or no internet | Capture, QA, OCR, Technical-page rights, and `scribe_books/` packaging work 100% offline. Books needing internet (`isbn_lookup`, `repub_upload`, `repub_corrections`) stay **Open · awaiting internet**, sync in full once the Portal returns, and auto-catch up in the background. |
 
