@@ -937,8 +937,11 @@ async function showBooks() {
         </div>
       </div>
       <div class="books-scroll">
-        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th></tr></thead><tbody>
-        ${items.map(i => `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-open="${(i.kept_open || i.unsynced_to_portal) ? '1' : '0'}" data-text="${esc((i.identifier + ' ' + i.title + ' ' + (i.isbn || '')).toLowerCase())}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td></tr>`).join('')}
+        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th><th style="width:44px"></th></tr></thead><tbody>
+        ${items.map(i => {
+          const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
+          return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-open="${(i.kept_open || i.unsynced_to_portal) ? '1' : '0'}" data-text="${esc((i.identifier + ' ' + i.title + ' ' + (i.isbn || '')).toLowerCase())}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+        }).join('')}
         </tbody></table>
         ${items.length ? '' : '<p class="empty">No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.</p>'}
       </div>
@@ -965,8 +968,50 @@ async function showBooks() {
     const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
     r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
   });
+  $$('[data-remove-book]').forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    const target = items.find(x => x.identifier === btn.dataset.removeBook);
+    if (target) openRemoveBookModal(target, {onRemoved: () => showBooks()});
+  });
   const filter = $('#filter');
   if (filter) filter.oninput = applyBooksFilter;
+}
+function openRemoveBookModal(b, {onRemoved} = {}) {
+  closeModal();
+  const pages = bookPageCount(b);
+  const leaves = b.leaf_count != null ? b.leaf_count : (b.leaves ? b.leaves.length : 0);
+  const submittedRemote = Boolean(b.repub_job_id && b.repub_state && b.repub_state !== 'local_queued');
+  const el = document.createElement('div');
+  el.className = 'modal-bg';
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="max-width:480px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h2>Remove book from queue</h2><button class="icon" type="button" id="m-close" aria-label="Close">✕</button></div>
+    <p style="margin:6px 0 8px">Remove <b class="ident">${esc(b.identifier)}</b> (${esc(b.title || 'Untitled')}) from this station queue?</p>
+    <p class="small muted" style="margin:0 0 10px">State: <b>${esc(STATE[b.state] || b.state)}</b> · ${leaves ? `${leaves} captured leaf${leaves === 1 ? '' : 'ves'} (${pages} book page${pages === 1 ? '' : 's'})` : 'No captured pages yet'}. This permanently deletes the item's local captures, logs, and staged package files on this station.</p>
+    ${submittedRemote ? `<div class="notice err" style="margin:0 0 10px"><b>Warning:</b> This book was already submitted to Repub (job <code>${esc(b.repub_job_id)}</code>). Removing it here only deletes it from this local station queue and will not recall it from Repub.</div>` : ''}
+    <div id="m-rm-msg" class="msg err" role="alert"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+      <button type="button" id="m-cancel">Cancel</button>
+      <button type="button" class="ico primary-danger" id="m-rm-confirm">${ico('trash')}<span>Remove from queue</span></button>
+    </div>
+  </div>`;
+  document.body.appendChild(el); modalEl = el;
+  el.onclick = e => { if (e.target === el) closeModal(); };
+  $('#m-close', el).onclick = closeModal;
+  $('#m-cancel', el).onclick = closeModal;
+  $('#m-rm-confirm', el).onclick = async () => {
+    const btn = $('#m-rm-confirm', el), m = $('#m-rm-msg', el);
+    btn.disabled = true; m.textContent = '';
+    try {
+      await api('DELETE', `/api/items/${encodeURIComponent(b.identifier)}`);
+      if (item && item.identifier === b.identifier) { item = null; outputData = null; }
+      closeModal();
+      say(`Removed ${b.identifier} from queue.`);
+      if (onRemoved) await onRemoved();
+    } catch (err) {
+      btn.disabled = false;
+      m.textContent = err.message;
+    }
+  };
 }
 
 /* ---------- book ---------- */
@@ -1856,7 +1901,10 @@ function detailsTab() {
         ${f('rights_statement', 'Rights statement (<code>&lt;rights&gt;</code>)', 'placeholder="e.g. No known copyright restrictions"')}
       </div>
       <label class="f">Notes<textarea name="notes" rows="3" ${can ? '' : 'disabled'}>${esc(item.notes)}</textarea></label>
-      ${can ? '<div><button class="primary" type="submit">Save book details<kbd>⌘S</kbd></button></div>' : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        ${can ? '<button class="primary" type="submit">Save book details<kbd>⌘S</kbd></button>' : '<span></span>'}
+        <button type="button" class="sm danger ico" id="removeBookBtn" ${item.state === 'packaging' ? 'disabled' : ''} title="Permanently remove this book and its local files from the station queue">${ico('trash')}<span>Remove from queue</span></button>
+      </div>
     </form>
     <aside>
       <div class="panel" style="margin-bottom:14px"><h3>Publishing Rights &amp; Metadata</h3>
@@ -2059,6 +2107,9 @@ function bindBook() {
   bind('editIdentBtn', () => {
     if (tab !== 'details') location.hash = `#/book/${encodeURIComponent(item.identifier)}/details`;
     requestAnimationFrame(() => { const inp = $('#book input[name="identifier"]'); inp?.focus(); inp?.select?.(); });
+  });
+  bind('removeBookBtn', () => {
+    if (item) openRemoveBookModal(item, {onRemoved: () => { location.hash = '#/'; }});
   });
   bind('shoot', () => handleCaptureTrigger(bookMode() === 'folio' ? 'folio' : 'shoot'));
   bind('insert', () => openInsertModal());

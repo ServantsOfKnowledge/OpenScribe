@@ -1475,6 +1475,29 @@ class Station:
             self._event(item, f"identifier_renamed ({old_id} -> {new_id})", actor)
         return self.get_item(new_id)
 
+    def delete_item(self, identifier: str, actor: dict | None = None) -> dict:
+        """Remove a book (e.g., test/aborted item) from the station queue and delete its local files."""
+        item = self._item(identifier)
+        with self._jobs_lock:
+            pkg_running = (self._pkg_jobs.get(identifier) or {}).get("state") == "running"
+        if item["state"] == "packaging" or pkg_running:
+            raise WorkflowError("Cannot remove a book while packaging is running")
+        self._wait_jp2(identifier)
+        self._wait_ocr(identifier)
+        self._wait_meta(identifier)
+        self.store.delete_item(item["id"])
+        with self._jobs_lock:
+            self._pkg_jobs.pop(identifier, None)
+        shutil.rmtree(self.item_dir(identifier), ignore_errors=True)
+        shutil.rmtree(self.local_books_dir() / identifier, ignore_errors=True)
+        logging.getLogger("openscribe.service").info(
+            "Book %s (%s) removed from queue by %s",
+            identifier,
+            item["state"],
+            actor["username"] if actor else "system",
+        )
+        return {"deleted": identifier, "title": item.get("title") or ""}
+
     # ---- undo stack per book (bounded last 10 actions) --------------------
     _UNDO_LIMIT = 10
 

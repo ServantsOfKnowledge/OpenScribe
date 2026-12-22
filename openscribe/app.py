@@ -702,6 +702,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def edit_book(identifier: str, body: dict, op: dict = Depends(current_agent)):
         return station.update_book(identifier, body, op)
 
+    @app.delete("/api/items/{identifier}")
+    def remove_book(identifier: str, op: dict = Depends(current_agent)):
+        return station.delete_item(identifier, op)
+
     @app.post("/api/items/{identifier}/shoot")
     def shoot(identifier: str, after_leaf: int | None = None, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
         target = after_leaf if after_leaf is not None else ((body or {}).get("after_leaf") if isinstance(body, dict) else None)

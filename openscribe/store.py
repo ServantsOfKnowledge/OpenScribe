@@ -225,6 +225,13 @@ class Store:
         with self.conn() as c:
             c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
 
+    def delete_item(self, item_id: str) -> None:
+        """Delete an item and its leaf/status rows atomically."""
+        with self.conn() as c:
+            c.execute("DELETE FROM status_history WHERE item_id = ?", (item_id,))
+            c.execute("DELETE FROM leaves WHERE item_id = ?", (item_id,))
+            c.execute("DELETE FROM items WHERE id = ?", (item_id,))
+
     def set_state(self, item_id: str, state: str) -> None:
         with self.conn() as c:
             c.execute("UPDATE items SET state = ?, updated_at = ? WHERE id = ?", (state, time.time(), item_id))

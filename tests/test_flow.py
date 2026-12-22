@@ -2239,6 +2239,46 @@ def test_edit_book_identifier(tmp_path):
     assert client.patch("/api/items/final.book.id", json={"identifier": "too.late.id"}).status_code == 409
 
 
+def test_operator_remove_book_from_queue(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book")
+    app = create_app(s)
+    svc = app.state.station
+    admin_client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert admin_client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert admin_client.post("/api/agents", json={"name": "Operator", "username": "op1", "password": "op-password-123", "role": "agent"}).status_code == 201
+
+    op_client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert op_client.post("/api/auth/login", json={"username": "op1", "password": "op-password-123"}).status_code == 200
+
+    assert op_client.post("/api/items", json={"identifier": "test.queue.item", "title": "Test Item"}).status_code == 201
+    assert op_client.post("/api/items/test.queue.item/shoot").status_code == 200
+    # Simulate a staged copy in scribe_books as well
+    staged = svc.local_books_dir() / "test.queue.item"
+    staged.mkdir(parents=True, exist_ok=True)
+    (staged / "test.txt").write_text("temp")
+
+    # Refuse deletion if actively packaging
+    with svc._jobs_lock:
+        svc._pkg_jobs["test.queue.item"] = {"state": "running", "detail": "Packaging…"}
+    assert op_client.delete("/api/items/test.queue.item").status_code == 409
+    with svc._jobs_lock:
+        svc._pkg_jobs.pop("test.queue.item", None)
+
+    # Non-admin operator removes test item cleanly
+    del_res = op_client.delete("/api/items/test.queue.item")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] == "test.queue.item"
+    assert not svc.item_dir("test.queue.item").exists()
+    assert not staged.exists()
+    assert op_client.get("/api/items/test.queue.item").status_code == 404
+    assert all(x["identifier"] != "test.queue.item" for x in op_client.get("/api/items").json())
+
+
+
 
 
 

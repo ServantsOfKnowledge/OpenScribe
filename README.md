@@ -45,7 +45,7 @@ Manual run:
 pip install -r requirements.txt
 python -m openscribe          # http://127.0.0.1:8000 (or set OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443)
 python -m openscribe update   # check/pull fast-forward updates on native git checkouts
-pytest                        # 107 passing automated tests (after: pip install -r requirements-dev.txt)
+pytest                        # 108 passing automated tests (after: pip install -r requirements-dev.txt)
 ```
 
 ## Docker Bottlenecks & Notes
