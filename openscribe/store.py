@@ -379,6 +379,22 @@ class Store:
             rows = c.execute("SELECT * FROM leaves WHERE item_id = ? ORDER BY leaf_number", (item_id,)).fetchall()
         return [dict(r) for r in rows]
 
+    def list_leaf_timestamps(self, item_id: str | None = None) -> dict[str, list[float]]:
+        """Return ordered captured_at timestamps keyed by item_id."""
+        with self.conn() as c:
+            if item_id:
+                rows = c.execute(
+                    "SELECT item_id, captured_at FROM leaves WHERE item_id = ? ORDER BY captured_at", (item_id,)
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT item_id, captured_at FROM leaves ORDER BY item_id, captured_at"
+                ).fetchall()
+        out: dict[str, list[float]] = {}
+        for r in rows:
+            out.setdefault(r["item_id"], []).append(float(r["captured_at"]))
+        return out
+
     def update_leaf(self, item_id: str, leaf_number: int, **fields) -> dict:
         sets = ", ".join(f"{k} = ?" for k in fields)
         with self.conn() as c:

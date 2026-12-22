@@ -559,6 +559,28 @@ const agoShort = ts => {
   const s = Math.max(0, Date.now() / 1000 - ts);
   return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago';
 };
+const fmtScanDur = (sec, leafCount = 0) => {
+  if (sec == null) return '—';
+  const v = Math.max(0, Number(sec) || 0);
+  if (v < 1) return leafCount ? '< 1s' : '—';
+  if (v < 60) return `${Math.round(v)}s`;
+  const totalMin = Math.floor(v / 60);
+  const s = Math.round(v % 60);
+  if (totalMin < 60) return s ? `${totalMin}m ${s}s` : `${totalMin}m`;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+};
+const scanTimeTitle = i => {
+  const t = i.scan_timing || {};
+  if (i.scan_seconds == null) return 'Not yet scanned';
+  const parts = [`Active scanning: ${fmtScanDur(i.scan_seconds, i.leaf_count)}`];
+  if (t.pages_per_min) parts.push(`${t.pages_per_min} pages/min`);
+  if (t.breaks > 0 && i.scan_span_seconds != null) {
+    parts.push(`Total span: ${fmtScanDur(i.scan_span_seconds, i.leaf_count)} (${t.breaks} pause${t.breaks === 1 ? '' : 's'} > 10m excluded)`);
+  }
+  return parts.join(' · ');
+};
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let focusDetailIdentOnRender = false;
 let releaseMeta = null;
@@ -1218,7 +1240,7 @@ async function showBooks() {
     if (tb) {
       tb.innerHTML = filtered.map(i => {
         const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
-        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
         const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
@@ -1271,7 +1293,7 @@ async function showBooks() {
         </div>
       </div>
       <div class="books-scroll">
-        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th><th class="sort-col" id="hdrCreated" title="Click to sort by Date created">Date created</th><th class="sort-col" id="hdrUpdated" title="Click to sort by Last modified">Last modified</th><th style="width:44px"></th></tr></thead><tbody id="booksTbody">
+        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th class="num" title="Active capture time excluding idle breaks &gt;10m">Scan time</th><th>Collection set</th><th class="sort-col" id="hdrCreated" title="Click to sort by Date created">Date created</th><th class="sort-col" id="hdrUpdated" title="Click to sort by Last modified">Last modified</th><th style="width:44px"></th></tr></thead><tbody id="booksTbody">
         </tbody></table>
         <p class="empty" id="booksEmptyMsg" hidden>${items.length ? 'No books match the selected filter or date range.' : 'No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.'}</p>
       </div>
@@ -1735,7 +1757,7 @@ function render() {
   const fsBadgeHref = (me && me.role === 'admin' && (fsUpd.update_available || fsUpd.restart_required)) ? '#/station/system' : '#/';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
+      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.scan_seconds != null && item.leaves.length ? `<span class="chip num" title="${esc(scanTimeTitle(item))}">Scan ${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}${item.scan_timing?.pages_per_min ? ` · ${esc(item.scan_timing.pages_per_min)} p/m` : ''}</span>` : ''}${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
@@ -2349,6 +2371,16 @@ function detailsTab() {
       <div class="panel" style="margin-top:14px"><h3>From the station</h3>
         <dl class="facts"><dt>Scanner</dt><dd>${esc(cfg.station.scanner)}</dd><dt>Scanning center</dt><dd>${esc(cfg.station.scanning_center)}</dd><dt>Software</dt><dd>${esc(cfg.station.software)}</dd></dl>
         <p class="small" style="margin:10px 0 0">Written into the package when it is built. Change them on the <a href="#/station">Station page</a>.</p></div>
+      <div class="panel" style="margin-top:14px"><h3>Capture timing</h3>${(() => {
+        const t = item.scan_timing || {};
+        if (!item.leaves.length || item.scan_seconds == null) return '<p class="small" style="margin:8px 0 0">No captures recorded yet.</p>';
+        return `<dl class="facts">
+          <dt>Scan time</dt><dd class="num"><b>${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}</b>${t.pages_per_min ? ` · ${esc(t.pages_per_min)} pages/min` : ''}</dd>
+          ${t.breaks > 0 && item.scan_span_seconds != null ? `<dt>Total span</dt><dd class="num">${esc(fmtScanDur(item.scan_span_seconds, item.leaves.length))} <span class="muted">(${t.breaks} pause${t.breaks === 1 ? '' : 's'} &gt;10m excluded)</span></dd>` : ''}
+          ${t.first_captured_at ? `<dt>First shot</dt><dd class="small">${esc(new Date(t.first_captured_at * 1000).toLocaleString())}</dd>` : ''}
+          ${t.last_captured_at ? `<dt>Last shot</dt><dd class="small">${esc(new Date(t.last_captured_at * 1000).toLocaleString())}</dd>` : ''}
+        </dl>`;
+      })()}</div>
       <div class="panel" style="margin-top:14px"><h3>Shot by</h3>${shotBy()}</div>
       <div class="panel" style="margin-top:14px"><h3>Status history</h3><ol class="hist" id="histlist"><li>Loading…</li></ol></div>
     </aside></div>`;
@@ -2390,6 +2422,7 @@ function outputTab() {
           ${od.package_dir ? `<dt>Package folder</dt><dd class="num">${esc(od.package_dir)}</dd>` : ''}
           ${od.local_books_path ? `<dt>Local archive</dt><dd class="num">${esc(od.local_books_path)}</dd>` : ''}
           ${item.book_size ? `<dt>Book dimensions</dt><dd class="num">${esc(item.book_size.label)}</dd>` : ''}
+          ${item.scan_seconds != null && item.leaves.length ? `<dt>Scan time</dt><dd class="num" title="${esc(scanTimeTitle(item))}">${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}${item.scan_timing?.pages_per_min ? ` (${esc(item.scan_timing.pages_per_min)} pages/min)` : ''}</dd>` : ''}
           <dt>Title / Tech / Index</dt><dd>${(() => {
             const tl = item.leaves.filter(x => x.page_type === 'Title').map(x => `L${x.leaf_number}`).join(', ') || '—';
             const thl = item.leaves.filter(x => x.page_type === 'Technical').map(x => `L${x.leaf_number}`).join(', ') || '—';

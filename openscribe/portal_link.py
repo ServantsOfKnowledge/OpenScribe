@@ -151,6 +151,11 @@ class PortalLink:
             b.get("book_width_mm", 0), b.get("book_height_mm", 0), b.get("book_size_source", "")
         )
         leaves = store.list_leaves(b["id"])
+        timing = st.compute_scan_timing(
+            [l.get("captured_at") for l in leaves],
+            page_count=b.get("page_count", b["leaf_count"]),
+            leaf_count=b["leaf_count"],
+        )
         threshold = float(st.s.blur_threshold or 0)
         qa_flagged = 0
         for leaf in leaves:
@@ -193,6 +198,8 @@ class PortalLink:
             "local_staged": local_staged,
             "metadata_status": str(ms.get("status") or ""),
             "qa_flagged_count": qa_flagged,
+            "scan_seconds": timing["scan_seconds"],
+            "scan_span_seconds": timing["span_seconds"],
             "created_at": b["created_at"],
             "updated_at": b["updated_at"],
         }

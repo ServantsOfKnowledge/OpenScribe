@@ -2585,6 +2585,40 @@ def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
     assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
 
 
+def test_scan_duration_tracking_and_ui(tmp_path):
+    client = signed_in_client(tmp_path)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.time.empty", "title": "Not Scanned"})
+    client.post("/api/items", json={"identifier": "sok.time.book1", "title": "Timed Book"})
+    for _ in range(3):
+        assert client.post("/api/items/sok.time.book1/shoot").status_code == 200  # 6 leaves (0..5)
+
+    # Set known leaf timestamps: 0..3 captured 30s apart over 90s, then a 30m break (>600s), then 4..5 60s later -> active 150s, span 1950s
+    item = svc.store.get_item("sok.time.book1")
+    ts_values = [1000.0, 1030.0, 1060.0, 1090.0, 2890.0, 2950.0]
+    with svc.store.conn() as db:
+        for idx, tval in enumerate(ts_values):
+            db.execute("UPDATE leaves SET captured_at = ? WHERE item_id = ? AND leaf_number = ?", (tval, item["id"], idx))
+
+    detail = client.get("/api/items/sok.time.book1").json()
+    assert detail["scan_seconds"] == 150.0
+    assert detail["scan_span_seconds"] == 1950.0
+    assert detail["scan_timing"]["breaks"] == 1
+    assert detail["scan_timing"]["pages_per_min"] == 2.0  # 5 non-Color-Card pages / 2.5 min
+
+    listed = {b["identifier"]: b for b in client.get("/api/items").json()}
+    assert listed["sok.time.book1"]["scan_seconds"] == 150.0
+    assert listed["sok.time.empty"]["scan_seconds"] is None
+
+    serialized = svc.portal._serialize_book(svc.store.get_item("sok.time.book1"))
+    assert serialized["scan_seconds"] == 150.0 and serialized["scan_span_seconds"] == 1950.0
+
+    html = client.get("/").text
+    for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
+        assert marker in html
+
+
+
     # Metadata field grouping: Identifier stays at top; Title/Creator/Publisher/Date/Language/ISBN together before Volume/Collection set
     new_form = html.split('<form class="grid" id="new">', 1)[1].split('</form>', 1)[0]
     for prev_label, next_label in [
@@ -2943,6 +2977,40 @@ def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
     assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
 
 
+def test_scan_duration_tracking_and_ui(tmp_path):
+    client = signed_in_client(tmp_path)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.time.empty", "title": "Not Scanned"})
+    client.post("/api/items", json={"identifier": "sok.time.book1", "title": "Timed Book"})
+    for _ in range(3):
+        assert client.post("/api/items/sok.time.book1/shoot").status_code == 200  # 6 leaves (0..5)
+
+    # Set known leaf timestamps: 0..3 captured 30s apart over 90s, then a 30m break (>600s), then 4..5 60s later -> active 150s, span 1950s
+    item = svc.store.get_item("sok.time.book1")
+    ts_values = [1000.0, 1030.0, 1060.0, 1090.0, 2890.0, 2950.0]
+    with svc.store.conn() as db:
+        for idx, tval in enumerate(ts_values):
+            db.execute("UPDATE leaves SET captured_at = ? WHERE item_id = ? AND leaf_number = ?", (tval, item["id"], idx))
+
+    detail = client.get("/api/items/sok.time.book1").json()
+    assert detail["scan_seconds"] == 150.0
+    assert detail["scan_span_seconds"] == 1950.0
+    assert detail["scan_timing"]["breaks"] == 1
+    assert detail["scan_timing"]["pages_per_min"] == 2.0  # 5 non-Color-Card pages / 2.5 min
+
+    listed = {b["identifier"]: b for b in client.get("/api/items").json()}
+    assert listed["sok.time.book1"]["scan_seconds"] == 150.0
+    assert listed["sok.time.empty"]["scan_seconds"] is None
+
+    serialized = svc.portal._serialize_book(svc.store.get_item("sok.time.book1"))
+    assert serialized["scan_seconds"] == 150.0 and serialized["scan_span_seconds"] == 1950.0
+
+    html = client.get("/").text
+    for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
+        assert marker in html
+
+
+
 
 def test_release_version_and_fullscreen_brand_ui(tmp_path):
     from fastapi.testclient import TestClient
@@ -3087,6 +3155,40 @@ def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
     # Second run is a complete no-op
     noop = leg_station.migrate_uuid_storage(dry_run=False)
     assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
+
+def test_scan_duration_tracking_and_ui(tmp_path):
+    client = signed_in_client(tmp_path)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.time.empty", "title": "Not Scanned"})
+    client.post("/api/items", json={"identifier": "sok.time.book1", "title": "Timed Book"})
+    for _ in range(3):
+        assert client.post("/api/items/sok.time.book1/shoot").status_code == 200  # 6 leaves (0..5)
+
+    # Set known leaf timestamps: 0..3 captured 30s apart over 90s, then a 30m break (>600s), then 4..5 60s later -> active 150s, span 1950s
+    item = svc.store.get_item("sok.time.book1")
+    ts_values = [1000.0, 1030.0, 1060.0, 1090.0, 2890.0, 2950.0]
+    with svc.store.conn() as db:
+        for idx, tval in enumerate(ts_values):
+            db.execute("UPDATE leaves SET captured_at = ? WHERE item_id = ? AND leaf_number = ?", (tval, item["id"], idx))
+
+    detail = client.get("/api/items/sok.time.book1").json()
+    assert detail["scan_seconds"] == 150.0
+    assert detail["scan_span_seconds"] == 1950.0
+    assert detail["scan_timing"]["breaks"] == 1
+    assert detail["scan_timing"]["pages_per_min"] == 2.0  # 5 non-Color-Card pages / 2.5 min
+
+    listed = {b["identifier"]: b for b in client.get("/api/items").json()}
+    assert listed["sok.time.book1"]["scan_seconds"] == 150.0
+    assert listed["sok.time.empty"]["scan_seconds"] is None
+
+    serialized = svc.portal._serialize_book(svc.store.get_item("sok.time.book1"))
+    assert serialized["scan_seconds"] == 150.0 and serialized["scan_span_seconds"] == 1950.0
+
+    html = client.get("/").text
+    for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
+        assert marker in html
+
 
 
 
@@ -3248,6 +3350,40 @@ def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
     # Second run is a complete no-op
     noop = leg_station.migrate_uuid_storage(dry_run=False)
     assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
+
+def test_scan_duration_tracking_and_ui(tmp_path):
+    client = signed_in_client(tmp_path)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.time.empty", "title": "Not Scanned"})
+    client.post("/api/items", json={"identifier": "sok.time.book1", "title": "Timed Book"})
+    for _ in range(3):
+        assert client.post("/api/items/sok.time.book1/shoot").status_code == 200  # 6 leaves (0..5)
+
+    # Set known leaf timestamps: 0..3 captured 30s apart over 90s, then a 30m break (>600s), then 4..5 60s later -> active 150s, span 1950s
+    item = svc.store.get_item("sok.time.book1")
+    ts_values = [1000.0, 1030.0, 1060.0, 1090.0, 2890.0, 2950.0]
+    with svc.store.conn() as db:
+        for idx, tval in enumerate(ts_values):
+            db.execute("UPDATE leaves SET captured_at = ? WHERE item_id = ? AND leaf_number = ?", (tval, item["id"], idx))
+
+    detail = client.get("/api/items/sok.time.book1").json()
+    assert detail["scan_seconds"] == 150.0
+    assert detail["scan_span_seconds"] == 1950.0
+    assert detail["scan_timing"]["breaks"] == 1
+    assert detail["scan_timing"]["pages_per_min"] == 2.0  # 5 non-Color-Card pages / 2.5 min
+
+    listed = {b["identifier"]: b for b in client.get("/api/items").json()}
+    assert listed["sok.time.book1"]["scan_seconds"] == 150.0
+    assert listed["sok.time.empty"]["scan_seconds"] is None
+
+    serialized = svc.portal._serialize_book(svc.store.get_item("sok.time.book1"))
+    assert serialized["scan_seconds"] == 150.0 and serialized["scan_span_seconds"] == 1950.0
+
+    html = client.get("/").text
+    for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
+        assert marker in html
+
 
 
 
@@ -3422,6 +3558,40 @@ def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
     # Second run is a complete no-op
     noop = leg_station.migrate_uuid_storage(dry_run=False)
     assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
+
+def test_scan_duration_tracking_and_ui(tmp_path):
+    client = signed_in_client(tmp_path)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.time.empty", "title": "Not Scanned"})
+    client.post("/api/items", json={"identifier": "sok.time.book1", "title": "Timed Book"})
+    for _ in range(3):
+        assert client.post("/api/items/sok.time.book1/shoot").status_code == 200  # 6 leaves (0..5)
+
+    # Set known leaf timestamps: 0..3 captured 30s apart over 90s, then a 30m break (>600s), then 4..5 60s later -> active 150s, span 1950s
+    item = svc.store.get_item("sok.time.book1")
+    ts_values = [1000.0, 1030.0, 1060.0, 1090.0, 2890.0, 2950.0]
+    with svc.store.conn() as db:
+        for idx, tval in enumerate(ts_values):
+            db.execute("UPDATE leaves SET captured_at = ? WHERE item_id = ? AND leaf_number = ?", (tval, item["id"], idx))
+
+    detail = client.get("/api/items/sok.time.book1").json()
+    assert detail["scan_seconds"] == 150.0
+    assert detail["scan_span_seconds"] == 1950.0
+    assert detail["scan_timing"]["breaks"] == 1
+    assert detail["scan_timing"]["pages_per_min"] == 2.0  # 5 non-Color-Card pages / 2.5 min
+
+    listed = {b["identifier"]: b for b in client.get("/api/items").json()}
+    assert listed["sok.time.book1"]["scan_seconds"] == 150.0
+    assert listed["sok.time.empty"]["scan_seconds"] is None
+
+    serialized = svc.portal._serialize_book(svc.store.get_item("sok.time.book1"))
+    assert serialized["scan_seconds"] == 150.0 and serialized["scan_span_seconds"] == 1950.0
+
+    html = client.get("/").text
+    for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
+        assert marker in html
+
 
 
 

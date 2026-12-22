@@ -1874,6 +1874,50 @@ class Station:
         except (TypeError, ValueError):
             return default
 
+    @staticmethod
+    def compute_scan_timing(
+        timestamps: list[float],
+        page_count: int = 0,
+        leaf_count: int | None = None,
+        *,
+        break_gap_s: float = 600.0,
+    ) -> dict:
+        """Compute active scanning duration (excluding >10m idle breaks), total span, and pages/min."""
+        clean = sorted(float(t) for t in timestamps if t is not None and float(t) > 0)
+        lcnt = int(leaf_count if leaf_count is not None else len(clean))
+        if not clean:
+            return {
+                "leaf_count": lcnt,
+                "first_captured_at": None,
+                "last_captured_at": None,
+                "scan_seconds": None,
+                "span_seconds": None,
+                "breaks": 0,
+                "pages_per_min": None,
+            }
+        first_ts, last_ts = clean[0], clean[-1]
+        span_s = max(0.0, last_ts - first_ts)
+        active_s = 0.0
+        breaks = 0
+        for a, b in zip(clean, clean[1:]):
+            gap = b - a
+            if gap <= 0:
+                continue
+            if gap <= break_gap_s:
+                active_s += gap
+            else:
+                breaks += 1
+        ppm = round(page_count / (active_s / 60.0), 1) if (page_count >= 2 and active_s >= 15.0) else None
+        return {
+            "leaf_count": lcnt,
+            "first_captured_at": round(first_ts, 2),
+            "last_captured_at": round(last_ts, 2),
+            "scan_seconds": round(active_s, 1),
+            "span_seconds": round(span_s, 1),
+            "breaks": breaks,
+            "pages_per_min": ppm,
+        }
+
     def get_item(self, identifier: str) -> dict:
         item = self._item(identifier)
         item["correction_notes"] = self._decode_json_field(item.get("correction_notes"), {})
@@ -1907,6 +1951,14 @@ class Station:
             leaf["blurry"] = bool(threshold > 0 and 0 <= leaf.get("blur_score", -1) < threshold)
         item["leaves"] = leaves
         item["page_count"] = sum(1 for l in leaves if l.get("page_type") != "Color Card")
+        timing = self.compute_scan_timing(
+            [l.get("captured_at") for l in leaves],
+            page_count=item["page_count"],
+            leaf_count=len(leaves),
+        )
+        item["scan_timing"] = timing
+        item["scan_seconds"] = timing["scan_seconds"]
+        item["scan_span_seconds"] = timing["span_seconds"]
         item["effective_scan_mode"] = self._item_scan_mode(item)
         item["effective_rotations"] = {r: self.book_rotation(item, r) for r in ROLES}
         item["book_size"] = self.format_book_size(
@@ -1960,11 +2012,20 @@ class Station:
 
     def list_items(self) -> list[dict]:
         rows = self.store.list_items()
+        ts_map = self.store.list_leaf_timestamps()
         with self._jobs_lock:
             jobs = {k: dict(v) for k, v in self._pkg_jobs.items()}
         for row in rows:
             row["effective_rights"] = self.effective_rights(row)
             row["package_job"] = jobs.get(row["id"]) or jobs.get(row["identifier"]) or {}
+            timing = self.compute_scan_timing(
+                ts_map.get(row["id"], []),
+                page_count=row.get("page_count", row.get("leaf_count", 0)),
+                leaf_count=row.get("leaf_count", 0),
+            )
+            row["scan_timing"] = timing
+            row["scan_seconds"] = timing["scan_seconds"]
+            row["scan_span_seconds"] = timing["span_seconds"]
             self._attach_online_state(row)
         return rows
 
