@@ -1204,7 +1204,7 @@ async function showBooks() {
     const filtered = sortItems(items).filter(i => {
       if (openOnlyFilter && !(i.kept_open || i.unsynced_to_portal)) return false;
       if (q) {
-        const hay = `${i.identifier || ''} ${i.title || ''} ${i.isbn || ''} ${i.operator || ''} ${i.collection_set || ''}`.toLowerCase();
+        const hay = `${i.identifier || ''} ${i.title || ''} ${i.isbn || ''} ${i.collection_set || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (fromTs != null || toTs != null) {
@@ -1218,7 +1218,7 @@ async function showBooks() {
     if (tb) {
       tb.innerHTML = filtered.map(i => {
         const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
-        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td class="small">${esc(i.operator || '—')}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
         const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
@@ -1266,12 +1266,12 @@ async function showBooks() {
             <option value="created_desc" ${booksSort === 'created_desc' ? 'selected' : ''}>Date created (newest)</option>
             <option value="created_asc" ${booksSort === 'created_asc' ? 'selected' : ''}>Date created (oldest)</option>
           </select>
-          <input id="filter" type="search" placeholder="Filter ID, title, ISBN, operator (/)" aria-label="Filter books">
+          <input id="filter" type="search" placeholder="Filter ID, title, ISBN, collection (/)" aria-label="Filter books">
           <button type="button" class="primary ico" id="newBookBtn" title="Start a new book (N)">${ico('plus')}<span>New book<kbd>N</kbd></span></button>
         </div>
       </div>
       <div class="books-scroll">
-        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th><th>Operator</th><th class="sort-col" id="hdrCreated" title="Click to sort by Date created">Date created</th><th class="sort-col" id="hdrUpdated" title="Click to sort by Last modified">Last modified</th><th style="width:44px"></th></tr></thead><tbody id="booksTbody">
+        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th><th class="sort-col" id="hdrCreated" title="Click to sort by Date created">Date created</th><th class="sort-col" id="hdrUpdated" title="Click to sort by Last modified">Last modified</th><th style="width:44px"></th></tr></thead><tbody id="booksTbody">
         </tbody></table>
         <p class="empty" id="booksEmptyMsg" hidden>${items.length ? 'No books match the selected filter or date range.' : 'No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.'}</p>
       </div>
@@ -6308,7 +6308,7 @@ async function showGuide(section) {
           <div class="guide-card" data-gsearch>
             <h3>1. Start Book &amp; Live Calibration</h3>
             <ol>
-              <li>On <b>Books</b>, view <b>Operator</b>, <b>Date created</b>, and <b>Last modified</b>, sort/filter by date range, and clean up test items with <b>Remove from queue</b>.</li>
+              <li>On <b>Books</b>, view <b>Date created</b> and <b>Last modified</b>, sort/filter by date range, and clean up test items with <b>Remove from queue</b>.</li>
               <li>Press <kbd>N</kbd> — cursor starts in <b>Title</b> (transliterates English or Unicode scripts into a unique IA identifier with remembered prefix); Identifier stays locked until <b>Edit</b> across New Book, <b>Details</b>, and <b>Metadata &amp; Rights</b>.</li>
               <li>Click <b>Calibrate</b> for live sample previews (<code>TOP ↑</code> + <code>↻ 90°</code>), place <b>Color Card on Left</b> and <b>Cover on Right</b> on Spread 0, and shoot (<kbd>Space</kbd>).</li>
             </ol>

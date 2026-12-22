@@ -2470,6 +2470,7 @@ def test_books_page_exposes_created_and_modified_timestamps_and_ui_controls(tmp_
         'function syncStripScroll()', 'syncStripScroll();', '.tile.showing',
     ):
         assert marker in html
+    assert '<th>Operator</th>' not in html
 
 
 def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
