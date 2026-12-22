@@ -348,9 +348,9 @@ Configure your default rig topology on **Station -> Cameras** or **Station -> Se
 
 | Mode | Active Cameras | Physical Hardware & Capture Behavior | Book Start Rule |
 | :--- | :--- | :--- | :--- |
-| **`book`** | `left` + `right` | Dual-camera V-cradle or flat twin copy stand | Leaf 0 Left = `Color Card`, Leaf 1 Right = `Cover` |
-| **`folio`** | `insert` only | Single overhead stand; **strict 1-page capture layout** (and 1-camera calibration card) so spread views never appear | Leaf 0 = `Color Card` |
-| **`book_folio`** *(default)* | `left` + `right` + `insert` | Twin cradle bodies (`Left` + `Right`) with **insert-only Folio preview**: the Folio camera preview appears only when clicking **Insert folio (`I`)** (or inspecting an inserted leaf) and hides automatically when advancing to the next normal spread | Leaf 0 Left = `Color Card`, Leaf 1 Right = `Cover`; **Insert (`I`)** shows live Folio preview & captures 3rd camera |
+| **`book`** | `left` + `right` | Dual crossed-camera V-cradle (**Left** cam captures **Right page**, **Right** cam captures **Left page**; cameras stay Left &amp; Right while **45° LED bars sit Front &amp; Back**) | Leaf 0 Left = `Color Card`, Leaf 1 Right = `Cover` |
+| **`folio`** | `insert` only | Single overhead camera mounted above a **separate flat platen surface** (**not on the V-cradle**); **strict 1-page capture layout** (and 1-camera calibration card) for loose sheets, maps &amp; fragile spines | Leaf 0 = `Color Card` |
+| **`book_folio`** *(default)* | `left` + `right` + `insert` | Twin crossed V-cradle cameras (`Left`→Right page, `Right`→Left page) + a 3rd Folio camera on a **separate flat capture surface** (**insert-only Folio preview** appears only inside **Insert folio (`I`)** and hides on normal spreads) | Leaf 0 Left = `Color Card`, Leaf 1 Right = `Cover`; **Insert (`I`)** shows live flat-surface Folio preview |
 
 ### 6.2 Recommended Camera Hardware Tiers
 
@@ -408,7 +408,7 @@ Mount the **Front LED Bar** (operator side) and **Rear LED Bar** (behind the sca
 | Source Type | Specification Target | Best Used For | Avoid / Caution |
 | :--- | :--- | :--- | :--- |
 | **Constant-Current Archival LED Panels / Bars** *(Standard)* | **CRI >= 95**, **TLCI >= 95**, **$R_9 >= 80$**, **5000K–5600K**, flicker-free CC driver | General printed books, newspapers, bound volumes | **Never use cheap PWM-dimmed shop LEDs** — they cause horizontal flicker banding at `1/100 s` shutters. |
-| **Large Diffused Softboxes** | Diffused face `>= 30 × 45 cm` placed symmetrically Left & Right | Semi-gloss textbooks, calendered paper, illustrations | Pull lamps slightly further back to flatten top-to-bottom inverse-square falloff (`T/B Δ < 38`). |
+| **Large Diffused Softboxes** | Diffused face `>= 30 × 45 cm` placed symmetrically **Front &amp; Back** (V-cradle) or **Left &amp; Right** (flat Folio copy stand) | Semi-gloss textbooks, calendered paper, flat maps &amp; folios | Pull lamps slightly further back to flatten top-to-bottom inverse-square falloff (`T/B Δ < 38`). |
 | **Cross-Polarized LED + Lens CPL** | Linear polarizing film on lamps + circular polarizer on lenses rotated 90° | Glossy art plates, varnish bindings, humid glass platens | Costs ~1.5–2 stops of light; lengthen shutter slightly (`1/60 s`) rather than pushing ISO past 200. |
 | **Conservation UV-Free Cold LEDs** | `< 10 µW/lm` UV radiation, `< 1500 lux` gentle intensity | Pre-1850 rare books, palm-leaf (`Tala`) manuscripts, iron-gall / fugitive inks | Switch off or dim during prolonged cataloging pauses. |
 | **Ambient / Flash / Sunlight** | Office ceiling tubes, windows, on-camera strobe | **Never recommended** | Triggers continuous WB drift, mixed color casts, deep gutter shadows, and central `glare_hotspot` failures. |

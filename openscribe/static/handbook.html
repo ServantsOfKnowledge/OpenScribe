@@ -262,9 +262,9 @@
           <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#444"/></marker></defs>
           <rect x="10" y="10" width="215" height="290" rx="10" fill="#f7f7f4" stroke="#c9c8c0"/>
           <text x="24" y="34" font-size="12" font-weight="700">CAPTURE HARDWARE</text>
-          <rect x="24" y="48" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="70" font-size="11.5" font-weight="600">Left &amp; Right Pair</text><text x="34" y="87" font-size="10.5" fill="#444">gphoto2 USB / PTP-IP / Mobile</text>
-          <rect x="24" y="114" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="136" font-size="11.5" font-weight="600">Insert / Folio Camera</text><text x="34" y="153" font-size="10.5" fill="#444">Foldouts, Maps, 1-Cam Folio</text>
-          <rect x="24" y="180" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="202" font-size="11.5" font-weight="600">Laser Beams &amp; Lights</text><text x="34" y="219" font-size="10.5" fill="#444">45 deg LEDs + Edge Hook</text>
+          <rect x="24" y="48" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="70" font-size="11.5" font-weight="600">Left &amp; Right Crossed</text><text x="34" y="87" font-size="10.5" fill="#444">L→Right pg · R→Left pg</text>
+          <rect x="24" y="114" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="136" font-size="11.5" font-weight="600">Folio / Insert (Flat Bed)</text><text x="34" y="153" font-size="10.5" fill="#444">Separate flat surface, maps</text>
+          <rect x="24" y="180" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/><text x="34" y="202" font-size="11.5" font-weight="600">Front/Back LEDs &amp; Laser</text><text x="34" y="219" font-size="10.5" fill="#444">45 deg bars + Edge Hook</text>
 
           <rect x="252" y="10" width="468" height="290" rx="10" fill="#eef4f0" stroke="#a6c4b3"/>
           <text x="268" y="34" font-size="12" font-weight="700" fill="#1b4d3e">OPENSCRIBE STATION (:8001 HTTP / :8443 HTTPS)</text>
@@ -366,7 +366,7 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
         <thead><tr><th>Tier</th><th>Recommended Hardware</th><th>Backend</th><th>Guidance</th></tr></thead>
         <tbody>
           <tr><td><b>Tier 1 · Archival DSLRs</b></td><td>Paired Sony Alpha (A7R II–V, A6000–A6700), Canon EOS (M50 II, R10, 5D II+), Nikon Z/D</td><td><code>gphoto2</code> / <code>ptp</code></td><td>Pair matching bodies + 50–85 mm primes for 360–600 PPI; always use AC dummy batteries.</td></tr>
-          <tr><td><b>Tier 2 · Folio / HDMI UVC</b></td><td>Overhead doc cams or clean DSLR HDMI feed -&gt; USB UVC capture</td><td><code>v4l2</code> (<code>/dev/videoN</code> or <code>0</code> Mac)</td><td>Great for maps, loose sheets &amp; tight bindings in 1-camera <code>folio</code> mode.</td></tr>
+          <tr><td><b>Tier 2 · Folio / HDMI UVC</b></td><td>Separate flat copy-stand camera or HDMI feed -&gt; UVC capture (not on V-cradle)</td><td><code>v4l2</code> (<code>/dev/videoN</code> or <code>0</code> Mac)</td><td>Dedicated flat surface capture for maps, loose sheets &amp; tight spines.</td></tr>
           <tr><td><b>Tier 3 · Portable Phone</b></td><td>iOS Safari / Android Chrome browsers or HTTP IP-cam app</td><td><code>mobile</code> (HTTPS) or <code>http</code></td><td>Note: iPhones cannot shoot via USB <code>gphoto2</code> (<code>Error -5</code>) — always use HTTPS <code>/camera</code>.</td></tr>
         </tbody>
       </table>
@@ -402,7 +402,7 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
       <h2>Chapter 8: Expected Light Sources &amp; Illumination Engineering</h2>
       <figure class="shot">
         <img src="/assets/handbook/09-cradle-lighting.png" alt="Scribe Cradle Front & Behind Camera Rail Lighting Geometry">
-        <figcaption><b>Figure 3B:</b> Dual 45&deg; diffused LED bars mounted in front of the scanner (operator side) and behind it on alternate sides of the camera crossbar, powered by a shared flicker-free 24V DC PSU.</figcaption>
+        <figcaption><b>Figure 3B:</b> Dual 45&deg; diffused LED bars mounted in front of the scanner (operator side) and behind it on alternate sides of the camera axis, while Left/Right cameras cross-shoot opposite V-cradle pages (L→Right, R→Left).</figcaption>
       </figure>
       <ul>
         <li><b>Front &amp; Behind Camera Axis (45&deg;):</b> Placing one bar in front and one behind the overhead camera crossbar bounces glass/paper specular glare clear of both Left/Right lenses while illuminating both pages symmetrically (<code>|L - R| &lt; 40</code>, <code>T/B Δ &lt; 38</code>).</li>

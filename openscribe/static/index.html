@@ -514,7 +514,7 @@ const SIDE = {left:'Left', right:'Right', insert:'Insert'};
 const SCAN_MODE_LABEL = {book:'Book (2 cameras: Left + Right)', folio:'Folio alone (1 camera)', book_folio:'Book + Folio (2 + 1 cameras)'};
 const activeRoles = m => m === 'book' ? ['left', 'right'] : m === 'folio' ? ['insert'] : ['left', 'right', 'insert'];
 const bookMode = () => (item && (item.effective_scan_mode || item.scan_mode)) || (cfg && cfg.scan_mode) || 'book_folio';
-const ROLE_HINT = {left:'Shoots the left page of each spread', right:'Shoots the right page of each spread', insert:'Folios, foldouts and maps (and single-camera Folio mode).'};
+const ROLE_HINT = {left:'Captures the Left page (mounted on the Right side of a V-cradle looking across)', right:'Captures the Right page (mounted on the Left side of a V-cradle looking across)', insert:'Separate flat surface — folios, foldouts and maps (and 1-cam Folio mode).'};
 const BACKEND = {simulated:'Simulated (no hardware)', gphoto2:'gphoto2 over USB', ptp:'PTP (USB or network)', http:'HTTP snapshot URL', v4l2:'Video device (v4l2 / Mac)', mobile:'Mobile phone (browser)'};
 const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:port for PTP/IP', http:'http://camera/snapshot.jpg', v4l2:'/dev/video0 or 0 on Mac', mobile:'left, right, or insert'};
 const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];

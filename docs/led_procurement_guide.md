@@ -16,7 +16,7 @@ Archival digitization demands continuous lighting engineered for **color fidelit
 | **Minimum Exposure Brightness** | Target `mean_luma >= 120–190` on paper white at **ISO 100–200, f/8, 1/125 s** | Live QA alerts if `mean_luma < 45` (`underexposed / dark page`) |
 | **Intra-Page Uniformity** | Smooth top-to-bottom and inner-gutter-to-outer-edge falloff | Live QA warns if Left/Right half `delta >= 34` or Top/Bottom half `delta >= 38` (`uneven_lighting`) |
 | **Glare & Clipping Control** | Diffuse incident rays at `~45°` to platen/glass surface | Live QA warns if `>= 12%` of any core quadrant saturates at `luma >= 252` (`glare_hotspot`) |
-| **Spread Left/Right Balance** | Matched illuminance and identical CCT bin on Left & Right cradle wings | Live QA warns when `|L_luma - R_luma| >= 40` across spread (`lamp_imbalance`) |
+| **Spread Left/Right Balance** | Matched Front &amp; Rear illuminance and identical CCT bin across cradle | Live QA warns when `|L_luma - R_luma| >= 40` across spread (`lamp_imbalance`) |
 
 ---
 
@@ -26,7 +26,7 @@ Reject any LED fixture or strip that cannot certify **all seven** baseline speci
 
 1. **Color Rendering Index (`CRI / Ra >= 95`, prefer `>= 96–98`):** Generic `CRI 80` office or shop LEDs spike in blue/yellow and wash out sepia inks, vermilion stamps, pencil annotations, and aged paper tones.
 2. **Extended Red Rendering (`R9 >= 85`, target `>= 90`):** Standard `CRI Ra` averages only pastel colors (`R1–R8`). For archival manuscripts, woodcuts, and red rubrication inks, insist on datasheet confirmation of **`R9 >= 85`** and **`TLCI >= 95`**.
-3. **Fixed Daylight CCT (`5000K` or `5600K`, tolerance `<= 3 SDCM`):** Buy single-CCT daylight (`5000K` or `5600K`)—or bi-color fixtures locked strictly at `5600K`. **Never mix CCT batches** between Left and Right arms of the same cradle.
+3. **Fixed Daylight CCT (`5000K` or `5600K`, tolerance `<= 3 SDCM`):** Buy single-CCT daylight (`5000K` or `5600K`)—or bi-color fixtures locked strictly at `5600K`. **Never mix CCT batches** between the Front and Rear bars of the same cradle (or Left/Right arms of a separate flat Folio stand).
 4. **True Flicker-Free Electrical Drive (`DC constant-voltage/current` or PWM `> 25 kHz`):** DSLRs (`Sony A6000–A6400`, `Canon EOS M50 II`) shoot around `1/125 s – 1/250 s`. Standard `100 Hz` mains drivers or low-frequency dimmers cause dark rolling horizontal bands across spreads.
 5. **Illuminance at Platen (`1,800 – 2,500 lux` uniform across active page area):** Enough output to keep APS-C cameras at **ISO 100–200, f/8, 1/125 s** with zero motion blur and minimal sensor noise.
 6. **Optical Diffusion (`Opal / Frosted Diffuser + Softbox`):** Raw SMD LED chips create dotted specular reflections on coated art paper and V-cradle glass platens. Every emitter must sit behind a high-transmittance **frosted opal polycarbonate diffuser** (`>= 20–30 mm` channel depth or softbox diffuser).
@@ -60,12 +60,12 @@ Best when you want off-the-shelf CE/factory fixtures with zero soldering, ready 
 | **Godox Litemons LP600Bi** *(with barndoors)* | **CRI 96+ / TLCI 96+**, `36–60W`, barndoors prevent stray lens flare | **₹11,000 – ₹12,500** | **₹22,000 – ₹25,000** | Authorized photo stores (**Design Info**, **Tanotis**, **Sharp Imaging**, **Pooja Electronics**) |
 | **Nanlite Compac Series** *(e.g., Compac 68B / 100B)* | **CRI 95 / TLCI 93+**, broad built-in studio softbox diffuser (`0%–100%` stepped) | **₹18,000 – ₹33,000** | **₹36,000 – ₹66,000** | Pro cine/broadcast dealers (**IndiaMART** / Mumbai & Delhi pro-photo houses) |
 
-> **Deployment Rule for Option B:** Buy **two identical units from the exact same SKU**. Lock both panels to **`5600K`** and identical percentage power (e.g., `80%`) and secure/tape control dials so operators do not accidentally mismatch Left vs Right color temperature.
+> **Deployment Rule for Option B:** Buy **two identical units from the exact same SKU**. Lock both panels to **`5600K`** and identical percentage power (e.g., `80%`) and secure/tape control dials so operators do not accidentally mismatch Front vs Rear (or flat Folio copy-stand) color temperature.
 
 ---
 
-### Option C — Bowens COB + Softbox Lights *(Overhead Copy Stands & Folio / Map Beds)*
-Required for wide **`A2`–`A1` overhead Folio / Map copy stands** where greater working distance (`80–120 cm`) needs higher concentrated punch behind large `60 × 90 cm` softboxes.
+### Option C — Bowens COB + Softbox Lights *(Separate Flat Surface Folio / Map Stands)*
+Required for wide **`A2`–`A1` separate flat-surface Folio / Map copy stands** (never on the V-cradle) where greater working distance (`80–120 cm`) needs higher concentrated punch behind large `60 × 90 cm` softboxes.
 
 | Model | Optical & Power Specs | Est. Cost / Unit (INR) | Total for 2-Lamp Rig | Where to Buy (India) |
 | --- | --- | --- | --- | --- |

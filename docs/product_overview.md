@@ -25,10 +25,10 @@ OpenScribe separates **high-bandwidth capture & image processing** (kept strictl
 ```mermaid
 flowchart LR
     subgraph Hardware["Capture Hardware (USB / LAN / Mobile)"]
-        LC["Left Camera (gphoto2 DSLR / PTP / v4l2 / Mobile)"]
-        RC["Right Camera (gphoto2 DSLR / PTP / v4l2 / Mobile)"]
-        IC["Insert / Folio Camera (Foldouts, Maps, Single Folio)"]
-        LASER["Optional Hardware Laser Guide Hook"]
+        LC["Left Camera (On Left -> Captures Right Page)"]
+        RC["Right Camera (On Right -> Captures Left Page)"]
+        IC["Folio / Insert Camera (Separate Flat Surface: Maps, Plates)"]
+        LASER["Front & Back 45° LEDs + Laser Guide Hook"]
     end
 
     subgraph Station["OpenScribe Station (:8001 HTTP / :8443 HTTPS)"]

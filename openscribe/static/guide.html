@@ -87,17 +87,17 @@
           <rect x="12" y="16" width="215" height="308" rx="10" fill="#f7f7f4" stroke="#cdccc6"/>
           <text x="26" y="40" font-size="12" font-weight="700" fill="#171717">CAPTURE HARDWARE</text>
           <rect x="26" y="54" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
-          <text x="36" y="75" font-size="11.5" font-weight="600">Left Camera</text>
+          <text x="36" y="75" font-size="11.5" font-weight="600">Left Camera (→ Right Pg)</text>
           <text x="36" y="92" font-size="10.5" fill="#4c4c4a">gphoto2 / PTP / v4l2 / Mobile</text>
           <rect x="26" y="118" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
-          <text x="36" y="139" font-size="11.5" font-weight="600">Right Camera</text>
-          <text x="36" y="156" font-size="10.5" fill="#4c4c4a">Book Spread Pair / Sync</text>
+          <text x="36" y="139" font-size="11.5" font-weight="600">Right Camera (→ Left Pg)</text>
+          <text x="36" y="156" font-size="10.5" fill="#4c4c4a">Crossed V-Cradle Book Pair</text>
           <rect x="26" y="182" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
-          <text x="36" y="203" font-size="11.5" font-weight="600">Insert / Folio Camera</text>
-          <text x="36" y="220" font-size="10.5" fill="#4c4c4a">Foldouts, Maps, 1-Cam Folio</text>
+          <text x="36" y="203" font-size="11.5" font-weight="600">Folio / Insert (Flat Bed)</text>
+          <text x="36" y="220" font-size="10.5" fill="#4c4c4a">Separate Flat Surface Capture</text>
           <rect x="26" y="248" width="187" height="52" rx="7" fill="#fff" stroke="#d5d4ce"/>
-          <text x="36" y="269" font-size="11.5" font-weight="600">Laser Edge Guide Hook</text>
-          <text x="36" y="286" font-size="10.5" fill="#4c4c4a">Red / Green Edge Beams</text>
+          <text x="36" y="269" font-size="11.5" font-weight="600">Front/Back LEDs &amp; Laser</text>
+          <text x="36" y="286" font-size="10.5" fill="#4c4c4a">45° Front/Rear Bars + Beams</text>
 
           <!-- Station Box -->
           <rect x="255" y="16" width="465" height="308" rx="10" fill="#eef4f0" stroke="#a6c4b3"/>
@@ -167,7 +167,7 @@
       <div class="grid2">
         <div class="card-mini">
           <b>Startup, Rig Modes &amp; Live Calibration Previews</b>
-          <p>Set <b>Default scanning type</b> (<code>Book 2-cam</code>, strict 1-page <code>Folio alone</code>, or <code>Book + Folio</code> with insert-only Folio live preview), restrict <b>Allowed collections</b> + default collection per station, and rotate live <code>POST /api/cameras/{role}/preview</code> &amp; Settings <b>Test shot</b> previews with <code>TOP ↑</code> before spread 0.</p>
+          <p>Set <b>Default scanning type</b> (<code>Book 2-cam</code> crossed V-cradle where Left shoots Right page &amp; Right shoots Left page, strict 1-page <code>Folio alone</code> on a separate flat platen surface, or <code>Book + Folio</code> with insert-only flat-surface preview), restrict <b>Allowed collections</b> + default collection per station, and rotate live <code>POST /api/cameras/{role}/preview</code> &amp; Settings <b>Test shot</b> previews with <code>TOP ↑</code> before spread 0.</p>
         </div>
         <div class="card-mini">
           <b>Camera Hardware Optimization &amp; Parity</b>
