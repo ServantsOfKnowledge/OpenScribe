@@ -13,6 +13,8 @@
         --user USERNAME                           install launcher & autostart into USERNAME's home (e.g. when running as root)
     python -m openscribe add-admin USERNAME       add an admin (asks for name and password)
     python -m openscribe reset-password USERNAME  set a new password and reactivate the agent
+    python -m openscribe migrate-uuid-dirs [--dry-run]
+                                                  migrate legacy item/<identifier> dirs to item/<uuid> and quarantine stray dirs
 """
 from __future__ import annotations
 
@@ -381,6 +383,31 @@ def main(argv: list[str]) -> None:
             print(f"Run from terminal     : python3 -m openscribe {cmd_hint}")
             launcher_label = name.strip() or ("SOK OpenScribe Tray" if tray else "SOK OpenScribe")
             print(f"Launch via desktop    : gtk-launch {path.stem} (or pick '{launcher_label}' in Applications)")
+        return
+
+    if argv and argv[0] == "migrate-uuid-dirs":
+        from .config import load_settings
+        from .service import Station
+
+        dry_run = "--dry-run" in argv[1:]
+        unknown = [a for a in argv[1:] if a != "--dry-run"]
+        if unknown:
+            sys.exit(f"Unknown options for migrate-uuid-dirs: {' '.join(unknown)}")
+        settings = load_settings()
+        data_root = Path(settings.data_dir)
+        data_root.mkdir(parents=True, exist_ok=True)
+        station = Station(settings) if not dry_run else None
+        if dry_run:
+            # Avoid running startup mutation during Station.__init__ by initializing fields directly
+            from .store import Store
+            raw_station = Station.__new__(Station)
+            raw_station.s = settings
+            raw_station.root = data_root
+            raw_station.store = Store(data_root / "station.db")
+            summary = raw_station.migrate_uuid_storage(dry_run=True)
+        else:
+            summary = station.migrate_uuid_storage(dry_run=False)
+        print(json.dumps(summary, indent=2))
         return
 
     from . import auth

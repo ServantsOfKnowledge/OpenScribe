@@ -26,6 +26,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+import uuid
 import zipfile
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -96,6 +97,7 @@ class Station:
         logging.getLogger("openscribe").addHandler(self.log_buffer)
         self.last_detected: dict | None = None
         self.last_camera_configs: dict | None = None
+        self.migrate_uuid_storage(dry_run=False)
         self.portal = PortalLink(self, http=portal_http)
 
     def _load_camera_token(self) -> str:
@@ -369,18 +371,162 @@ class Station:
         return self.s.allowed_collection_sets_map()
 
     # ---- helpers -------------------------------------------------------
+    _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+    def _job_key(self, identifier: str) -> str:
+        raw = str(identifier or "").strip()
+        if not raw or self._UUID_RE.match(raw):
+            return raw
+        item = self.store.get_item(raw)
+        return item["id"] if item and item.get("id") else raw
+
+    def _write_item_manifest(self, item: dict, folder: Path | None = None) -> None:
+        if not item or not item.get("id"):
+            return
+        dst = (folder or (self.root / "items" / item["id"])) / "item.json"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "uuid": item["id"],
+            "identifier": item.get("identifier") or "",
+            "title": item.get("title") or "",
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+        }
+        tmp = dst.with_suffix(".json.part")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False))
+        tmp.replace(dst)
+
+    @classmethod
+    def _merge_legacy_tree(cls, src: Path, dst: Path) -> None:
+        dst.mkdir(parents=True, exist_ok=True)
+        for entry in src.iterdir():
+            target = dst / entry.name
+            if entry.is_dir():
+                cls._merge_legacy_tree(entry, target)
+            elif not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(entry), str(target))
+
+    def migrate_uuid_storage(self, *, dry_run: bool = False) -> dict:
+        """Ensure every book uses a UUID workspace under items/<uuid>/ and quarantine unlinked stray dirs."""
+        with self.store.conn() as c:
+            existing_rows = [dict(r) for r in c.execute("SELECT id, identifier, title, created_at, updated_at FROM items")]
+        if dry_run:
+            uuids_backfilled = sum(1 for r in existing_rows if not self._UUID_RE.match(str(r.get("id") or "")))
+        else:
+            uuids_backfilled = self.store.ensure_item_uuids()
+        all_items = self.store.list_items()
+        known_uuids = {r["id"] for r in all_items if self._UUID_RE.match(str(r.get("id") or ""))}
+        known_idents = {r["identifier"] for r in all_items if r.get("identifier")}
+
+        items_root = self.root / "items"
+        migrated: list[dict] = []
+        merged: list[dict] = []
+        manifests_written = 0
+        cleaned_empty: list[str] = []
+        orphaned: list[dict] = []
+        if not items_root.exists():
+            return {
+                "dry_run": dry_run,
+                "uuids_backfilled": uuids_backfilled,
+                "migrated": migrated,
+                "merged": merged,
+                "manifests_written": manifests_written,
+                "cleaned_empty": cleaned_empty,
+                "orphaned": orphaned,
+            }
+
+        for item in all_items:
+            uid = str(item.get("id") or "")
+            ident = str(item.get("identifier") or "")
+            has_valid_uuid = bool(uid and self._UUID_RE.match(uid))
+            if not has_valid_uuid and not dry_run:
+                continue
+            target_uid = uid if has_valid_uuid else "(new-uuid)"
+            uuid_dir = items_root / target_uid
+            legacy_dir = items_root / ident if ident else None
+            touched = False
+            if legacy_dir and legacy_dir.exists() and legacy_dir.is_dir() and legacy_dir != uuid_dir:
+                if not uuid_dir.exists():
+                    migrated.append({"identifier": ident, "uuid": uid, "action": "moved"})
+                    if not dry_run:
+                        shutil.move(str(legacy_dir), str(uuid_dir))
+                else:
+                    merged.append({"identifier": ident, "uuid": uid, "action": "merged"})
+                    if not dry_run:
+                        self._merge_legacy_tree(legacy_dir, uuid_dir)
+                        shutil.rmtree(legacy_dir, ignore_errors=True)
+                touched = True
+            if uuid_dir.exists() or (touched and dry_run):
+                manifest_missing = not (uuid_dir / "item.json").exists() if uuid_dir.exists() else True
+                if touched or manifest_missing:
+                    manifests_written += 1
+                    if not dry_run:
+                        self._write_item_manifest(item, uuid_dir)
+                if touched and not dry_run:
+                    self.store.bump_updated_at(uid)
+
+        ts_tag = str(int(time.time()))
+        orphan_root = self.root / "orphan_items"
+        for entry in sorted(items_root.iterdir(), key=lambda p: p.name):
+            if not entry.is_dir():
+                continue
+            if entry.name in known_uuids:
+                continue
+            if dry_run and entry.name in known_idents:
+                continue
+            try:
+                has_contents = any(entry.iterdir())
+            except OSError:
+                has_contents = True
+            if not has_contents:
+                cleaned_empty.append(entry.name)
+                if not dry_run:
+                    shutil.rmtree(entry, ignore_errors=True)
+            else:
+                q_dst = orphan_root / f"{entry.name}_{ts_tag}"
+                idx = 1
+                while q_dst.exists():
+                    idx += 1
+                    q_dst = orphan_root / f"{entry.name}_{ts_tag}_{idx}"
+                orphaned.append({"folder": entry.name, "quarantined_to": str(q_dst)})
+                if not dry_run:
+                    q_dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(entry), str(q_dst))
+
+        return {
+            "dry_run": dry_run,
+            "uuids_backfilled": uuids_backfilled,
+            "migrated": migrated,
+            "merged": merged,
+            "manifests_written": manifests_written,
+            "cleaned_empty": cleaned_empty,
+            "orphaned": orphaned,
+        }
+
     def item_dir(self, identifier: str) -> Path:
-        return self.root / "items" / identifier
+        raw = str(identifier or "").strip()
+        if raw:
+            if self._UUID_RE.match(raw):
+                return self.root / "items" / raw
+            item = self.store.get_item(raw)
+            if item and item.get("id"):
+                return self.root / "items" / item["id"]
+        return self.root / "items" / raw
 
     def _item(self, identifier: str) -> dict:
         item = self.store.get_item(identifier)
+        if not item and self._UUID_RE.match(str(identifier or "").strip()):
+            item = self.store.get_item_by_id(str(identifier).strip())
         if not item:
             raise WorkflowError(f"No item {identifier}", 404)
         return item
 
     def _event(self, item: dict, event: str, actor: dict | None = None) -> None:
         ts = self.store.add_event(item["id"], event, operator=actor["username"] if actor else "")
-        with open(self.item_dir(item["identifier"]) / "status_history.log", "a") as fh:
+        folder = self.item_dir(item["id"])
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "status_history.log", "a") as fh:
             fh.write(f"{ts:.7f},{event}\n")
 
     @staticmethod
@@ -801,7 +947,9 @@ class Station:
         if page_type in ("Color Card", "Cover"):
             return
         with self._jobs_lock:
-            cur_item = self.store.get_item(identifier)
+            cur_item = self.store.get_item_by_id(identifier) if self._UUID_RE.match(str(identifier or "")) else None
+            if cur_item is None:
+                cur_item = self.store.get_item(identifier)
             if not cur_item:
                 return
             lc = self._decode_json_field(cur_item.get("laser_crops"), {})
@@ -840,29 +988,32 @@ class Station:
                                 fixed_box: list[float] | None = None, actor: dict | None = None) -> None:
         """Worker job: deskew, laser/contour crop, update thumbs & QA notes, then chain JP2/OCR/pagination."""
         try:
-            cur_item = self.store.get_item(identifier)
+            cur_item = self.store.get_item_by_id(identifier) if self._UUID_RE.match(str(identifier or "")) else None
+            if cur_item is None:
+                cur_item = self.store.get_item(identifier)
             if not cur_item:
                 return
+            uid = cur_item["id"]
             use_fixed = fixed_box or self._fixed_crop_for_side(cur_item, side)
             proc_jpeg, auto_actions, detected_norm, work_bgr, known_skew = self._process_on_capture_img(
                 jpeg, rotation, page_type, fixed_box=use_fixed
             )
-            cur_leaf = self.store.get_leaf(cur_item["id"], leaf_number)
+            cur_leaf = self.store.get_leaf(uid, leaf_number)
             if not cur_leaf:
                 return
-            path = self._capture_path(identifier, leaf_number)
+            path = self._capture_path(uid, leaf_number)
             path.parent.mkdir(parents=True, exist_ok=True)
             if auto_actions:
-                raw_path = self._raw_path(identifier, leaf_number)
+                raw_path = self._raw_path(uid, leaf_number)
                 if raw_path.exists():
-                    self._hardlink_or_copy(raw_path, self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg")
+                    self._hardlink_or_copy(raw_path, self.item_dir(uid) / "originals" / f"{leaf_number:04d}.jpg")
             tmp = path.with_suffix(".part")
             tmp.write_bytes(proc_jpeg)
             tmp.replace(path)
             if auto_actions:
-                for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
+                for uf in (self.item_dir(uid) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
                     uf.unlink(missing_ok=True)
-                self._write_thumbs_from_source(proc_jpeg, identifier, leaf_number, rotation, upright_bgr=work_bgr)
+                self._write_thumbs_from_source(proc_jpeg, uid, leaf_number, rotation, upright_bgr=work_bgr)
             cached_rw, cached_rh = int(cur_leaf.get("raw_width") or 0), int(cur_leaf.get("raw_height") or 0)
             if work_bgr is not None:
                 h, w = int(work_bgr.shape[0]), int(work_bgr.shape[1])
@@ -880,25 +1031,25 @@ class Station:
                     path, rotation, page_type, blur, auto_actions=auto_actions
                 )
             # Re-read latest operator notes in case operator added a note while background job ran
-            latest_leaf = self.store.get_leaf(cur_item["id"], leaf_number) or cur_leaf
+            latest_leaf = self.store.get_leaf(uid, leaf_number) or cur_leaf
             cur_notes = self._decode_json_field(latest_leaf.get("qa_notes"), [])
             op_notes = [n for n in (cur_notes or existing_notes or []) if n.get("source") == "operator"]
-            has_orig = 1 if (self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg").exists() else 0
+            has_orig = 1 if (self.item_dir(uid) / "originals" / f"{leaf_number:04d}.jpg").exists() else 0
             self.store.update_leaf(
-                cur_item["id"], leaf_number,
+                uid, leaf_number,
                 blur_score=blur, mean_luma=mean_luma, skew_angle=skew_angle,
                 qa_notes=json.dumps(sys_notes + op_notes), width=w, height=h,
                 raw_width=raw_w, raw_height=raw_h, raw_bytes=len(jpeg),
                 cap_bytes=len(proc_jpeg), has_original=has_orig,
             )
             if use_fixed is None:
-                self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
-            self._queue_jp2(identifier, leaf_number)
+                self._record_draft_laser_box(uid, leaf_number, side, page_type, detected_norm)
+            self._queue_jp2(uid, leaf_number)
             if page_type != "Color Card":
-                self._queue_ocr(identifier, leaf_number, rotation, force=(page_type in ("Title", "Technical", "Index")))
-            self._queue_pagination_check(identifier, leaf_number, rotation, page_type)
+                self._queue_ocr(uid, leaf_number, rotation, force=(page_type in ("Title", "Technical", "Index")))
+            self._queue_pagination_check(uid, leaf_number, rotation, page_type)
             if side in SPREAD_SIDES and page_type not in ("Color Card", "Cover"):
-                leaves_now = self.store.list_leaves(cur_item["id"])
+                leaves_now = self.store.list_leaves(uid)
                 pair = self._spread_numbers(leaves_now, leaf_number)
                 if len(pair) == 2:
                     l_a = next((x for x in leaves_now if x["leaf_number"] == pair[0]), None)
@@ -909,13 +1060,15 @@ class Station:
                         self._check_spread_lamp_balance(cur_item, l_a, l_b)
             # Only auto-detect book size on initial spreads or while book size isn't computed yet
             if page_type != "Color Card" and (float(cur_item.get("book_width_mm") or 0) <= 0 or leaf_number <= 3):
-                self._maybe_auto_size(identifier, actor=actor, _wait_proc=False)
+                self._maybe_auto_size(uid, actor=actor, _wait_proc=False)
         except Exception as exc:
             logging.getLogger("openscribe.service").warning(
                 "Background leaf processing failed for %s leaf %s: %s", identifier, leaf_number, exc
             )
             try:
-                cur_item = self.store.get_item(identifier)
+                cur_item = self.store.get_item_by_id(identifier) if self._UUID_RE.match(str(identifier or "")) else None
+                if cur_item is None:
+                    cur_item = self.store.get_item(identifier)
                 if cur_item:
                     cur_leaf = self.store.get_leaf(cur_item["id"], leaf_number)
                     if cur_leaf:
@@ -927,29 +1080,32 @@ class Station:
     def _queue_capture_proc(self, identifier: str, leaf_number: int, side: str, page_type: str,
                             rotation: int, jpeg: bytes, existing_notes: list[dict] | None = None,
                             fixed_box: list[float] | None = None, actor: dict | None = None) -> None:
+        key = self._job_key(identifier)
         with self._jobs_lock:
-            self._proc_jobs[(identifier, leaf_number)] = self._proc_pool.submit(
-                self._finish_leaf_background, identifier, leaf_number, side, page_type,
+            self._proc_jobs[(key, leaf_number)] = self._proc_pool.submit(
+                self._finish_leaf_background, key, leaf_number, side, page_type,
                 rotation, jpeg, existing_notes, fixed_box, actor,
             )
 
     def _wait_processing(self, identifier: str) -> None:
+        key = self._job_key(identifier)
         with self._jobs_lock:
-            pending = [f for (ident, _), f in self._proc_jobs.items() if ident == identifier]
+            pending = [f for (ident, _), f in self._proc_jobs.items() if ident == key]
         for future in pending:
             try:
                 future.result()
             except Exception:
                 pass
         with self._jobs_lock:
-            for key in [k for k in self._proc_jobs if k[0] == identifier]:
-                del self._proc_jobs[key]
+            for k in [k for k in self._proc_jobs if k[0] == key]:
+                del self._proc_jobs[k]
 
     def proc_progress(self, identifier: str) -> dict:
         item = self._item(identifier)
-        leaves = self.store.list_leaves(item["id"])
+        key = item["id"]
+        leaves = self.store.list_leaves(key)
         with self._jobs_lock:
-            pending = sum(1 for (ident, _), fut in self._proc_jobs.items() if ident == identifier and not fut.done())
+            pending = sum(1 for (ident, _), fut in self._proc_jobs.items() if ident == key and not fut.done())
         total = len(leaves)
         return {"pending": pending, "ready": max(0, total - pending), "total": total, "background": bool(self.s.background_process)}
 
@@ -1063,7 +1219,8 @@ class Station:
     def _queue_jp2(self, identifier: str, leaf_number: int) -> None:
         if not self.s.background_jp2:
             return
-        src, dst = self._capture_path(identifier, leaf_number), self._jp2_path(identifier, leaf_number)
+        key = self._job_key(identifier)
+        src, dst = self._capture_path(key, leaf_number), self._jp2_path(key, leaf_number)
         ratio = self.s.jp2_ratio
 
         def job() -> None:
@@ -1071,20 +1228,21 @@ class Station:
             convert_to_jp2(src, dst, ratio)  # writes to a temp name, then renames
 
         with self._jobs_lock:
-            self._jobs[(identifier, leaf_number)] = self._pool.submit(job)
+            self._jobs[(key, leaf_number)] = self._pool.submit(job)
 
     def _wait_jp2(self, identifier: str) -> None:
-        self._wait_processing(identifier)
+        key = self._job_key(identifier)
+        self._wait_processing(key)
         with self._jobs_lock:
-            pending = [f for (ident, _), f in self._jobs.items() if ident == identifier]
+            pending = [f for (ident, _), f in self._jobs.items() if ident == key]
         for future in pending:
             try:
                 future.result()
             except Exception:  # packaging converts this leaf again and reports a real failure
                 pass
         with self._jobs_lock:
-            for key in [k for k in self._jobs if k[0] == identifier]:
-                del self._jobs[key]
+            for k in [k for k in self._jobs if k[0] == key]:
+                del self._jobs[k]
 
     def jp2_progress(self, identifier: str) -> dict:
         item = self._item(identifier)
@@ -1124,8 +1282,9 @@ class Station:
         from .ocr_pdf import ocr_capabilities
         if not ocr_capabilities().get("tesseract_available"):
             return
-        src = self._capture_path(identifier, leaf_number)
-        ocr_dir = self.item_dir(identifier) / "ocr"
+        key = self._job_key(identifier)
+        src = self._capture_path(key, leaf_number)
+        ocr_dir = self.item_dir(key) / "ocr"
         lang = self.s.ocr_language or "eng"
         ppi = int(self.s.ppi)
 
@@ -1134,63 +1293,69 @@ class Station:
             ocr_leaf_text(src, rotate_degree, ocr_dir, leaf_number, lang=lang, dpi=ppi)
 
         with self._jobs_lock:
-            self._ocr_jobs[(identifier, leaf_number)] = self._pool.submit(job)
+            self._ocr_jobs[(key, leaf_number)] = self._pool.submit(job)
 
     def _wait_meta(self, identifier: str) -> None:
+        key = self._job_key(identifier)
         with self._jobs_lock:
-            fut = self._meta_jobs.get(identifier)
+            fut = self._meta_jobs.get(key)
         if fut is not None:
             try:
                 fut.result()
             except Exception:
                 pass
             with self._jobs_lock:
-                self._meta_jobs.pop(identifier, None)
+                self._meta_jobs.pop(key, None)
 
     def _queue_metadata_extract(self, identifier: str) -> None:
+        key = self._job_key(identifier)
+
         def job() -> None:
             try:
-                self.extract_metadata(identifier, lookup_isbn=True, quiet_if_empty=True)
+                self.extract_metadata(key, lookup_isbn=True, quiet_if_empty=True)
             except Exception as exc:
                 logging.getLogger("openscribe.service").debug("Background metadata extract skipped for %s: %s", identifier, exc)
 
         with self._jobs_lock:
-            self._meta_jobs[identifier] = self._pool.submit(job)
+            self._meta_jobs[key] = self._pool.submit(job)
 
     def _wait_ocr(self, identifier: str) -> None:
-        self._wait_processing(identifier)
+        key = self._job_key(identifier)
+        self._wait_processing(key)
         with self._jobs_lock:
-            pending = [f for (ident, _), f in self._ocr_jobs.items() if ident == identifier]
+            pending = [f for (ident, _), f in self._ocr_jobs.items() if ident == key]
         for future in pending:
             try:
                 future.result()
             except Exception:
                 pass
         with self._jobs_lock:
-            for key in [k for k in self._ocr_jobs if k[0] == identifier]:
-                del self._ocr_jobs[key]
-        self._wait_page_jobs(identifier)
+            for k in [k for k in self._ocr_jobs if k[0] == key]:
+                del self._ocr_jobs[k]
+        self._wait_page_jobs(key)
 
     def _wait_page_jobs(self, identifier: str) -> None:
+        key = self._job_key(identifier)
         with self._jobs_lock:
-            pending = [f for (ident, _), f in self._page_jobs.items() if ident == identifier]
+            pending = [f for (ident, _), f in self._page_jobs.items() if ident == key]
         for future in pending:
             try:
                 future.result()
             except Exception:
                 pass
         with self._jobs_lock:
-            for key in [k for k in self._page_jobs if k[0] == identifier]:
-                del self._page_jobs[key]
+            for k in [k for k in self._page_jobs if k[0] == key]:
+                del self._page_jobs[k]
 
     def _queue_pagination_check(self, identifier: str, leaf_number: int, rotate_degree: int = 0, page_type: str = "Normal") -> None:
         if page_type not in ("Normal", "Index") or not self.s.auto_qa:
             return
         from .ocr_pdf import ocr_capabilities
-        ocr_txt = self.item_dir(identifier) / "ocr" / f"{leaf_number:04d}.txt"
+        key = self._job_key(identifier)
+        ocr_txt = self.item_dir(key) / "ocr" / f"{leaf_number:04d}.txt"
         if self._page_num_reader is None and not ocr_txt.exists() and not ocr_capabilities().get("tesseract_available"):
             return
-        src = self._capture_path(identifier, leaf_number)
+        src = self._capture_path(key, leaf_number)
         lang = self.s.ocr_language or "eng"
         reader = self._page_num_reader
 
@@ -1202,7 +1367,7 @@ class Station:
                 pn = res.get("printed_page")
                 if pn is None:
                     return
-                item = self.store.get_item(identifier)
+                item = self.store.get_item_by_id(key) if self._UUID_RE.match(key) else self.store.get_item(key)
                 if not item:
                     return
                 leaf = self.store.get_leaf(item["id"], leaf_number)
@@ -1212,7 +1377,7 @@ class Station:
                 logging.getLogger("openscribe.service").debug("Background page-number check failed for %s leaf %s: %s", identifier, leaf_number, exc)
 
         with self._jobs_lock:
-            self._page_jobs[(identifier, leaf_number)] = self._pool.submit(job)
+            self._page_jobs[(key, leaf_number)] = self._pool.submit(job)
 
     def check_pagination(
         self,
@@ -1399,7 +1564,7 @@ class Station:
         for attempt in range(16):
             uid_len = 4 if attempt < 12 else 6
             trial = compose_identifier(title, prefix, uid=random_uid(uid_len))
-            if not self.store.get_item(trial) and not self.item_dir(trial).exists():
+            if not self.store.get_item(trial):
                 cand = trial
                 break
         if not cand:
@@ -1428,8 +1593,10 @@ class Station:
         if actor:  # the signed-in agent is the book's operator
             given["operator"] = actor["username"]
         values = self._check_book_fields({**defaults, **given, "title": title})
-        self.item_dir(identifier).mkdir(parents=True, exist_ok=True)
-        item = self.store.create_item(identifier=identifier, state="identifier_assigned", **values)
+        uid = str(uuid.uuid4())
+        self.item_dir(uid).mkdir(parents=True, exist_ok=True)
+        item = self.store.create_item(id=uid, identifier=identifier, state="identifier_assigned", **values)
+        self._write_item_manifest(item, self.item_dir(uid))
         eff_mode = values.get("scan_mode") or self.s.scan_mode
         profile = "folio" if eff_mode == "folio" else "book"
         cal = (self.s.calibration or {}).get(profile)
@@ -1468,28 +1635,21 @@ class Station:
             return
         if self.store.get_item(new_id):
             raise WorkflowError(f"Identifier {new_id} already exists")
-        if self.item_dir(new_id).exists():
-            raise WorkflowError(f"Directory for {new_id} already exists")
+        key = self._job_key(old_id)
         with self._jobs_lock:
-            if (self._pkg_jobs.get(old_id) or {}).get("state") == "running":
+            pkg = self._pkg_jobs.get(key) or self._pkg_jobs.get(old_id) or {}
+            if pkg.get("state") == "running":
                 raise WorkflowError("Cannot rename identifier while packaging is running")
 
     def _apply_rename_identifier_fs(self, old_id: str, new_id: str) -> None:
-        """Drain background jobs and move book directories from old_id to new_id before updating DB."""
+        """Clear stale package outputs and migrate external staged artifacts (keep UUID item workspace fixed)."""
         if new_id == old_id:
             return
-        self._wait_processing(old_id)
-        self._wait_jp2(old_id)
-        self._wait_ocr(old_id)
-        self._wait_meta(old_id)
-        old_dir = self.item_dir(old_id)
-        new_dir = self.item_dir(new_id)
-        if old_dir.exists():
-            new_dir.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(old_dir), str(new_dir))
-            shutil.rmtree(new_dir / "package", ignore_errors=True)
-        else:
-            new_dir.mkdir(parents=True, exist_ok=True)
+        uid = self._job_key(old_id)
+        self._wait_meta(uid)
+        work_dir = self.item_dir(uid)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(work_dir / "package", ignore_errors=True)
         old_local = self.local_books_dir() / old_id
         new_local = self.local_books_dir() / new_id
         if old_local.exists():
@@ -1508,10 +1668,7 @@ class Station:
                 shutil.move(str(old_out), str(new_out))
         with self._jobs_lock:
             self._pkg_jobs.pop(old_id, None)
-            self._meta_jobs.pop(old_id, None)
-            for job_map in (self._jobs, self._proc_jobs, self._ocr_jobs, self._page_jobs):
-                for k in [k for k in job_map if k[0] == old_id]:
-                    job_map.pop(k, None)
+            self._pkg_jobs.pop(uid, None)
         presets_path = self._laser_presets_path()
         if presets_path.exists():
             try:
@@ -1553,22 +1710,28 @@ class Station:
         if renamed:
             item["identifier"] = new_id
             self._event(item, f"identifier_renamed ({old_id} -> {new_id})", actor)
+        updated = self.store.get_item_by_id(item["id"])
+        if updated:
+            self._write_item_manifest(updated)
         return self.get_item(new_id)
 
     def delete_item(self, identifier: str, actor: dict | None = None) -> dict:
         """Remove a book (e.g., test/aborted item) from the station queue and delete its local files."""
         item = self._item(identifier)
+        uid = item["id"]
         with self._jobs_lock:
-            pkg_running = (self._pkg_jobs.get(identifier) or {}).get("state") == "running"
+            pkg_running = ((self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier) or {}).get("state") == "running")
         if item["state"] == "packaging" or pkg_running:
             raise WorkflowError("Cannot remove a book while packaging is running")
-        self._wait_jp2(identifier)
-        self._wait_ocr(identifier)
-        self._wait_meta(identifier)
-        self.store.delete_item(item["id"])
+        self._wait_jp2(uid)
+        self._wait_ocr(uid)
+        self._wait_meta(uid)
+        work_dir = self.item_dir(uid)
+        self.store.delete_item(uid)
         with self._jobs_lock:
+            self._pkg_jobs.pop(uid, None)
             self._pkg_jobs.pop(identifier, None)
-        shutil.rmtree(self.item_dir(identifier), ignore_errors=True)
+        shutil.rmtree(work_dir, ignore_errors=True)
         shutil.rmtree(self.local_books_dir() / identifier, ignore_errors=True)
         logging.getLogger("openscribe.service").info(
             "Book %s (%s) removed from queue by %s",
@@ -1690,14 +1853,17 @@ class Station:
                     shutil.copy2(f, dst_sub / f.name)
 
         self.store.restore_book_snapshot(item["id"], meta["item"], meta["leaves"])
-        for leaf in self.store.list_leaves(item["id"]):
+        uid = item["id"]
+        for leaf in self.store.list_leaves(uid):
             n = leaf["leaf_number"]
-            if self._capture_path(identifier, n).exists() or self._raw_path(identifier, n).exists():
-                self._write_thumbs(identifier, n, leaf["rotate_degree"])
-                self._queue_jp2(identifier, n)
+            if self._capture_path(uid, n).exists() or self._raw_path(uid, n).exists():
+                self._write_thumbs(uid, n, leaf["rotate_degree"])
+                self._queue_jp2(uid, n)
         shutil.rmtree(step_dir, ignore_errors=True)
-        self._event(item, f"undo ({label})", actor)
-        return {"undone": label, "item": self.get_item(identifier)}
+        restored = self.store.get_item_by_id(uid) or item
+        self._write_item_manifest(restored, folder)
+        self._event(restored, f"undo ({label})", actor)
+        return {"undone": label, "item": self.get_item(uid)}
 
     @staticmethod
     def _decode_json_field(raw, default):
@@ -1758,9 +1924,10 @@ class Station:
         ms = self._decode_json_field(item.get("metadata_suggestion"), {})
         item["metadata_suggestion"] = ms
         with self._jobs_lock:
-            mfut = self._meta_jobs.get(identifier)
+            uid = item["id"]
+            mfut = self._meta_jobs.get(uid) or self._meta_jobs.get(identifier)
             item["metadata_extracting"] = bool(mfut and not mfut.done())
-            item["package_job"] = dict(self._pkg_jobs.get(identifier) or {})
+            item["package_job"] = dict(self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier) or {})
         meta_sig = suggestion_signature(leaves, item.get("isbn") or "")
         has_title_tech = any(l["page_type"] in ("Title", "Technical") for l in leaves)
         item["metadata_needs_extract"] = bool(has_title_tech and (not ms or ms.get("signature") != meta_sig))
@@ -1797,20 +1964,21 @@ class Station:
             jobs = {k: dict(v) for k, v in self._pkg_jobs.items()}
         for row in rows:
             row["effective_rights"] = self.effective_rights(row)
-            row["package_job"] = jobs.get(row["identifier"]) or {}
+            row["package_job"] = jobs.get(row["id"]) or jobs.get(row["identifier"]) or {}
             self._attach_online_state(row)
         return rows
 
     def item_progress(self, identifier: str) -> dict:
         """Lightweight incremental status snapshot without recomputing QC/pagination rules."""
         item = self._item(identifier)
-        leaves = self.store.list_leaves(item["id"])
+        uid = item["id"]
+        leaves = self.store.list_leaves(uid)
         with self._jobs_lock:
-            proc_pending = sum(1 for (ident, _), fut in self._proc_jobs.items() if ident == identifier and not fut.done())
-            proc_keys = {n for (ident, n), fut in self._proc_jobs.items() if ident == identifier and not fut.done()}
-            mfut = self._meta_jobs.get(identifier)
+            proc_pending = sum(1 for (ident, _), fut in self._proc_jobs.items() if ident == uid and not fut.done())
+            proc_keys = {n for (ident, n), fut in self._proc_jobs.items() if ident == uid and not fut.done()}
+            mfut = self._meta_jobs.get(uid) or self._meta_jobs.get(identifier)
             meta_extracting = bool(mfut and not mfut.done())
-            pkg_job = dict(self._pkg_jobs.get(identifier) or {})
+            pkg_job = dict(self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier) or {})
         compact_leaves = []
         for l in leaves:
             notes = self._decode_json_field(l.get("qa_notes"), [])
@@ -4023,16 +4191,18 @@ class Station:
     def package_async(self, identifier: str, *, send_to_repub: bool = False, actor: dict | None = None) -> dict:
         """Queue packaging (and optional Repub upload) in a background worker so operator can start the next book."""
         item = self._item(identifier)
+        uid = item["id"]
         self._require_state(item, ("ready_for_packaging",), "package")
-        self._wait_processing(identifier)
-        report = self.qc(identifier)
+        self._wait_processing(uid)
+        report = self.qc(uid)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
         with self._jobs_lock:
-            existing = self._pkg_jobs.get(identifier)
+            existing = self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier)
             if existing and existing.get("state") == "running":
-                return {"queued": True, "already_running": True, "package_job": dict(existing), "item": self.get_item(identifier)}
+                return {"queued": True, "already_running": True, "package_job": dict(existing), "item": self.get_item(uid)}
             job = {
+                "identifier": item["identifier"],
                 "state": "running",
                 "phase": "packaging",
                 "send_to_repub": bool(send_to_repub),
@@ -4041,45 +4211,47 @@ class Station:
                 "error": "",
                 "detail": "Packaging in background…",
             }
-            self._pkg_jobs[identifier] = job
-        self.store.set_state(item["id"], "packaging")
+            self._pkg_jobs[uid] = job
+        self.store.set_state(uid, "packaging")
         self._event(item, "packaging_started", actor)
 
         def _worker() -> None:
             try:
-                cur = self._item(identifier)
-                self._wait_jp2(identifier)
+                cur = self._item(uid)
+                cur_ident = cur["identifier"]
+                self._wait_jp2(uid)
                 if self.s.generate_pdf_ocr:
-                    self._wait_ocr(identifier)
-                leaves_list = self.store.list_leaves(cur["id"])
+                    self._wait_ocr(uid)
+                leaves_list = self.store.list_leaves(uid)
                 summary = build_package(
                     item=cur, leaves=leaves_list,
                     cset=self.collection_sets[cur["collection_set"]], settings=self.s,
-                    item_dir=self.item_dir(identifier), camera=self._camera_model(),
+                    item_dir=self.item_dir(uid), camera=self._camera_model(),
                     log=lambda event: self._event(cur, event, actor),
                 )
                 if self.s.generate_pdf_ocr:
                     with self._jobs_lock:
-                        self._pkg_jobs[identifier]["phase"] = "ocr_pdf"
-                        self._pkg_jobs[identifier]["detail"] = "Building Searchable PDF & OCR…"
+                        self._pkg_jobs[uid]["phase"] = "ocr_pdf"
+                        self._pkg_jobs[uid]["detail"] = "Building Searchable PDF & OCR…"
                     from .ocr_pdf import assemble_book_ocr_pdf
                     summary["ocr_pdf"] = assemble_book_ocr_pdf(
-                        identifier=identifier, item=cur, leaves=leaves_list,
-                        item_dir=self.item_dir(identifier),
-                        dest_dirs=[self.item_dir(identifier) / "package"],
+                        identifier=cur_ident, item=cur, leaves=leaves_list,
+                        item_dir=self.item_dir(uid),
+                        dest_dirs=[self.item_dir(uid) / "package"],
                         lang=self.s.ocr_language or "eng", workers=self.s.worker_count(),
                         qr_enabled=bool(self.s.pdf_identifier_qr), qr_url_prefix=str(self.s.pdf_qr_url_prefix or ""),
                     )
                 self._event(cur, "packaging_completed", actor)
-                self.store.set_state(cur["id"], "packaging_completed")
+                self.store.set_state(uid, "packaging_completed")
                 upload_res = None
                 if send_to_repub:
                     with self._jobs_lock:
-                        self._pkg_jobs[identifier]["phase"] = "pushing"
-                        self._pkg_jobs[identifier]["detail"] = "Sending to Repub / staging locally…"
-                    upload_res = self.queue_upload(identifier, actor)
+                        self._pkg_jobs[uid]["phase"] = "pushing"
+                        self._pkg_jobs[uid]["detail"] = "Sending to Repub / staging locally…"
+                    upload_res = self.queue_upload(cur_ident, actor)
                 with self._jobs_lock:
-                    self._pkg_jobs[identifier].update({
+                    self._pkg_jobs[uid].update({
+                        "identifier": cur_ident,
                         "state": "done",
                         "phase": "done",
                         "finished_at": time.time(),
@@ -4090,30 +4262,32 @@ class Station:
                     })
             except Exception as exc:
                 try:
-                    cur = self.store.get_item(identifier)
+                    cur = self.store.get_item_by_id(uid)
                     if cur and cur["state"] == "packaging":
-                        self.store.set_state(cur["id"], "ready_for_packaging")
+                        self.store.set_state(uid, "ready_for_packaging")
                         self._event(cur, "packaging_failed", actor)
                 except Exception:
                     pass
                 with self._jobs_lock:
-                    self._pkg_jobs[identifier].update({
+                    self._pkg_jobs[uid].update({
                         "state": "error", "phase": "error", "finished_at": time.time(),
                         "error": str(exc), "detail": f"Background packaging failed: {exc}",
                     })
 
         self._pkg_pool.submit(_worker)
-        return {"queued": True, "package_job": dict(job), "item": self.get_item(identifier)}
+        return {"queued": True, "package_job": dict(job), "item": self.get_item(uid)}
 
     def package_job_status(self, identifier: str) -> dict:
+        key = self._job_key(identifier)
         with self._jobs_lock:
-            return dict(self._pkg_jobs.get(identifier) or {})
+            return dict(self._pkg_jobs.get(key) or self._pkg_jobs.get(identifier) or {})
 
     def package_jobs_summary(self) -> dict:
         """Return active and recently completed background packaging jobs across the station."""
         now = time.time()
+        items_by_id = {r["id"]: r["identifier"] for r in self.store.list_items()}
         with self._jobs_lock:
-            entries = [{"identifier": k, **v} for k, v in self._pkg_jobs.items()]
+            entries = [{"identifier": items_by_id.get(k) or v.get("identifier") or k, **v} for k, v in self._pkg_jobs.items()]
         running = [e for e in entries if e.get("state") == "running"]
         recent = [
             e for e in entries
@@ -4307,6 +4481,9 @@ class Station:
         self._event(item, f"metadata_confirmed ({', '.join(evt_parts)})", actor)
         if "rights_status" in clean and clean["rights_status"]:
             self._event(item, f"rights_decided ({clean['rights_status']})", actor)
+        updated = self.store.get_item_by_id(item["id"])
+        if updated:
+            self._write_item_manifest(updated)
         return self.get_item(new_id)
 
     def _camera_model(self) -> str:

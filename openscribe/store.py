@@ -192,9 +192,9 @@ class Store:
                 c.close()
 
     # items
-    def create_item(self, **fields) -> dict:
+    def create_item(self, *, id: str | None = None, **fields) -> dict:
         now = time.time()
-        row = {"id": str(uuid.uuid4()), "created_at": now, "updated_at": now, **fields}
+        row = {"id": str(id or uuid.uuid4()), "created_at": now, "updated_at": now, **fields}
         cols = ", ".join(row)
         marks = ", ".join("?" for _ in row)
         with self.conn() as c:
@@ -208,6 +208,48 @@ class Store:
                 "(SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id AND l.page_type != 'Color Card') AS page_count "
                 "FROM items i WHERE identifier = ?", (identifier,)).fetchone()
         return dict(row) if row else None
+
+    def get_item_by_id(self, item_id: str) -> dict | None:
+        with self.conn() as c:
+            row = c.execute(
+                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count, "
+                "(SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id AND l.page_type != 'Color Card') AS page_count "
+                "FROM items i WHERE id = ?", (item_id,)).fetchone()
+        return dict(row) if row else None
+
+    def ensure_item_uuids(self) -> int:
+        """Backfill valid UUID primary keys for any legacy items lacking a UUID."""
+        fixed = 0
+        with self._lock:
+            c = sqlite3.connect(self.db_path, timeout=30.0)
+            c.row_factory = sqlite3.Row
+            try:
+                rows = c.execute("SELECT id, identifier FROM items").fetchall()
+                for r in rows:
+                    cur_id = str(r["id"] or "").strip()
+                    is_uuid = False
+                    if cur_id:
+                        try:
+                            uuid.UUID(cur_id)
+                            is_uuid = True
+                        except ValueError:
+                            is_uuid = False
+                    if not is_uuid:
+                        new_uid = str(uuid.uuid4())
+                        c.execute("UPDATE leaves SET item_id = ? WHERE item_id = ?", (new_uid, r["id"]))
+                        c.execute("UPDATE status_history SET item_id = ? WHERE item_id = ?", (new_uid, r["id"]))
+                        c.execute("UPDATE items SET id = ? WHERE identifier = ?", (new_uid, r["identifier"]))
+                        fixed += 1
+                c.commit()
+            finally:
+                c.close()
+        return fixed
+
+    def bump_updated_at(self, item_id: str) -> None:
+        with self.conn() as c:
+            row = c.execute("SELECT updated_at FROM items WHERE id = ?", (item_id,)).fetchone()
+            cur = float(row["updated_at"] or 0) if row else 0.0
+            c.execute("UPDATE items SET updated_at = ? WHERE id = ?", (max(time.time(), cur + 0.01), item_id))
 
     def list_items(self) -> list[dict]:
         with self.conn() as c:

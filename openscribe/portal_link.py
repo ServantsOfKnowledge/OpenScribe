@@ -159,6 +159,7 @@ class PortalLink:
             if notes or blurry:
                 qa_flagged += 1
         return {
+            "item_uuid": b["id"],
             "identifier": b["identifier"],
             "title": b["title"],
             "creator": b.get("creator", ""),

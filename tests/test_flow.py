@@ -42,7 +42,7 @@ def test_full_flow_builds_preimage_package(client, tmp_path):
     assert client.patch(f"{base}/leaves/6", json={"rotate_degree": 180}).json()["rotate_degree"] == 180
     retaken = client.post(f"{base}/leaves/3/retake").json()
     assert retaken["retakes"] == 1
-    assert (tmp_path / "items" / ITEM["identifier"] / "retakes" / "0003_r1.jpg").exists()
+    assert (client.app.state.station.item_dir(ITEM["identifier"]) / "retakes" / "0003_r1.jpg").exists()
 
     report = client.post(f"{base}/finish").json()
     assert report["errors"] == []
@@ -85,13 +85,13 @@ def test_full_flow_builds_preimage_package(client, tmp_path):
                       "packaging_started", "create_image_stack", "image_stack_created",
                       "create_preimage_zip", "preimage_zip_created", "clean_imagestack",
                       "imagestack_cleaned", "packaging_completed"]
-    assert not (tmp_path / "items" / ITEM["identifier"] / "imagestack").exists()
+    assert not (client.app.state.station.item_dir(ITEM["identifier"]) / "imagestack").exists()
 
     pushed = client.post(f"{base}/push").json()
     assert pushed["submitted"] is False  # Repub client is not connected yet
     assert (tmp_path / "scribe_books" / ITEM["identifier"] / f"{ITEM['identifier']}_preimage.zip").exists()
     assert client.get(base).json()["state"] == "upload_queued"
-    log = (tmp_path / "items" / ITEM["identifier"] / "status_history.log").read_text().splitlines()
+    log = (client.app.state.station.item_dir(ITEM["identifier"]) / "status_history.log").read_text().splitlines()
     assert log[-1].endswith(",upload_queued")
 
 
@@ -1649,7 +1649,7 @@ def test_default_capture_pipeline_background_and_laser_crop_workflow(tmp_path):
     assert client.post(f"{base}/finish").status_code == 200
     pkg = client.post(f"{base}/package")
     assert pkg.status_code == 200, pkg.text
-    assert (tmp_path / "items" / "laser-bg-book" / "raw" / "0004.jpg").exists()
+    assert (client.app.state.station.item_dir("laser-bg-book") / "raw" / "0004.jpg").exists()
 
 
 def test_persistent_gphoto2_shell_and_o1_undo_and_cached_raw_info(tmp_path, monkeypatch):
@@ -1699,7 +1699,7 @@ def test_persistent_gphoto2_shell_and_o1_undo_and_cached_raw_info(tmp_path, monk
     assert client.post(f"{base}/shoot").status_code == 200  # Spread 0: leaves 0, 1
     assert client.post(f"{base}/shoot").status_code == 200  # Spread 1: leaves 2, 3
 
-    undo_dir = tmp_path / "items" / "o1-undo-book" / ".undo"
+    undo_dir = client.app.state.station.item_dir("o1-undo-book") / ".undo"
     steps = sorted(undo_dir.iterdir())
     assert len(steps) == 2
     assert json.loads((steps[-1] / "meta.json").read_text())["kind"] == "append"
@@ -1708,7 +1708,7 @@ def test_persistent_gphoto2_shell_and_o1_undo_and_cached_raw_info(tmp_path, monk
     u = client.post(f"{base}/undo")
     assert u.status_code == 200
     assert [l["leaf_number"] for l in u.json()["item"]["leaves"]] == [0, 1]
-    assert not (tmp_path / "items" / "o1-undo-book" / "raw" / "0002.jpg").exists()
+    assert not (client.app.state.station.item_dir("o1-undo-book") / "raw" / "0002.jpg").exists()
 
     # 3. get_item reads cached raw dimensions/bytes without calling Image.open() for every leaf
     svc = client.app.state.station
@@ -2219,7 +2219,8 @@ def test_edit_book_identifier(tmp_path):
     assert client.post("/api/items", json={"identifier": "a" * 80, "title": "Max Valid"}).status_code == 201
     assert client.patch("/api/items/old.book.id", json={"identifier": "other.book.id"}).status_code == 409
 
-    # Rename via Details PATCH
+    # Rename via Details PATCH (workspace stays anchored at the permanent UUID directory)
+    uuid_dir = svc.item_dir("old.book.id")
     r = client.patch("/api/items/old.book.id", json={"identifier": "new.book.id", "title": "Renamed Title"})
     assert r.status_code == 200
     body = r.json()
@@ -2228,6 +2229,7 @@ def test_edit_book_identifier(tmp_path):
     assert len(body["leaves"]) == 6
     assert client.get("/api/items/old.book.id").status_code == 404
     assert not svc.item_dir("old.book.id").exists()
+    assert svc.item_dir("new.book.id") == uuid_dir
     assert (svc.item_dir("new.book.id") / "capture" / "0000.jpg").exists()
     assert client.get("/api/items/new.book.id/leaves/0/image").status_code == 200
 
@@ -2236,6 +2238,7 @@ def test_edit_book_identifier(tmp_path):
     assert r2.status_code == 200
     assert r2.json()["identifier"] == "final.book.id"
     assert not svc.item_dir("new.book.id").exists()
+    assert svc.item_dir("final.book.id") == uuid_dir
 
     # Finish & package uses the new identifier for output files, and locks further renames
     assert client.post("/api/items/final.book.id/finish").status_code == 200
@@ -2467,6 +2470,119 @@ def test_books_page_exposes_created_and_modified_timestamps_and_ui_controls(tmp_
         'function syncStripScroll()', 'syncStripScroll();', '.tile.showing',
     ):
         assert marker in html
+
+
+def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from openscribe.store import Store
+
+    # 1. Stray folder named after target identifier must never block renaming or Portal UUID sync
+    live_dir = tmp_path / "live"
+    s1 = Settings(data_dir=str(live_dir), local_books_dir=str(tmp_path / "live_books"), scan_mode="book", background_process=False)
+    app = create_app(s1)
+    svc = app.state.station
+    c = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert c.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    made = c.post("/api/items", json={"identifier": "sok.air.initial", "title": "All India Reporter"}).json()
+    uid = made["id"]
+    assert svc._UUID_RE.match(uid)
+    assert svc.item_dir("sok.air.initial") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "sok.air.initial"
+
+    # Simulate an unlinked leftover directory on disk with the desired identifier name
+    stray = live_dir / "items" / "alf.the-all-india-reporter-vol-79-1992"
+    stray.mkdir(parents=True, exist_ok=True)
+    (stray / "leftover.txt").write_text("old", encoding="utf-8")
+
+    r_ren = c.patch("/api/items/sok.air.initial", json={"identifier": "alf.the-all-india-reporter-vol-79-1992"})
+    assert r_ren.status_code == 200, r_ren.text
+    assert r_ren.json()["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    assert svc.item_dir("alf.the-all-india-reporter-vol-79-1992") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    serialized = svc.portal._serialize_book(svc.store.get_item_by_id(uid))
+    assert serialized["item_uuid"] == uid and serialized["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+
+    # Collision dir sharing renamed identifier merges missing files cleanly; unlinked dir is quarantined
+    unlinked = live_dir / "items" / "unlinked.stray.scan"
+    unlinked.mkdir(parents=True, exist_ok=True)
+    (unlinked / "junk.txt").write_text("stray", encoding="utf-8")
+    dry = svc.migrate_uuid_storage(dry_run=True)
+    assert [m["identifier"] for m in dry["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in dry["orphaned"]] == ["unlinked.stray.scan"]
+    assert stray.exists() and unlinked.exists()
+    live_mig = svc.migrate_uuid_storage(dry_run=False)
+    assert [m["identifier"] for m in live_mig["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in live_mig["orphaned"]] == ["unlinked.stray.scan"]
+    assert not stray.exists() and not unlinked.exists()
+    assert (live_dir / "items" / uid / "leftover.txt").exists()
+    quarantined = list((live_dir / "orphan_items").glob("unlinked.stray.scan_*/junk.txt"))
+    assert len(quarantined) == 1
+
+    # 2. Legacy Station startup migration: non-UUID DB id, legacy item/<ident>/, collision merge, empty stray & orphan
+    leg_root = tmp_path / "legacy"
+    leg_root.mkdir(parents=True)
+    store = Store(leg_root / "station.db")
+    legacy_book = store.create_item(
+        id="legacyhex123", identifier="sok.legacy.book1", title="Legacy Scan",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    store.add_event("legacyhex123", "identifier_assigned", operator="op1")
+    coll_uid = "11111111-2222-4333-8444-555555555555"
+    store.create_item(
+        id=coll_uid, identifier="sok.collision.book2", title="Collision Book",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    with store.conn() as db:
+        db.execute("UPDATE items SET updated_at = 100.0")
+
+    (leg_root / "items" / "sok.legacy.book1" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").write_bytes(b"LEGACY-JPG")
+    (leg_root / "items" / coll_uid / "capture").mkdir(parents=True)
+    (leg_root / "items" / coll_uid / "capture" / "0000.jpg").write_bytes(b"NEW-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "capture" / "0000.jpg").write_bytes(b"OLD-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "raw").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "raw" / "0000.jpg").write_bytes(b"OLD-RAW")
+    (leg_root / "items" / "empty.leftover.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir" / "notes.txt").write_text("orphan", encoding="utf-8")
+
+    # Dry-run inspection first without Station.__init__ auto-migration
+    raw_st = Station.__new__(Station)
+    raw_st.s = Settings(data_dir=str(leg_root))
+    raw_st.root = leg_root
+    raw_st.store = store
+    dry_res = raw_st.migrate_uuid_storage(dry_run=True)
+    assert dry_res["uuids_backfilled"] == 1
+    assert [m["identifier"] for m in dry_res["migrated"]] == ["sok.legacy.book1"]
+    assert [m["identifier"] for m in dry_res["merged"]] == ["sok.collision.book2"]
+    assert dry_res["cleaned_empty"] == ["empty.leftover.dir"]
+    assert [o["folder"] for o in dry_res["orphaned"]] == ["stray.nonempty.dir"]
+    assert (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").exists()
+
+    # Boot real Station: runs migration automatically & idempotently
+    leg_station = Station(Settings(data_dir=str(leg_root), scan_mode="book"))
+    migrated_book = leg_station.store.get_item("sok.legacy.book1")
+    assert migrated_book and leg_station._UUID_RE.match(migrated_book["id"])
+    assert migrated_book["updated_at"] > 100.0
+    assert (leg_root / "items" / migrated_book["id"] / "capture" / "0000.jpg").read_bytes() == b"LEGACY-JPG"
+    assert json.loads((leg_root / "items" / migrated_book["id"] / "item.json").read_text())["uuid"] == migrated_book["id"]
+    assert not (leg_root / "items" / "sok.legacy.book1").exists()
+    assert not (leg_root / "items" / "sok.collision.book2").exists()
+    assert (leg_root / "items" / coll_uid / "capture" / "0000.jpg").read_bytes() == b"NEW-CAP"
+    assert (leg_root / "items" / coll_uid / "raw" / "0000.jpg").read_bytes() == b"OLD-RAW"
+    assert not (leg_root / "items" / "empty.leftover.dir").exists()
+    assert not (leg_root / "items" / "stray.nonempty.dir").exists()
+    assert len(list((leg_root / "orphan_items").glob("stray.nonempty.dir_*/notes.txt"))) == 1
+
+    # Second run is a complete no-op
+    noop = leg_station.migrate_uuid_storage(dry_run=False)
+    assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
 
     # Metadata field grouping: Identifier stays at top; Title/Creator/Publisher/Date/Language/ISBN together before Volume/Collection set
     new_form = html.split('<form class="grid" id="new">', 1)[1].split('</form>', 1)[0]
@@ -2714,6 +2830,119 @@ def test_stage2_review_rerun_qa_autocrop_deskew_skew_and_batch(tmp_path, monkeyp
         assert marker in html
 
 
+def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from openscribe.store import Store
+
+    # 1. Stray folder named after target identifier must never block renaming or Portal UUID sync
+    live_dir = tmp_path / "live"
+    s1 = Settings(data_dir=str(live_dir), local_books_dir=str(tmp_path / "live_books"), scan_mode="book", background_process=False)
+    app = create_app(s1)
+    svc = app.state.station
+    c = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert c.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    made = c.post("/api/items", json={"identifier": "sok.air.initial", "title": "All India Reporter"}).json()
+    uid = made["id"]
+    assert svc._UUID_RE.match(uid)
+    assert svc.item_dir("sok.air.initial") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "sok.air.initial"
+
+    # Simulate an unlinked leftover directory on disk with the desired identifier name
+    stray = live_dir / "items" / "alf.the-all-india-reporter-vol-79-1992"
+    stray.mkdir(parents=True, exist_ok=True)
+    (stray / "leftover.txt").write_text("old", encoding="utf-8")
+
+    r_ren = c.patch("/api/items/sok.air.initial", json={"identifier": "alf.the-all-india-reporter-vol-79-1992"})
+    assert r_ren.status_code == 200, r_ren.text
+    assert r_ren.json()["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    assert svc.item_dir("alf.the-all-india-reporter-vol-79-1992") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    serialized = svc.portal._serialize_book(svc.store.get_item_by_id(uid))
+    assert serialized["item_uuid"] == uid and serialized["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+
+    # Collision dir sharing renamed identifier merges missing files cleanly; unlinked dir is quarantined
+    unlinked = live_dir / "items" / "unlinked.stray.scan"
+    unlinked.mkdir(parents=True, exist_ok=True)
+    (unlinked / "junk.txt").write_text("stray", encoding="utf-8")
+    dry = svc.migrate_uuid_storage(dry_run=True)
+    assert [m["identifier"] for m in dry["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in dry["orphaned"]] == ["unlinked.stray.scan"]
+    assert stray.exists() and unlinked.exists()
+    live_mig = svc.migrate_uuid_storage(dry_run=False)
+    assert [m["identifier"] for m in live_mig["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in live_mig["orphaned"]] == ["unlinked.stray.scan"]
+    assert not stray.exists() and not unlinked.exists()
+    assert (live_dir / "items" / uid / "leftover.txt").exists()
+    quarantined = list((live_dir / "orphan_items").glob("unlinked.stray.scan_*/junk.txt"))
+    assert len(quarantined) == 1
+
+    # 2. Legacy Station startup migration: non-UUID DB id, legacy item/<ident>/, collision merge, empty stray & orphan
+    leg_root = tmp_path / "legacy"
+    leg_root.mkdir(parents=True)
+    store = Store(leg_root / "station.db")
+    legacy_book = store.create_item(
+        id="legacyhex123", identifier="sok.legacy.book1", title="Legacy Scan",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    store.add_event("legacyhex123", "identifier_assigned", operator="op1")
+    coll_uid = "11111111-2222-4333-8444-555555555555"
+    store.create_item(
+        id=coll_uid, identifier="sok.collision.book2", title="Collision Book",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    with store.conn() as db:
+        db.execute("UPDATE items SET updated_at = 100.0")
+
+    (leg_root / "items" / "sok.legacy.book1" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").write_bytes(b"LEGACY-JPG")
+    (leg_root / "items" / coll_uid / "capture").mkdir(parents=True)
+    (leg_root / "items" / coll_uid / "capture" / "0000.jpg").write_bytes(b"NEW-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "capture" / "0000.jpg").write_bytes(b"OLD-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "raw").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "raw" / "0000.jpg").write_bytes(b"OLD-RAW")
+    (leg_root / "items" / "empty.leftover.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir" / "notes.txt").write_text("orphan", encoding="utf-8")
+
+    # Dry-run inspection first without Station.__init__ auto-migration
+    raw_st = Station.__new__(Station)
+    raw_st.s = Settings(data_dir=str(leg_root))
+    raw_st.root = leg_root
+    raw_st.store = store
+    dry_res = raw_st.migrate_uuid_storage(dry_run=True)
+    assert dry_res["uuids_backfilled"] == 1
+    assert [m["identifier"] for m in dry_res["migrated"]] == ["sok.legacy.book1"]
+    assert [m["identifier"] for m in dry_res["merged"]] == ["sok.collision.book2"]
+    assert dry_res["cleaned_empty"] == ["empty.leftover.dir"]
+    assert [o["folder"] for o in dry_res["orphaned"]] == ["stray.nonempty.dir"]
+    assert (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").exists()
+
+    # Boot real Station: runs migration automatically & idempotently
+    leg_station = Station(Settings(data_dir=str(leg_root), scan_mode="book"))
+    migrated_book = leg_station.store.get_item("sok.legacy.book1")
+    assert migrated_book and leg_station._UUID_RE.match(migrated_book["id"])
+    assert migrated_book["updated_at"] > 100.0
+    assert (leg_root / "items" / migrated_book["id"] / "capture" / "0000.jpg").read_bytes() == b"LEGACY-JPG"
+    assert json.loads((leg_root / "items" / migrated_book["id"] / "item.json").read_text())["uuid"] == migrated_book["id"]
+    assert not (leg_root / "items" / "sok.legacy.book1").exists()
+    assert not (leg_root / "items" / "sok.collision.book2").exists()
+    assert (leg_root / "items" / coll_uid / "capture" / "0000.jpg").read_bytes() == b"NEW-CAP"
+    assert (leg_root / "items" / coll_uid / "raw" / "0000.jpg").read_bytes() == b"OLD-RAW"
+    assert not (leg_root / "items" / "empty.leftover.dir").exists()
+    assert not (leg_root / "items" / "stray.nonempty.dir").exists()
+    assert len(list((leg_root / "orphan_items").glob("stray.nonempty.dir_*/notes.txt"))) == 1
+
+    # Second run is a complete no-op
+    noop = leg_station.migrate_uuid_storage(dry_run=False)
+    assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
+
+
 def test_release_version_and_fullscreen_brand_ui(tmp_path):
     from fastapi.testclient import TestClient
     from openscribe.app import create_app
@@ -2745,6 +2974,119 @@ def test_release_version_and_fullscreen_brand_ui(tmp_path):
         'function renderReleasePill()',
     ):
         assert marker in html
+
+
+def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from openscribe.store import Store
+
+    # 1. Stray folder named after target identifier must never block renaming or Portal UUID sync
+    live_dir = tmp_path / "live"
+    s1 = Settings(data_dir=str(live_dir), local_books_dir=str(tmp_path / "live_books"), scan_mode="book", background_process=False)
+    app = create_app(s1)
+    svc = app.state.station
+    c = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert c.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    made = c.post("/api/items", json={"identifier": "sok.air.initial", "title": "All India Reporter"}).json()
+    uid = made["id"]
+    assert svc._UUID_RE.match(uid)
+    assert svc.item_dir("sok.air.initial") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "sok.air.initial"
+
+    # Simulate an unlinked leftover directory on disk with the desired identifier name
+    stray = live_dir / "items" / "alf.the-all-india-reporter-vol-79-1992"
+    stray.mkdir(parents=True, exist_ok=True)
+    (stray / "leftover.txt").write_text("old", encoding="utf-8")
+
+    r_ren = c.patch("/api/items/sok.air.initial", json={"identifier": "alf.the-all-india-reporter-vol-79-1992"})
+    assert r_ren.status_code == 200, r_ren.text
+    assert r_ren.json()["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    assert svc.item_dir("alf.the-all-india-reporter-vol-79-1992") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    serialized = svc.portal._serialize_book(svc.store.get_item_by_id(uid))
+    assert serialized["item_uuid"] == uid and serialized["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+
+    # Collision dir sharing renamed identifier merges missing files cleanly; unlinked dir is quarantined
+    unlinked = live_dir / "items" / "unlinked.stray.scan"
+    unlinked.mkdir(parents=True, exist_ok=True)
+    (unlinked / "junk.txt").write_text("stray", encoding="utf-8")
+    dry = svc.migrate_uuid_storage(dry_run=True)
+    assert [m["identifier"] for m in dry["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in dry["orphaned"]] == ["unlinked.stray.scan"]
+    assert stray.exists() and unlinked.exists()
+    live_mig = svc.migrate_uuid_storage(dry_run=False)
+    assert [m["identifier"] for m in live_mig["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in live_mig["orphaned"]] == ["unlinked.stray.scan"]
+    assert not stray.exists() and not unlinked.exists()
+    assert (live_dir / "items" / uid / "leftover.txt").exists()
+    quarantined = list((live_dir / "orphan_items").glob("unlinked.stray.scan_*/junk.txt"))
+    assert len(quarantined) == 1
+
+    # 2. Legacy Station startup migration: non-UUID DB id, legacy item/<ident>/, collision merge, empty stray & orphan
+    leg_root = tmp_path / "legacy"
+    leg_root.mkdir(parents=True)
+    store = Store(leg_root / "station.db")
+    legacy_book = store.create_item(
+        id="legacyhex123", identifier="sok.legacy.book1", title="Legacy Scan",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    store.add_event("legacyhex123", "identifier_assigned", operator="op1")
+    coll_uid = "11111111-2222-4333-8444-555555555555"
+    store.create_item(
+        id=coll_uid, identifier="sok.collision.book2", title="Collision Book",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    with store.conn() as db:
+        db.execute("UPDATE items SET updated_at = 100.0")
+
+    (leg_root / "items" / "sok.legacy.book1" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").write_bytes(b"LEGACY-JPG")
+    (leg_root / "items" / coll_uid / "capture").mkdir(parents=True)
+    (leg_root / "items" / coll_uid / "capture" / "0000.jpg").write_bytes(b"NEW-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "capture" / "0000.jpg").write_bytes(b"OLD-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "raw").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "raw" / "0000.jpg").write_bytes(b"OLD-RAW")
+    (leg_root / "items" / "empty.leftover.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir" / "notes.txt").write_text("orphan", encoding="utf-8")
+
+    # Dry-run inspection first without Station.__init__ auto-migration
+    raw_st = Station.__new__(Station)
+    raw_st.s = Settings(data_dir=str(leg_root))
+    raw_st.root = leg_root
+    raw_st.store = store
+    dry_res = raw_st.migrate_uuid_storage(dry_run=True)
+    assert dry_res["uuids_backfilled"] == 1
+    assert [m["identifier"] for m in dry_res["migrated"]] == ["sok.legacy.book1"]
+    assert [m["identifier"] for m in dry_res["merged"]] == ["sok.collision.book2"]
+    assert dry_res["cleaned_empty"] == ["empty.leftover.dir"]
+    assert [o["folder"] for o in dry_res["orphaned"]] == ["stray.nonempty.dir"]
+    assert (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").exists()
+
+    # Boot real Station: runs migration automatically & idempotently
+    leg_station = Station(Settings(data_dir=str(leg_root), scan_mode="book"))
+    migrated_book = leg_station.store.get_item("sok.legacy.book1")
+    assert migrated_book and leg_station._UUID_RE.match(migrated_book["id"])
+    assert migrated_book["updated_at"] > 100.0
+    assert (leg_root / "items" / migrated_book["id"] / "capture" / "0000.jpg").read_bytes() == b"LEGACY-JPG"
+    assert json.loads((leg_root / "items" / migrated_book["id"] / "item.json").read_text())["uuid"] == migrated_book["id"]
+    assert not (leg_root / "items" / "sok.legacy.book1").exists()
+    assert not (leg_root / "items" / "sok.collision.book2").exists()
+    assert (leg_root / "items" / coll_uid / "capture" / "0000.jpg").read_bytes() == b"NEW-CAP"
+    assert (leg_root / "items" / coll_uid / "raw" / "0000.jpg").read_bytes() == b"OLD-RAW"
+    assert not (leg_root / "items" / "empty.leftover.dir").exists()
+    assert not (leg_root / "items" / "stray.nonempty.dir").exists()
+    assert len(list((leg_root / "orphan_items").glob("stray.nonempty.dir_*/notes.txt"))) == 1
+
+    # Second run is a complete no-op
+    noop = leg_station.migrate_uuid_storage(dry_run=False)
+    assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
 
 
 def test_update_indication_and_portal_target_notice(tmp_path, monkeypatch):
@@ -2795,6 +3137,119 @@ def test_update_indication_and_portal_target_notice(tmp_path, monkeypatch):
         assert marker in html
 
 
+def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from openscribe.store import Store
+
+    # 1. Stray folder named after target identifier must never block renaming or Portal UUID sync
+    live_dir = tmp_path / "live"
+    s1 = Settings(data_dir=str(live_dir), local_books_dir=str(tmp_path / "live_books"), scan_mode="book", background_process=False)
+    app = create_app(s1)
+    svc = app.state.station
+    c = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert c.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    made = c.post("/api/items", json={"identifier": "sok.air.initial", "title": "All India Reporter"}).json()
+    uid = made["id"]
+    assert svc._UUID_RE.match(uid)
+    assert svc.item_dir("sok.air.initial") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "sok.air.initial"
+
+    # Simulate an unlinked leftover directory on disk with the desired identifier name
+    stray = live_dir / "items" / "alf.the-all-india-reporter-vol-79-1992"
+    stray.mkdir(parents=True, exist_ok=True)
+    (stray / "leftover.txt").write_text("old", encoding="utf-8")
+
+    r_ren = c.patch("/api/items/sok.air.initial", json={"identifier": "alf.the-all-india-reporter-vol-79-1992"})
+    assert r_ren.status_code == 200, r_ren.text
+    assert r_ren.json()["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    assert svc.item_dir("alf.the-all-india-reporter-vol-79-1992") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    serialized = svc.portal._serialize_book(svc.store.get_item_by_id(uid))
+    assert serialized["item_uuid"] == uid and serialized["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+
+    # Collision dir sharing renamed identifier merges missing files cleanly; unlinked dir is quarantined
+    unlinked = live_dir / "items" / "unlinked.stray.scan"
+    unlinked.mkdir(parents=True, exist_ok=True)
+    (unlinked / "junk.txt").write_text("stray", encoding="utf-8")
+    dry = svc.migrate_uuid_storage(dry_run=True)
+    assert [m["identifier"] for m in dry["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in dry["orphaned"]] == ["unlinked.stray.scan"]
+    assert stray.exists() and unlinked.exists()
+    live_mig = svc.migrate_uuid_storage(dry_run=False)
+    assert [m["identifier"] for m in live_mig["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in live_mig["orphaned"]] == ["unlinked.stray.scan"]
+    assert not stray.exists() and not unlinked.exists()
+    assert (live_dir / "items" / uid / "leftover.txt").exists()
+    quarantined = list((live_dir / "orphan_items").glob("unlinked.stray.scan_*/junk.txt"))
+    assert len(quarantined) == 1
+
+    # 2. Legacy Station startup migration: non-UUID DB id, legacy item/<ident>/, collision merge, empty stray & orphan
+    leg_root = tmp_path / "legacy"
+    leg_root.mkdir(parents=True)
+    store = Store(leg_root / "station.db")
+    legacy_book = store.create_item(
+        id="legacyhex123", identifier="sok.legacy.book1", title="Legacy Scan",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    store.add_event("legacyhex123", "identifier_assigned", operator="op1")
+    coll_uid = "11111111-2222-4333-8444-555555555555"
+    store.create_item(
+        id=coll_uid, identifier="sok.collision.book2", title="Collision Book",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    with store.conn() as db:
+        db.execute("UPDATE items SET updated_at = 100.0")
+
+    (leg_root / "items" / "sok.legacy.book1" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").write_bytes(b"LEGACY-JPG")
+    (leg_root / "items" / coll_uid / "capture").mkdir(parents=True)
+    (leg_root / "items" / coll_uid / "capture" / "0000.jpg").write_bytes(b"NEW-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "capture" / "0000.jpg").write_bytes(b"OLD-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "raw").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "raw" / "0000.jpg").write_bytes(b"OLD-RAW")
+    (leg_root / "items" / "empty.leftover.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir" / "notes.txt").write_text("orphan", encoding="utf-8")
+
+    # Dry-run inspection first without Station.__init__ auto-migration
+    raw_st = Station.__new__(Station)
+    raw_st.s = Settings(data_dir=str(leg_root))
+    raw_st.root = leg_root
+    raw_st.store = store
+    dry_res = raw_st.migrate_uuid_storage(dry_run=True)
+    assert dry_res["uuids_backfilled"] == 1
+    assert [m["identifier"] for m in dry_res["migrated"]] == ["sok.legacy.book1"]
+    assert [m["identifier"] for m in dry_res["merged"]] == ["sok.collision.book2"]
+    assert dry_res["cleaned_empty"] == ["empty.leftover.dir"]
+    assert [o["folder"] for o in dry_res["orphaned"]] == ["stray.nonempty.dir"]
+    assert (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").exists()
+
+    # Boot real Station: runs migration automatically & idempotently
+    leg_station = Station(Settings(data_dir=str(leg_root), scan_mode="book"))
+    migrated_book = leg_station.store.get_item("sok.legacy.book1")
+    assert migrated_book and leg_station._UUID_RE.match(migrated_book["id"])
+    assert migrated_book["updated_at"] > 100.0
+    assert (leg_root / "items" / migrated_book["id"] / "capture" / "0000.jpg").read_bytes() == b"LEGACY-JPG"
+    assert json.loads((leg_root / "items" / migrated_book["id"] / "item.json").read_text())["uuid"] == migrated_book["id"]
+    assert not (leg_root / "items" / "sok.legacy.book1").exists()
+    assert not (leg_root / "items" / "sok.collision.book2").exists()
+    assert (leg_root / "items" / coll_uid / "capture" / "0000.jpg").read_bytes() == b"NEW-CAP"
+    assert (leg_root / "items" / coll_uid / "raw" / "0000.jpg").read_bytes() == b"OLD-RAW"
+    assert not (leg_root / "items" / "empty.leftover.dir").exists()
+    assert not (leg_root / "items" / "stray.nonempty.dir").exists()
+    assert len(list((leg_root / "orphan_items").glob("stray.nonempty.dir_*/notes.txt"))) == 1
+
+    # Second run is a complete no-op
+    noop = leg_station.migrate_uuid_storage(dry_run=False)
+    assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
+
+
 def test_identifier_rename_across_book_details_metadata_and_filesystem(tmp_path):
     from fastapi.testclient import TestClient
     from openscribe.app import create_app
@@ -2817,13 +3272,15 @@ def test_identifier_rename_across_book_details_metadata_and_filesystem(tmp_path)
     (svc.repub.outbox / "sok.orig.book1").mkdir(parents=True, exist_ok=True)
     (svc.repub.outbox / "sok.orig.book1" / "marker.txt").write_text("x", encoding="utf-8")
 
-    # 1. Rename via Book/Details PATCH endpoint
+    # 1. Rename via Book/Details PATCH endpoint (keeps permanent UUID workspace intact)
+    orig_uuid_dir = svc.item_dir("sok.orig.book1")
     r1 = client.patch("/api/items/sok.orig.book1", json={"identifier": "sok.details.book2"})
     assert r1.status_code == 200
     assert r1.json()["identifier"] == "sok.details.book2"
     assert client.get("/api/items/sok.orig.book1").status_code == 404
     assert [b["identifier"] for b in client.get("/api/items").json()] == ["sok.details.book2"]
-    assert not svc.item_dir("sok.orig.book1").exists() and svc.item_dir("sok.details.book2").exists()
+    assert not svc.item_dir("sok.orig.book1").exists() and svc.item_dir("sok.details.book2") == orig_uuid_dir
+    assert json.loads((orig_uuid_dir / "item.json").read_text())["identifier"] == "sok.details.book2"
     assert not (svc.local_books_dir() / "sok.orig.book1").exists() and (svc.local_books_dir() / "sok.details.book2" / "marker.txt").exists()
     assert not (svc.repub.outbox / "sok.orig.book1").exists() and (svc.repub.outbox / "sok.details.book2" / "marker.txt").exists()
 
@@ -2831,6 +3288,8 @@ def test_identifier_rename_across_book_details_metadata_and_filesystem(tmp_path)
     r2 = client.post("/api/items/sok.details.book2/confirm-metadata", json={"fields": {"identifier": "sok.meta.book3"}})
     assert r2.status_code == 200
     assert r2.json()["identifier"] == "sok.meta.book3"
+    assert svc.item_dir("sok.meta.book3") == orig_uuid_dir
+    assert json.loads((orig_uuid_dir / "item.json").read_text())["identifier"] == "sok.meta.book3"
     assert client.get("/api/items/sok.details.book2").status_code == 404
     assert [b["identifier"] for b in client.get("/api/items").json()] == ["sok.meta.book3"]
 
@@ -2850,6 +3309,119 @@ def test_identifier_rename_across_book_details_metadata_and_filesystem(tmp_path)
         '<input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || \'\')}" value="${esc(item.identifier || \'\')}" minlength="5" maxlength="80"',
     ):
         assert marker in html
+
+
+def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from openscribe.store import Store
+
+    # 1. Stray folder named after target identifier must never block renaming or Portal UUID sync
+    live_dir = tmp_path / "live"
+    s1 = Settings(data_dir=str(live_dir), local_books_dir=str(tmp_path / "live_books"), scan_mode="book", background_process=False)
+    app = create_app(s1)
+    svc = app.state.station
+    c = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert c.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    made = c.post("/api/items", json={"identifier": "sok.air.initial", "title": "All India Reporter"}).json()
+    uid = made["id"]
+    assert svc._UUID_RE.match(uid)
+    assert svc.item_dir("sok.air.initial") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "sok.air.initial"
+
+    # Simulate an unlinked leftover directory on disk with the desired identifier name
+    stray = live_dir / "items" / "alf.the-all-india-reporter-vol-79-1992"
+    stray.mkdir(parents=True, exist_ok=True)
+    (stray / "leftover.txt").write_text("old", encoding="utf-8")
+
+    r_ren = c.patch("/api/items/sok.air.initial", json={"identifier": "alf.the-all-india-reporter-vol-79-1992"})
+    assert r_ren.status_code == 200, r_ren.text
+    assert r_ren.json()["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    assert svc.item_dir("alf.the-all-india-reporter-vol-79-1992") == live_dir / "items" / uid
+    assert json.loads((live_dir / "items" / uid / "item.json").read_text())["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+    serialized = svc.portal._serialize_book(svc.store.get_item_by_id(uid))
+    assert serialized["item_uuid"] == uid and serialized["identifier"] == "alf.the-all-india-reporter-vol-79-1992"
+
+    # Collision dir sharing renamed identifier merges missing files cleanly; unlinked dir is quarantined
+    unlinked = live_dir / "items" / "unlinked.stray.scan"
+    unlinked.mkdir(parents=True, exist_ok=True)
+    (unlinked / "junk.txt").write_text("stray", encoding="utf-8")
+    dry = svc.migrate_uuid_storage(dry_run=True)
+    assert [m["identifier"] for m in dry["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in dry["orphaned"]] == ["unlinked.stray.scan"]
+    assert stray.exists() and unlinked.exists()
+    live_mig = svc.migrate_uuid_storage(dry_run=False)
+    assert [m["identifier"] for m in live_mig["merged"]] == ["alf.the-all-india-reporter-vol-79-1992"]
+    assert [o["folder"] for o in live_mig["orphaned"]] == ["unlinked.stray.scan"]
+    assert not stray.exists() and not unlinked.exists()
+    assert (live_dir / "items" / uid / "leftover.txt").exists()
+    quarantined = list((live_dir / "orphan_items").glob("unlinked.stray.scan_*/junk.txt"))
+    assert len(quarantined) == 1
+
+    # 2. Legacy Station startup migration: non-UUID DB id, legacy item/<ident>/, collision merge, empty stray & orphan
+    leg_root = tmp_path / "legacy"
+    leg_root.mkdir(parents=True)
+    store = Store(leg_root / "station.db")
+    legacy_book = store.create_item(
+        id="legacyhex123", identifier="sok.legacy.book1", title="Legacy Scan",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    store.add_event("legacyhex123", "identifier_assigned", operator="op1")
+    coll_uid = "11111111-2222-4333-8444-555555555555"
+    store.create_item(
+        id=coll_uid, identifier="sok.collision.book2", title="Collision Book",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="scribing",
+    )
+    with store.conn() as db:
+        db.execute("UPDATE items SET updated_at = 100.0")
+
+    (leg_root / "items" / "sok.legacy.book1" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").write_bytes(b"LEGACY-JPG")
+    (leg_root / "items" / coll_uid / "capture").mkdir(parents=True)
+    (leg_root / "items" / coll_uid / "capture" / "0000.jpg").write_bytes(b"NEW-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "capture").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "capture" / "0000.jpg").write_bytes(b"OLD-CAP")
+    (leg_root / "items" / "sok.collision.book2" / "raw").mkdir(parents=True)
+    (leg_root / "items" / "sok.collision.book2" / "raw" / "0000.jpg").write_bytes(b"OLD-RAW")
+    (leg_root / "items" / "empty.leftover.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir").mkdir(parents=True)
+    (leg_root / "items" / "stray.nonempty.dir" / "notes.txt").write_text("orphan", encoding="utf-8")
+
+    # Dry-run inspection first without Station.__init__ auto-migration
+    raw_st = Station.__new__(Station)
+    raw_st.s = Settings(data_dir=str(leg_root))
+    raw_st.root = leg_root
+    raw_st.store = store
+    dry_res = raw_st.migrate_uuid_storage(dry_run=True)
+    assert dry_res["uuids_backfilled"] == 1
+    assert [m["identifier"] for m in dry_res["migrated"]] == ["sok.legacy.book1"]
+    assert [m["identifier"] for m in dry_res["merged"]] == ["sok.collision.book2"]
+    assert dry_res["cleaned_empty"] == ["empty.leftover.dir"]
+    assert [o["folder"] for o in dry_res["orphaned"]] == ["stray.nonempty.dir"]
+    assert (leg_root / "items" / "sok.legacy.book1" / "capture" / "0000.jpg").exists()
+
+    # Boot real Station: runs migration automatically & idempotently
+    leg_station = Station(Settings(data_dir=str(leg_root), scan_mode="book"))
+    migrated_book = leg_station.store.get_item("sok.legacy.book1")
+    assert migrated_book and leg_station._UUID_RE.match(migrated_book["id"])
+    assert migrated_book["updated_at"] > 100.0
+    assert (leg_root / "items" / migrated_book["id"] / "capture" / "0000.jpg").read_bytes() == b"LEGACY-JPG"
+    assert json.loads((leg_root / "items" / migrated_book["id"] / "item.json").read_text())["uuid"] == migrated_book["id"]
+    assert not (leg_root / "items" / "sok.legacy.book1").exists()
+    assert not (leg_root / "items" / "sok.collision.book2").exists()
+    assert (leg_root / "items" / coll_uid / "capture" / "0000.jpg").read_bytes() == b"NEW-CAP"
+    assert (leg_root / "items" / coll_uid / "raw" / "0000.jpg").read_bytes() == b"OLD-RAW"
+    assert not (leg_root / "items" / "empty.leftover.dir").exists()
+    assert not (leg_root / "items" / "stray.nonempty.dir").exists()
+    assert len(list((leg_root / "orphan_items").glob("stray.nonempty.dir_*/notes.txt"))) == 1
+
+    # Second run is a complete no-op
+    noop = leg_station.migrate_uuid_storage(dry_run=False)
+    assert noop["uuids_backfilled"] == 0 and noop["migrated"] == [] and noop["merged"] == [] and noop["orphaned"] == []
+
 
 
 
