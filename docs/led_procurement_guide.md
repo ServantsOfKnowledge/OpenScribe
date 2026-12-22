@@ -38,8 +38,8 @@ Reject any LED fixture or strip that cannot certify **all seven** baseline speci
 
 Choose the architecture matching your station cradle type:
 
-### Option A — Custom Dual Linear V-Cradle Bar Kit *(Recommended for Multi-Station Fleets)*
-Instead of bulky stands crowding the operator, mount **matched anodized aluminum LED light bars** along the Left and Right V-cradle superstructure at `45°` to the page planes, both powered from **one shared industrial `24V DC` constant-voltage Mean Well supply**. Driving both wings off the same DC rail guarantees **0% AC flicker** and **nearly identical Left/Right brightness**.
+### Option A — Front &amp; Rear Linear Cradle DC Bar Rig *(Recommended for Multi-Station Fleets)*
+Instead of bulky stands crowding the operator on the sides, mount **two matched anodized aluminum LED light bars on alternate sides of the camera rail—one in front of the scanner (operator side) and one behind it (rear side)** angled at `45°` to the page planes, both powered from **one shared industrial `24V DC` constant-voltage Mean Well supply**. Because both bars span the Left↔Right width symmetrically from front and back, both pages receive **equal Left/Right &amp; Top/Bottom illumination (`L/R Δ < 15`, `T/B Δ < 15`)** with specular reflections bouncing safely clear of the camera lenses and **0% AC flicker**.
 
 | Component | Exact Spec to Order | Est. Unit Cost (INR) | Where to Buy (India) |
 | --- | --- | --- | --- |
@@ -76,8 +76,8 @@ Required for wide **`A2`–`A1` overhead Folio / Map copy stands** where greater
 
 ## 4. Critical Selection & Geometry Rules
 
-1. **The `45°` Rule (Zero Glass / Glossy Paper Glare):** Mount Left and Right lamps at **`45°` incidence angle** relative to each page plane so any mirror reflection bounces away from the opposite camera lens, rather than directly back into it.
-2. **Symmetric Left/Right Spacing:** Measure exact distance (`d_L == d_R`) from lamp face to cradle center. A `15%` closer lamp raises illuminance by **~`38%`** (`1/d²` inverse-square law), immediately triggering OpenScribe’s `lamp_imbalance` QA warning.
+1. **Front &amp; Behind Camera Rail (`45°` Cross-Axis Rule):** Mount the two LED light bars on **alternate front/rear sides of the overhead camera rail** (one in front of the scanner toward the operator, one behind the scanner at symmetrical `~45°` incidence). Any mirror glare from coated paper or V-glass bounces forward/backward along the Front↔Rear axis—completely missing the Left and Right camera lenses—while lighting both cradle halves equally.
+2. **Symmetric Front/Rear Spacing (`d_Front == d_Rear`):** Keep exact equal height and distance from Front and Rear bars to the cradle center. A `15%` closer bar increases illuminance by **~`38%`** (`1/d²` inverse-square law), triggering `uneven_lighting` (`T/B Δ ≥ 38`) in OpenScribe QA.
 3. **Avoid Consumer Smart Bulbs & Household Tube Lights:** Domestic LED battens (`CRI 80`, high blue spike at `450 nm`, poor red `R9`, `100 Hz` ripple) fail archival color accuracy and introduce subtle banding and yellowish/greenish casts that cannot be recovered by white balance alone.
 4. **Add Cross-Polarization Only When Needed:** For heavily varnished covers, glossy plates, or V-glass reflections on legacy cradles, place **linear polarizer film** (`0°`) over the LED diffusers and **circular polarizing filters (CPL)** rotated `90°` on the camera lenses (note this costs ~`2–2.5` stops of light, so pair with Option A high-output bars or Option C `70W` COBs).
 

@@ -400,27 +400,14 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
     <section class="chapter" id="ch8">
       <div class="part-tag">Part III &middot; Hardware &amp; Light</div>
       <h2>Chapter 8: Expected Light Sources &amp; Illumination Engineering</h2>
-      <div class="diagram">
-        <svg viewBox="0 0 880 265" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
-          <defs><marker id="ray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/></marker></defs>
-          <rect x="65" y="24" width="150" height="34" rx="6" fill="#fef3c7" stroke="#d97706"/><text x="80" y="45" font-size="11.5" font-weight="600" fill="#92400e">Left LED (5000K CRI95+)</text>
-          <rect x="665" y="24" width="150" height="34" rx="6" fill="#fef3c7" stroke="#d97706"/><text x="675" y="45" font-size="11.5" font-weight="600" fill="#92400e">Right LED (5000K CRI95+)</text>
-          <rect x="250" y="34" width="100" height="32" rx="6" fill="#e5e7eb" stroke="#374151"/><text x="271" y="54" font-size="11" font-weight="600">Right Cam</text>
-          <rect x="530" y="34" width="100" height="32" rx="6" fill="#e5e7eb" stroke="#374151"/><text x="554" y="54" font-size="11" font-weight="600">Left Cam</text>
-          <line x1="160" y1="58" x2="360" y2="180" stroke="#d97706" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#ray)"/>
-          <line x1="720" y1="58" x2="520" y2="180" stroke="#d97706" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#ray)"/>
-          <text x="150" y="128" font-size="10.5" fill="#92400e">45&deg; copy angle (zero platen glare)</text>
-          <line x1="300" y1="66" x2="525" y2="182" stroke="#1b4d3e" stroke-width="1.5"/>
-          <line x1="580" y1="66" x2="355" y2="182" stroke="#1b4d3e" stroke-width="1.5"/>
-          <polyline points="280,150 440,220 600,150" fill="none" stroke="#171717" stroke-width="4" stroke-linecap="round"/>
-          <line x1="305" y1="146" x2="440" y2="205" stroke="#2563eb" stroke-width="2"/>
-          <line x1="440" y1="205" x2="575" y2="146" stroke="#2563eb" stroke-width="2"/>
-          <text x="330" y="242" font-size="11.5" font-weight="600">90&deg;–120&deg; Archival V-Cradle &amp; Glass Platen</text>
-        </svg>
-      </div>
+      <figure class="shot">
+        <img src="/assets/handbook/09-cradle-lighting.png" alt="Scribe Cradle Front & Behind Camera Rail Lighting Geometry">
+        <figcaption><b>Figure 3B:</b> Dual 45&deg; diffused LED bars mounted in front of the scanner (operator side) and behind it on alternate sides of the camera crossbar, powered by a shared flicker-free 24V DC PSU.</figcaption>
+      </figure>
       <ul>
-        <li><b>Recommended Light Sources:</b> Continuous <b>CRI &ge; 95 / TLCI &ge; 95 / R9 &ge; 80</b> daylight LEDs (<b>5000K–5600K</b>) on <b>constant-current flicker-free</b> drivers behind large diffusers. Use <b>cross-polarization</b> (polarizing film on LEDs + CPL on lenses at 90&deg;) for glossy plates; cold UV-free LEDs (&lt; 10 &mu;W/lm) for rare manuscripts/palm leaves.</li>
-        <li><b>Never Use:</b> PWM-dimmed shop LEDs (horizontal banding at 1/100 s shutters), overhead ceiling tubes, window sunlight, or on-camera flash.</li>
+        <li><b>Front &amp; Behind Camera Axis (45&deg;):</b> Placing one bar in front and one behind the overhead camera crossbar bounces glass/paper specular glare clear of both Left/Right lenses while illuminating both pages symmetrically (<code>|L - R| &lt; 40</code>, <code>T/B Δ &lt; 38</code>).</li>
+        <li><b>Recommended Light Sources:</b> Continuous <b>CRI &ge; 95 / TLCI &ge; 95 / R9 &ge; 85</b> daylight LEDs (<b>5000K–5600K</b>, shared <b>24V DC Mean Well PSU</b> or <b>&gt; 25 kHz PWM</b>) behind opal diffusers. See <code>docs/SOK_OpenScribe_LED_Procurement_Guide.pdf</code> for the complete India BOM &amp; acceptance tests.</li>
+        <li><b>Never Use:</b> PWM-dimmed shop LEDs (horizontal banding at 1/125 s shutters), overhead ceiling tubes, window sunlight, or on-camera flash.</li>
       </ul>
     </section>
 
@@ -433,7 +420,7 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
         <img src="/assets/handbook/02-books-home.png" alt="OpenScribe Books Home">
         <figcaption><b>Figure 4:</b> Books home screen showing the Startup Rig Calibration status bar, quick filter (<code>/</code>), New book shortcut (<code>N</code>), and book workflow badges.</figcaption>
       </figure>
-      <p><b>New Book (<code>N</code>), Full-Screen Workspace (<code>E</code>) &amp; Guided Capture:</b> Opening Capture pre-warms persistent <code>gphoto2 --shell</code> sessions (with idle keep-alive). <b>Capture</b> and <b>Pages</b> open in Full-Screen Scribing Mode (<code>E</code> toggles Normal view; <b>OS fullscreen</b> hides browser chrome) while keeping the 4-stage pipeline bar visible and placing the compact <code>Finish capture (⇧↵)</code> button below pages after <code>Auto-crop leaf</code>. Fill direct <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> in <b>New book</b>. Place physical <b>Color Card on Left</b> and <b>Cover on Right</b> on Spread 0 (<code>0</code>-based book page count starts at Cover), lock Spread 1 laser borders (or click <b>Reuse last laser preset</b>), and shoot continuously via <code>Space</code> or an <code>F13</code> USB foot pedal with single-decode 24 MP background CV, 1/4 DCT previews, hardlinks, and <code>/progress</code> delta polling (~14.4 s/spread wait saved).</p>
+      <p><b>New Book (<code>N</code>), Full-Screen Workspace (<code>E</code>) &amp; Continuous Capture:</b> On <b>Books</b>, view <b>Operator</b>, <b>Date created</b>, and <b>Last modified</b> timestamps with clickable column sorting, date filters, and <b>Remove from queue</b>. Pressing <code>N</code> puts focus straight into <b>Title</b>—Unicode scripts transliterate automatically into unique IA <code>5–100</code> character identifiers with a remembered prefix, locked until <b>Edit</b> across New Book, Details, and Metadata. Opening Capture pre-warms persistent <code>gphoto2 --shell</code> sessions (with idle keep-alive). <b>Capture</b> and <b>Pages</b> open in Full-Screen Scribing Mode (<code>E</code> toggles Normal view) with the 4-stage pipeline bar and compact <code>Finish capture (⇧↵)</code> below pages. Fill direct <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code>; place physical <b>Color Card on Left</b> and <b>Cover on Right</b> on Spread 0 (<code>0</code>-based book page count starts at Cover); lock Spread 1 laser borders (automatically calculating book physical size and skipping per-spread re-detection on Spread 2+); and shoot continuously via <code>Space</code> or an <code>F13</code> USB foot pedal, navigating spreads with <code>←</code>/<code>→</code> arrows and running 1-click spread <b>Auto-crop (<code>K</code>)</b> / <b>Auto-deskew (<code>W</code>)</b>.</p>
       <figure class="shot">
         <img src="/assets/handbook/03-capture-view.png" alt="OpenScribe Live Capture Workspace">
         <figcaption><b>Figure 5:</b> Capture view with Left Color Card + Right Cover, 1:1 crop telemetry strip, quick Title/Tech/Index tags, and bottom-right exposure balance alert.</figcaption>
@@ -452,8 +439,8 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
       <table>
         <thead><tr><th>Key</th><th>Action</th><th>Key</th><th>Action</th></tr></thead>
         <tbody>
-          <tr><td><code>Space</code> / <code>F13</code> / <code>I</code></td><td>Shoot (foot pedal / mid-book confirm) / Insert modal</td><td><code>1</code>–<code>9</code></td><td>Set page type (<code>3</code> Title, <code>4</code> Tech, <code>5</code> Index, <code>6</code> Color Card)</td></tr>
-          <tr><td><code>W</code> / <code>K</code> / <code>X</code></td><td>Auto-deskew / Auto-crop / Crop box</td><td><code>M</code> / <code>⇧↵</code></td><td>Extract/confirm metadata / Finish, Package, Send</td></tr>
+          <tr><td><code>Space</code> / <code>F13</code> / <code>← →</code></td><td>Shoot (foot pedal / mid-book) / Next &amp; Prev spread</td><td><code>1</code>–<code>9</code></td><td>Set page type (<code>3</code> Title, <code>4</code> Tech, <code>5</code> Index, <code>6</code> Color Card)</td></tr>
+          <tr><td><code>W</code> / <code>K</code> / <code>X</code></td><td>Auto-deskew / Auto-crop (spread or 1 leaf) / Crop box</td><td><code>M</code> / <code>⇧↵</code></td><td>Extract/confirm metadata / Finish, Package, Send</td></tr>
           <tr><td><code>Z</code> / <code>F</code> / <code>E</code> / <code>R</code> / <code>V</code></td><td>Zoom / Leaf Full View / Full Screen / Retake / Rotate</td><td><code>T</code> / <code>Ctrl/⌘+Z</code> / <code>Del</code></td><td>Torn-page Scan Log / Undo / Delete</td></tr>
         </tbody>
       </table>
@@ -498,8 +485,8 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
         <thead><tr><th>Area</th><th>Endpoints</th></tr></thead>
         <tbody>
           <tr><td><b>Auth &amp; Portal</b></td><td><code>GET /api/auth/status</code>, <code>POST /api/auth/{setup,login,logout,password,enroll}</code>, <code>POST /api/portal/{enroll,sync,disconnect}</code></td></tr>
-          <tr><td><b>Station &amp; Cameras</b></td><td><code>GET /api/config</code>, <code>PUT /api/station</code>, <code>GET /api/station/{diagnostics,cameras/detect,updates}</code>, <code>POST /api/station/{calibrate,release-usb,updates/{check,apply},cameras/{test,config,config/set,check-parity,sync-config,optimize}}</code>, <code>POST /api/cameras/{role}/preview</code></td></tr>
-          <tr><td><b>Books &amp; Metadata</b></td><td><code>GET/POST /api/items</code>, <code>POST /api/items/{id}/{shoot,shoot-insert,insert,undo,extract-metadata,confirm-metadata,ocr-pdf,finish,reopen,package,push}</code></td></tr>
+          <tr><td><b>Station &amp; Cameras</b></td><td><code>GET /api/config</code>, <code>PUT /api/station</code>, <code>GET /api/station/{diagnostics,cameras/detect,updates}</code>, <code>POST /api/station/{calibrate,release-usb,restart,updates/{check,apply},cameras/{test,config,config/set,check-parity,sync-config,optimize}}</code>, <code>POST /api/cameras/{role}/preview</code></td></tr>
+          <tr><td><b>Books &amp; Metadata</b></td><td><code>GET/POST/DELETE /api/items{,/suggest-identifier}</code>, <code>POST /api/items/{id}/{shoot,shoot-insert,insert,undo,extract-metadata,confirm-metadata,ocr-pdf,finish,reopen,package,package-async,push}</code></td></tr>
           <tr><td><b>Leaves &amp; Output</b></td><td><code>PATCH/DELETE /api/items/{id}/leaves/{leaf}</code>, <code>POST .../leaves/{leaf}/{retake,retake-spread,process,qa-notes}</code>, <code>GET /api/items/{id}/{output,history,output/download/{kind}}</code></td></tr>
         </tbody>
       </table>

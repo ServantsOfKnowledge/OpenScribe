@@ -392,24 +392,16 @@ Instead of hunting through camera menus, OpenScribe reads live `gphoto2` / `ptp`
 
 Light quality governs tonal accuracy before a single pixel hits the sensor. Poor illumination causes glare hotspots, horizontal PWM flicker bands, color shifts, and uneven gutter exposure.
 
-### 8.1 Recommended 45° Cradle Lighting Geometry
+### 8.1 Recommended Front &amp; Behind Camera-Rail 45° Lighting Geometry
 
-```text
-          LEFT LAMP (5000K-5600K)                      RIGHT LAMP (5000K-5600K)
-            [ Softbox / Diffuser ]                      [ Softbox / Diffuser ]
-                      \                                        /
-                       \  45 deg incident                     /  45 deg incident
-                        \  (Zero glare angle)                /
-                         v                                  v
-            LEFT CAM  --------------------------------------------  RIGHT CAM
-           (axis perp.          [ V-Cradle / Glass Platen ]         (axis perp.
-            to R page)         \                           /         to L page)
-                                \   Right Page   Left Page/
-                                 \_______________________/
-                                       Cradle Spine
-```
+![Scribe Cradle Front & Behind Camera Rail Lighting Geometry](../openscribe/static/assets/handbook/09-cradle-lighting.png)
 
-*Position copy lamps near **45° to the page plane** so reflections from glass platens and coated papers bounce away from the opposing camera lens.*
+Mount the **Front LED Bar** (operator side) and **Rear LED Bar** (behind the scanner) on **alternate front/rear sides of the overhead camera crossbar**, angled at **`45°`** down onto the open pages and powered off a **single shared `24V DC` Mean Well PSU**:
+
+- **Zero Lens Reflections:** Because the cameras look Left↔Right across the V-cradle while illumination enters Front↔Rear, any specular glare from coated paper or V-glass bounces forward/backward completely clear of both camera lenses.
+- **Balanced Left/Right &amp; Top/Bottom Exposure:** Spanning the cradle symmetrically from Front and Back keeps both pages balanced (`|L - R| < 40`, `L/R Δ < 34`, `T/B Δ < 38` in OpenScribe QA).
+
+*See the full [Archival LED Lighting Procurement & Selection Guide](led_procurement_guide.md) ([PDF](SOK_OpenScribe_LED_Procurement_Guide.pdf)) for `CRI >= 95` (`R9 >= 85`) specs, `24V` DC linear bar vs studio panel BOMs, and OpenScribe acceptance testing.*
 
 ### 8.2 Light Source Selection Matrix
 
@@ -437,8 +429,9 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 *Figure 4: Books home view showing the live Book/Folio rig calibration banner, search filter (`/`), New book shortcut (`N`), and volume state chips.*
 
 ### 9.2 Capture, Tagging & Metadata Confirmation Workflow
-1. **Start Book (`N`)**: Enter `Identifier` and `Title`, optionally fill `Creator`, `Publisher`, `Date`, and `ISBN` directly in the main popup (no **More details** click needed), and verify or override the pre-selected **Collection set** (from this station's allowed list). `PPI` and `Scanning type` default automatically from station settings.
-2. **Opening Spread (`Space` / `F13`), Full-Screen Workspace (`E`) & Guided Laser Lock**: Opening Capture automatically pre-warms persistent `gphoto2 --shell` sessions (with periodic idle keep-alive so DSLRs don't sleep mid-book). **Capture** and **Pages** open directly in **Full-Screen Scribing Mode** (`E` toggles normal view; **OS fullscreen** hides browser bars) while keeping the 4-stage pipeline bar visible and placing the compact **`Finish capture` (`⇧↵`)** button below the pages after `Auto-crop leaf`. Place the physical **Color Card on Left** and **Cover on Right**, then press **`Space`** (or **`F13` USB foot pedal**). OpenScribe types Leaf 0 `Color Card` and Leaf 1 `Cover` (book page counts start at **`0` for Cover**), then on **Spread 1** lets you lock the laser border outline (or click **Reuse last laser preset**) so Spread 2+ run a single-decode in-memory CV pipeline, 1/4 DCT preview thumbnails, hardlink backups, `/progress` delta polling, and `O(1)` append undo without stalling the shutter (~14.4 s/spread software wait saved on 24 MP spreads).
+1. **Books Queue Traceability, Date Filters & Cleanup**: The Books home screen displays **Operator**, **Date created**, and **Last modified** timestamps (with relative recency and exact local times on hover), clickable column header sorting, **Modified / Created date** range filters (`From` / `To`), and a **Remove from queue** (`Trash`) action for cleaning up test items cleanly.
+2. **Start Book (`N`) — Title-First Focus, Unicode Transliteration & Identifier Lock**: Cursor opens directly in **Title**; typing in Latin/English or any non-Latin Unicode script (Kannada, Devanagari/Hindi, Tamil, Telugu, Malayalam, Bengali, Arabic, CJK, etc.) transliterates cleanly on the fly into a unique Internet Archive identifier (`5–100` characters) using a remembered station prefix (`id_prefix`). Fill `Creator`, `Publisher`, `Date`, and `ISBN` directly in the popup (`PPI` & `Scanning type` inherit automatically). Once created, **Identifier** stays **locked (`readonly`) until `Edit` is clicked** across New Book, **Book Details**, and **Metadata & Rights (`M`)** so title edits never accidentally rename folders or deliverable filenames.
+3. **Opening Spread (`Space` / `F13`), Full-Screen Workspace (`E`), Continuous Shooting & Spread Controls**: Opening Capture pre-warms persistent `gphoto2 --shell` sessions (with periodic idle keep-alive so DSLRs don't sleep mid-book). **Capture** and **Pages** open directly in **Full-Screen Scribing Mode** (`E` toggles normal view; **OS fullscreen** hides browser bars) while keeping the 4-stage pipeline bar visible and placing the compact **`Finish capture` (`⇧↵`)** button below the pages after `Auto-crop leaf`. Place the physical **Color Card on Left** and **Cover on Right**, then press **`Space`** (or **`F13` USB foot pedal**). OpenScribe types Leaf 0 `Color Card` and Leaf 1 `Cover` (book page counts start at **`0` for Cover**), then on **Spread 1** lets you lock the laser border outline (or click **Reuse last laser preset**), which automatically detects **physical book size** from the laser frame. Locked laser borders skip redundant per-spread edge detection while isolated capture & processing pools keep the shutter responsive for continuous spread-to-spread shooting (~14.4 s/spread wait saved on 24 MP spreads). Use **`←` / `→` arrow keys** to step cleanly by **spread** (unless an individual leaf is chosen), and apply **Auto-crop (`K`)** or **Auto-deskew (`W`)** to **both spread leaves in 1 click** unless a single leaf is selected.
 
 ![Capture Workspace](../openscribe/static/assets/handbook/03-capture-view.png)
 *Figure 5: Live Capture workspace with Left Color Card + Right Cover, dual cm/in rulers, 24-patch reference bar, `0% DPI loss · 360 PPI` Crop Activity indicator, quick Title/Tech/Index tags, and floating bottom-right lighting check alert.*
@@ -471,12 +464,13 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
 
 | Context | Key | Action | Context | Key | Action |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Books** | `N` / `/` | New book pop-up / Filter books | **Capture/Pages** | `W` / `K` / `X` | Auto-deskew / Auto-crop / Crop box |
-| **Book** | `Space` / `F13` | Shoot spread or folio / USB foot pedal | **Capture/Pages** | `Z` / `F` / `E` | Cycle zoom (10–200% / Off) / Full View / Full-screen scribing |
-| **Book** | `I` | Insert Page / Spread / Color Card | **Capture/Pages** | `L` / `S` | Toggle Laser edges / Show-hide preview |
-| **Book** | `1`–`9` | Set type (`3` Title, `4` Tech, `5` Index, `6` Color Card) | **Book** | `Del` / `⇧Del` | Delete page options / Delete spread |
-| **Book** | `R` / `V` | Retake leaf / Rotate +90° | **Book** | `T` / `Ctrl/⌘+Z` | Torn-page Scan Log note / 10-step Undo |
-| **Book** | `M` | Extract & confirm OCR + ISBN metadata | **Workflow** | `⇧Enter` / `O` | Finish, Package, Send / Reopen capture |
+| **Books** | `N` / `/` | New book (Title-first) / Filter books | **Capture/Pages** | `←` / `→` | Previous / Next spread (or leaf if selected) |
+| **Book** | `Space` / `F13` | Shoot spread or folio / USB foot pedal | **Capture/Pages** | `W` / `K` / `X` | Auto-deskew / Auto-crop (spread or 1 leaf) / Crop box |
+| **Book** | `I` | Insert Page / Spread / Color Card | **Capture/Pages** | `Z` / `F` / `E` | Cycle zoom / Full View / Full-screen scribing |
+| **Book** | `1`–`9` | Set type (`3` Title, `4` Tech, `5` Index, `6` Color Card) | **Capture/Pages** | `L` / `S` | Toggle Laser edges / Show-hide preview |
+| **Book** | `R` / `V` | Retake leaf / Rotate +90° | **Book** | `Del` / `⇧Del` | Delete page options / Delete spread |
+| **Book** | `M` | Extract & confirm OCR + ISBN metadata | **Book** | `T` / `Ctrl/⌘+Z` | Torn-page Scan Log note / 10-step Undo |
+| **Workflow** | `⇧Enter` / `O` | Finish, Package, Send / Reopen capture | | | |
 
 ---
 
@@ -517,9 +511,9 @@ Authenticated endpoints require a session cookie; mutating requests require head
 | Area | Endpoints | Purpose |
 | :--- | :--- | :--- |
 | **Auth & Portal** | `GET /api/auth/status`, `POST /api/auth/{setup,login,logout,password,enroll}`, `POST /api/portal/{enroll,sync,disconnect}` | Setup, shift login, portal enrollment & sync |
-| **Station & Hardware** | `GET /api/config`, `GET/PATCH /api/station`, `POST /api/station/{calibrate,laser,capture-pipeline,release-usb}`, `GET/POST /api/station/updates{,/check,/apply}` | Config, Book/Folio calibration, laser, USB lock release, release auto-updater |
+| **Station & Hardware** | `GET /api/config`, `GET/PATCH /api/station`, `POST /api/station/{calibrate,laser,capture-pipeline,release-usb,restart}`, `GET/POST /api/station/updates{,/check,/apply}` | Config, Book/Folio calibration, laser, USB lock release, graceful service restart, release auto-updater |
 | **Camera Diagnostics & Previews** | `GET /api/station/cameras/detect`, `GET /api/station/diagnostics`, `POST /api/station/cameras/{test,config,config/set,check-parity,sync-config,optimize}`, `POST /api/cameras/{role}/preview` | Camera discovery, rotated test shots, calibration sample previews, widget parity, archival optimization |
-| **Books & Capture** | `GET/POST /api/items`, `GET /api/items/{id}/progress`, `POST /api/items/{id}/{shoot,shoot-insert,insert,undo,finish,reopen,package,package-async}`, `GET /api/package-jobs` | Book CRUD, `/progress` delta polling, spread/folio/custom capture, 10-step undo, workflow transitions, and background Package + Repub queue |
+| **Books & Capture** | `GET/POST/DELETE /api/items{,/suggest-identifier}`, `GET /api/items/{id}/progress`, `POST /api/items/{id}/{shoot,shoot-insert,insert,undo,finish,reopen,package,package-async}`, `GET /api/package-jobs` | Book CRUD, transliterated ID suggestions, queue cleanup, `/progress` delta polling, capture, 10-step undo, async Package + Repub queue |
 | **Metadata & OCR** | `POST /api/items/{id}/extract-metadata`, `POST /api/items/{id}/confirm-metadata`, `POST /api/items/{id}/ocr-pdf` | Title/Technical OCR + ISBN lookup, staff confirmation, Searchable PDF & IA OCR |
 | **Leaves & QA** | `PATCH/DELETE /api/items/{id}/leaves/{leaf}`, `POST /api/items/{id}/leaves/{leaf}/{retake,retake-spread,process,qa-notes}`, `POST /api/items/{id}/leaves/delete` | Retype (`1–9`), rotate, retake single/spread, 1:1 crop/deskew/skew/dewarp/reset, batch delete, QA notes |
 | **Scale & Packaging** | `POST /api/items/{id}/{calibrate-scale,detect-size,package,push,retry-push,repub-status,submit-corrections}`, `GET /api/items/{id}/{output,history,output/download/{kind}}` | Metrology calibration, JP2+scandata+meta packaging, downloads, Repub sync |

@@ -6009,7 +6009,7 @@ const GUIDE_QA_ROWS = [
   ['blurry', 'Focus / Motion', 'Laplacian sharpness fell below station threshold (book moved or slow shutter).', 'Keep shutter ≥ 1/125 s, turn on cradle LED panels, hold glass platen steady, and retake the leaf (R).'],
   ['Book tilted / skewed', 'Alignment HUD', 'Spread baseline tilted > 2.0°. Capture stays uninterrupted; Alignment HUD & streak bar warn softly.', 'Push book spine flush against the V-cradle stop, turn on Align grid for reference lines, or press W to auto-deskew.'],
   ['underexposed / overexposed', 'Lighting', 'Page too dark (< 45 luma) or blown highlights (> 28% clipped white).', 'Set manual exposure on both cameras, adjust 45° cradle lamps, and re-test one spread.'],
-  ['uneven_lighting / glare_hotspot / lamp_imbalance', 'Lighting', 'L/R lamp brightness differs or glass platen reflects an overhead bulb.', 'Re-aim lamps at ~45° onto the platen, dim overhead room glare, and balance Left/Right LED dimmer knobs.'],
+  ['uneven_lighting / glare_hotspot / lamp_imbalance', 'Lighting', 'Front/Rear or L/R illuminance differs, or glass platen reflects an overhead bulb.', 'Mount Front & Rear lamps on alternate sides of the camera rail at ~45°, dim ambient room glare, and match dimmers.'],
   ['Missing in-between pages / Out of order', 'Pagination HUD', 'Top/bottom margin OCR noticed a jump in printed page numbers (e.g. p. 13 → p. 16).', 'Check if two leaves stuck together. Click Insert spread after L<N> from the alert bar, or click p. N to fix misread OCR.'],
   ['Offline / Repub unreachable', 'Network / Sync', 'Station cannot reach Repub or central OpenScribe-Portal right now.', 'Keep scanning normally: books stage completely in scribe_books/ and mark pending online tasks until connection returns.'],
 ];
@@ -6061,16 +6061,17 @@ async function showGuide(section) {
           <div class="guide-card" data-gsearch>
             <h3>1. Start Book &amp; Live Calibration</h3>
             <ol>
-              <li>Admins set <b>Allowed collections</b>, <b>Default collection</b>, and <b>Default scanning type</b> under <b>Station</b> (<b>Folio alone</b> enforces 1-page capture; <b>Book + Folio</b> keeps Folio preview hidden until Insert).</li>
-              <li>Press <kbd>N</kbd> on Books home and enter optional <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> directly (PPI &amp; scanning type inherit automatically).</li>
+              <li>On <b>Books</b>, view <b>Operator</b>, <b>Date created</b>, and <b>Last modified</b>, sort/filter by date range, and clean up test items with <b>Remove from queue</b>.</li>
+              <li>Press <kbd>N</kbd> — cursor starts in <b>Title</b> (transliterates English or Unicode scripts into a unique IA identifier with remembered prefix); Identifier stays locked until <b>Edit</b> across New Book, <b>Details</b>, and <b>Metadata &amp; Rights</b>.</li>
               <li>Click <b>Calibrate</b> for live sample previews (<code>TOP ↑</code> + <code>↻ 90°</code>), place <b>Color Card on Left</b> and <b>Cover on Right</b> on Spread 0, and shoot (<kbd>Space</kbd>).</li>
             </ol>
           </div>
           <div class="guide-card" data-gsearch>
-            <h3>2. Uninterrupted Full-Screen Shooting &amp; Alignment (<kbd>E</kbd>)</h3>
+            <h3>2. Continuous Spread Shooting, Navigation &amp; Batch Crop (<kbd>E</kbd>)</h3>
             <ul>
               <li><b>Capture</b> and <b>Pages</b> open in <b>Full-Screen Scribing Mode</b> (<kbd>E</kbd> toggles Normal view, or click <b>OS fullscreen</b> to hide browser bars). Primary actions stay pinned at the top edge.</li>
-              <li><b>Prep → Spread 1 Laser Lock → Auto Spread 2+</b>: Shoot Cover on Spread 0, frame Spread 1 with the red laser outline and click <b>Apply &amp; Lock Laser Outline</b>, then shoot (<kbd>Space</kbd>) at full speed with persistent <code>gphoto2 --shell</code> capture and non-blocking background auto-crop &amp; deskew.</li>
+              <li><b>Prep → Spread 1 Laser Lock → Auto Spread 2+</b>: Locking Spread 1 laser borders automatically computes <b>book physical size</b> and skips redundant edge detection on Spread 2+ for uninterrupted shooting via persistent <code>gphoto2 --shell</code> capture and isolated background pools.</li>
+              <li>Press <kbd>←</kbd> / <kbd>→</kbd> to step cleanly by <b>spread</b>; click <b>Auto-crop (<kbd>K</kbd>)</b> or <b>Auto-deskew (<kbd>W</kbd>)</b> to process <b>both spread leaves in 1 click</b> unless one individual leaf is selected.</li>
               <li>Watch the top <b>Alignment HUD</b> pill (<i>Aligned</i> vs <i>Book tilted</i>), toggle <b>Align grid</b> or <b>Tone</b> chime — capture never blocks while images process in the background.</li>
             </ul>
           </div>
@@ -6117,9 +6118,9 @@ async function showGuide(section) {
           <div class="guide-card" data-gsearch>
             <h3>Cradle &amp; Lighting Checklist</h3>
             <ul>
-              <li>Mount two daylight LEDs at <b>~45°</b> from Left &amp; Right platens to prevent glass glare hotspots.</li>
+              <li>Mount two daylight <b>CRI &ge; 95</b> LEDs on alternate sides of the camera crossbar (<b>one in front</b> of the scanner, <b>one behind it</b>) angled at <b>~45°</b> to bounce glass glare clear of both lenses.</li>
               <li>Set cameras to <b>Manual (M)</b> mode, identical <b>ISO</b> (100–200), <b>Aperture</b> (f/8), <b>Shutter</b> (&ge; 1/125 s), and fixed Kelvin <b>White Balance</b>.</li>
-              <li>Verify Left &amp; Right image dimensions and exposures match (no <code>lamp_imbalance</code> alerts).</li>
+              <li>Verify Left &amp; Right image dimensions and exposures match (no <code>lamp_imbalance</code> or <code>uneven_lighting</code> alerts).</li>
             </ul>
           </div>
           <div class="guide-card" data-gsearch>
@@ -6147,9 +6148,10 @@ async function showGuide(section) {
             <thead><tr><th>Shortcut</th><th>Where</th><th>Action</th></tr></thead>
             <tbody>
               <tr data-gsearch><td><kbd>Space</kbd> / <kbd>I</kbd></td><td>Capture</td><td>Shoot spread or folio (<kbd>Space</kbd> mid-book asks Recapture vs Insert) / Insert Page, Spread, or Color Card (<kbd>I</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Capture / Pages</td><td>Move cleanly to previous / next <b>spread</b> (or single leaf when one leaf is selected)</td></tr>
               <tr data-gsearch><td><kbd>T</kbd></td><td>Capture / Pages</td><td>Log <b>Torn page</b> condition note directly to active leaf &amp; Scan Log</td></tr>
               <tr data-gsearch><td><kbd>1</kbd>–<kbd>9</kbd></td><td>Capture / Pages</td><td>Assign page type (<kbd>3</kbd> Title, <kbd>4</kbd> Technical, <kbd>5</kbd> Index, <kbd>6</kbd> Color Card)</td></tr>
-              <tr data-gsearch><td><kbd>W</kbd> / <kbd>K</kbd> / <kbd>X</kbd></td><td>Capture / Pages</td><td>Auto-deskew (<kbd>W</kbd>) / Auto-crop (<kbd>K</kbd>) / Toggle manual crop box (<kbd>X</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>W</kbd> / <kbd>K</kbd> / <kbd>X</kbd></td><td>Capture / Pages</td><td>Auto-deskew (<kbd>W</kbd>) / Auto-crop (<kbd>K</kbd>) whole spread in 1 click (or selected leaf) / Crop box (<kbd>X</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>R</kbd> / <kbd>V</kbd> / <kbd>Del</kbd></td><td>Capture / Pages</td><td>Retake leaf (<kbd>R</kbd>) / Rotate +90° (<kbd>V</kbd>) / Delete single or <kbd>⇧Del</kbd> spread</td></tr>
               <tr data-gsearch><td><kbd>Z</kbd> / <kbd>F</kbd> / <kbd>E</kbd> / <kbd>L</kbd></td><td>Capture / Pages</td><td>Cycle magnifier zoom 10%–200% (<kbd>Z</kbd>) / Leaf Full View (<kbd>F</kbd>) / Full-screen scribing (<kbd>E</kbd>) / Laser guides (<kbd>L</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>M</kbd> / <kbd>Ctrl/⌘+Z</kbd></td><td>Book</td><td>Extract &amp; confirm metadata &amp; rights (<kbd>M</kbd>) / 10-step per-book Undo (<kbd>Ctrl/⌘+Z</kbd>)</td></tr>
@@ -6173,7 +6175,7 @@ async function showGuide(section) {
               <tr data-gsearch><td><b>Copyright, <code>noindex</code> &amp; IA Licenses</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Technical page review, Public Domain / Permission / Not Sure</td></tr>
               <tr data-gsearch><td><b>Handbook, Colophon &amp; Licensing</b></td><td><a href="/handbook#technical" target="_blank" rel="noopener">Handbook ↗</a></td><td>Technical page, CC BY-SA 4.0 docs &amp; MIT code licenses</td></tr>
               <tr data-gsearch><td><b>Keyboard Shortcuts</b></td><td><a href="#/guide/shortcuts">Shortcuts</a></td><td>All Capture, Pages, Review, Full View &amp; Station keys</td></tr>
-              <tr data-gsearch><td><b>Lighting, Glare &amp; Flicker QA</b></td><td><a href="#/guide/camera">Cameras &amp; Light</a></td><td>45° daylight LEDs, lamp balance &amp; overexposure checks</td></tr>
+              <tr data-gsearch><td><b>Lighting, Glare &amp; Flicker QA</b></td><td><a href="#/guide/camera">Cameras &amp; Light</a></td><td>Front &amp; Behind camera-rail 45° CRI 95+ LEDs, lamp balance &amp; overexposure checks</td></tr>
               <tr data-gsearch><td><b>Market Comparison Study</b></td><td><a href="/guide#compare" target="_blank" rel="noopener">Docs ↗</a></td><td>Feature comparison vs BookDrive, IA Scribe, ScanTailor &amp; OmniScan</td></tr>
               <tr data-gsearch><td><b>Metadata OCR &amp; ISBN Lookup</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Title/Technical OCR extraction + Open Library / Google Books</td></tr>
               <tr data-gsearch><td><b>Offline Mode (<code>scribe_books/</code>)</b></td><td><a href="#/guide/alerts">QA Playbook</a></td><td>Local packaging, cached sign-in &amp; <code>pending_online</code> sync</td></tr>
