@@ -2367,6 +2367,39 @@ def test_locked_laser_skips_re_detect_and_uses_dedicated_pools(tmp_path, monkeyp
     assert calls["detect_laser"] == 0
 
 
+def test_batch_spread_process_single_click(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book", sim_size=(1800, 1400), auto_crop_on_capture=False, background_process=False)
+    app = create_app(s)
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert client.post("/api/items", json={"identifier": "spread.batch.book", "title": "Spread Batch"}).status_code == 201
+    assert client.post("/api/items/spread.batch.book/shoot").status_code == 200  # Spread 0 (Color Card + Cover)
+    assert client.post("/api/items/spread.batch.book/shoot").status_code == 200  # Spread 1 (Leaves 2 & 3)
+
+    # Single-click auto-crop across both leaves [2, 3] together
+    res_crop = client.post("/api/items/spread.batch.book/leaves/process", json={"leaves": [2, 3], "action": "auto_crop"})
+    assert res_crop.status_code == 200
+    leaves_by_n = {l["leaf_number"]: l for l in res_crop.json()["item"]["leaves"]}
+    assert leaves_by_n[2]["has_original"] is True and leaves_by_n[3]["has_original"] is True
+
+    # Single-click restore raw across both leaves [2, 3] together
+    res_reset = client.post("/api/items/spread.batch.book/leaves/process", json={"leaves": [2, 3], "action": "reset"})
+    assert res_reset.status_code == 200
+    leaves_by_n = {l["leaf_number"]: l for l in res_reset.json()["item"]["leaves"]}
+    assert leaves_by_n[2]["has_original"] is False and leaves_by_n[3]["has_original"] is False
+
+    # Individual leaf auto-crop affects only the chosen leaf
+    res_one = client.post("/api/items/spread.batch.book/leaves/2/process", json={"action": "auto_crop"})
+    assert res_one.status_code == 200
+    leaves_by_n = {l["leaf_number"]: l for l in res_one.json()["item"]["leaves"]}
+    assert leaves_by_n[2]["has_original"] is True and leaves_by_n[3]["has_original"] is False
+
+
+
 
 
 

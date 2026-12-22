@@ -1111,6 +1111,16 @@ function jumpPairFor(n) {
   const m = spreadMap().get(n);
   return m ? [...m.pair] : [n];
 }
+function spreadUnits() {
+  if (!item || !item.leaves || !item.leaves.length) return [];
+  if (bookMode() === 'folio') return item.leaves.map(l => [l.leaf_number]);
+  const smap = spreadMap(), units = [];
+  for (const l of item.leaves) {
+    const m = smap.get(l.leaf_number);
+    if (m && m.start) units.push([...m.pair]);
+  }
+  return units;
+}
 
 async function openBook(id, which) {
   const switching = !item || item.identifier !== id;
@@ -1626,11 +1636,12 @@ function captureTab() {
             ? ` · <button type="button" class="qa-pill ${viewRaw ? 'warn' : 'ok'}" data-toggle-raw title="${esc((ci.noteText ? ci.noteText + ' · ' : '') + 'Click to switch between Cropped and untouched Raw')}">${viewRaw ? 'Showing Raw' : `Cropped${ci.trimPct > 0 ? ` −${ci.trimPct}%` : ''}`}</button>`
             : (cfg.auto_crop_on_capture ? ` · <span class="qa-pill" title="Auto-crop ran on capture; ${x.page_type === 'Color Card' ? 'Color Card is always kept full frame' : 'no outer dark border needed trimming'}">${x.page_type === 'Color Card' ? 'Full card' : 'Uncropped'}</span>` : '');
       const isSkewed = (x.qa_notes || []).some(n => n.code === 'skewed');
-      const isActive = x.leaf_number === (sel !== null ? sel : displayLeaves[0].leaf_number);
+      const isSelected = sel === x.leaf_number;
+      const isActive = isSelected || (sel === null && displayLeaves.length === 1);
       const hasAttn = leafIssues(x).length > 0;
       const m = smap.get(x.leaf_number) || {spread: null};
       const spreadTag = m.spread ? `Spread ${m.spread} · ${SIDE[x.side]}` : SIDE[x.side];
-      return `<figure class="${hasAttn ? 'attn' : ''}">${frame(x, {skew: isActive, crop: x.leaf_number === sel})}${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${['Normal', 'Index'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to correct or clear">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number}">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="Select leaf ${x.leaf_number} for skew/crop adjustments" style="${sel === x.leaf_number ? 'color:var(--ink);font-weight:600;text-decoration:underline' : ''}">leaf ${x.leaf_number}, ${esc(x.page_type)}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption></figure>`;
+      return `<figure class="${hasAttn ? 'attn' : ''}" style="${isSelected ? 'box-shadow:0 0 0 2px var(--accent)' : ''}"><div style="display:contents">${frame(x, {skew: isActive, crop: isSelected})}</div>${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${['Normal', 'Index'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to correct or clear">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number}">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="${isSelected ? 'Individual leaf selected (click or press Esc to return to both leaves)' : `Select only leaf ${x.leaf_number} for single-leaf edits`}" style="${isSelected ? 'color:var(--accent);font-weight:700;text-decoration:underline' : ''}">${isSelected ? `Selected L${x.leaf_number} ✓` : `leaf ${x.leaf_number}, ${esc(x.page_type)}`}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption></figure>`;
     }).join('')}</div>`
     : `<div class="viewers ${mode === 'folio' ? 'one' : ''}"><p class="none">${mode === 'folio' ? 'Nothing shot yet. Shoot the first folio / Color Card with the Folio camera.' : 'Nothing shot yet. The first spread is the color card on the left and the cover on the right; they are typed automatically.'}</p></div>`;
   const curTail = displayLeaves.length ? Math.max(...displayLeaves.map(x => x.leaf_number)) : -1;
@@ -1669,7 +1680,7 @@ function captureTab() {
       return `<span class="small muted num">${SIDE[x.side]} L${x.leaf_number}: ${x.page_type === 'Color Card' ? 'Color Card (kept full)' : `${x.width}×${x.height}${ci.procMp ? ` (${ci.procMp}MP)` : ''} · ${ci.pagePpi} PPI`}</span>`;
     }).join(' · ') : `<span class="small">Ready — shoots slice unwanted borders 1:1 (preserving page PPI/DPI and untouched raw masters).</span>`}
     <span class="gap"></span>
-    ${anyCropped ? `<button type="button" class="sm" data-toggle-raw>${viewRaw ? 'Keep / View Cropped' : 'Compare Raw'}</button>${canEditLeaves() && (sel !== null || leaves.find(x => x.has_original)) ? `<button type="button" class="sm" data-leaf-proc="reset" data-n="${sel !== null && leafBy(sel)?.has_original ? sel : leaves.find(x => x.has_original).leaf_number}" title="Discard crop and restore untouched full raw camera capture">Restore Raw</button>` : ''}` : ''}
+    ${anyCropped ? `<button type="button" class="sm" data-toggle-raw>${viewRaw ? 'Keep / View Cropped' : 'Compare Raw'}</button>${canEditLeaves() && ((sel !== null && leafBy(sel)?.has_original) || (sel === null && leaves.some(x => x.has_original))) ? `<button type="button" class="sm" id="restoreRawBarBtn" ${busy ? 'disabled' : ''} title="${sel !== null ? `Discard crop and restore raw Leaf ${sel}` : 'Discard crop and restore untouched raw capture for both spread leaves'}">${sel !== null ? `Restore L${sel} Raw` : (leaves.filter(x => x.has_original).length > 1 ? 'Restore Both Raw' : 'Restore Raw')}</button>` : ''}` : ''}
   </div>` : '';
   return `<div class="cap-wrap">
     <div class="tools">
@@ -1690,35 +1701,41 @@ function captureTab() {
     ${laserWorkflowBannerHtml()}
     ${actHtml}
     ${viewers}
-    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (leaves.length ? inspector(leaves[0], {quick: true}) : '')}${isOpen() ? finishBtnHtml() : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
+    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (displayLeaves.length ? inspector(displayLeaves[0], {quick: true, spreadLeaves: displayLeaves}) : '')}${isOpen() ? finishBtnHtml() : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
     ${item.leaves.length ? conditionPillsHtml(l || leaves[leaves.length - 1] || item.leaves[item.leaves.length - 1], {showLogBtn: true}) : ''}
     ${scanLogOpen ? `<div id="scanLogDrawer" class="scan-log-drawer"><h4>Scan Log &amp; Condition Notes</h4>${scanLogRows === null ? '<span class="small muted">Loading log…</span>' : scanLogRows.length ? `<ol>${scanLogRows.slice().reverse().slice(0, 40).map(ev => `<li class="num"><span class="muted">${new Date(ev.ts * 1000).toLocaleTimeString()}</span> <span style="${String(ev.event || '').startsWith('scan_note') ? 'color:#7d2219;font-weight:600' : 'color:var(--ink)'}">${esc(String(ev.event || '').replace(/_/g, ' '))}</span>${ev.operator ? ` <span class="muted">by ${esc(ev.operator)}</span>` : ''}</li>`).join('')}</ol>` : '<span class="small muted">No events logged yet.</span>'}</div>` : ''}
     <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted small" style="padding:10px">No leaves yet.</span>'}</div>
-    <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small muted">Arrows move · R retake · V rotate · T torn note · Del delete</span></div>
+    <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small muted">←/→ spreads · ↑/↓ leaf · R retake · V rotate · T torn note · Del delete</span></div>
   </div>`;
 }
 function inspector(l, opts = {}) {
   const can = canEditLeaves(), delOk = reviewing();
   const sm = spreadMap().get(l.leaf_number) || {pair: [l.leaf_number], spread: null};
+  const spreadList = opts.spreadLeaves || [];
+  const isSpreadGroup = !!(opts.quick && sel === null && spreadList.length > 1);
   const isPair = sm.pair.length === 2;
   const note = item.state === 'under_correction' ? (item.correction_notes || {})[String(l.leaf_number)] : '';
+  const anyOrig = isSpreadGroup ? spreadList.some(x => x.has_original) : l.has_original;
+  const headLabel = isSpreadGroup
+    ? `<strong class="num" title="Actions apply to both spread leaves together. Click a leaf caption or tile to isolate one leaf.">Both (${spreadList.map(x => `L${x.leaf_number}`).join(' & ')})</strong>`
+    : `<strong class="num">Leaf ${l.leaf_number}</strong>${tab === 'capture' && sel !== null && shown.length > 1 ? `<button type="button" class="sm" id="clearLeafSelBtn" title="Return to both leaves in spread (Esc)">Both leaves</button>` : ''}`;
   return `<div class="inspector" title="${esc(SIDE[l.side])} camera, ${l.camera_time.toFixed(2)} s, ${l.retakes} retake${l.retakes === 1 ? '' : 's'}${l.captured_by ? ', shot by ' + esc(l.captured_by) : ''}">
-    <strong class="num">${opts.quick ? `${SIDE[l.side]} L${l.leaf_number}` : `Leaf ${l.leaf_number}`}</strong>
-    <select id="ptype" data-edit-n="${l.leaf_number}" aria-label="Page type" ${can ? '' : 'disabled'}>${options(cfg.page_types, l.page_type)}</select>
+    ${headLabel}
+    ${isSpreadGroup ? '' : `<select id="ptype" data-edit-n="${l.leaf_number}" aria-label="Page type" ${can ? '' : 'disabled'}>${options(cfg.page_types, l.page_type)}</select>
     ${can ? `<span style="display:inline-flex;gap:3px" aria-label="Quick mark key pages">${[['Title', 'Title (3)'], ['Technical', 'Technical (4)'], ['Index', 'Index (5)']].map(([pt, tip]) => `<button type="button" class="qtag" data-qtype="${pt}" data-n="${l.leaf_number}" aria-pressed="${l.page_type === pt}" title="Mark as ${tip}">${pt === 'Technical' ? 'Tech' : pt}</button>`).join('')}</span>` : ''}
     <select id="rot" data-edit-n="${l.leaf_number}" aria-label="Rotation" ${can ? '' : 'disabled'}>${options(cfg.rotations, l.rotate_degree, r => r + '°')}</select>
-    <button class="icon" id="retake" data-n="${l.leaf_number}" ${can && !busy ? '' : 'disabled'} title="Retake leaf ${l.leaf_number} (R)" aria-label="Retake leaf ${l.leaf_number}">${ico('retake')}</button>
-    ${can ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Auto deskew / straighten leaf ${l.leaf_number} (W)">${ico('straighten')}<span>Deskew</span></button>
-    <span class="skew-ctl" title="Fine manual skew angle (live preview)">
-      <button type="button" class="sm" id="skewDec" data-n="${l.leaf_number}" style="border:0;padding:2px 6px" ${busy ? 'disabled' : ''}>−</button>
+    <button class="icon" id="retake" data-n="${l.leaf_number}" ${can && !busy ? '' : 'disabled'} title="Retake leaf ${l.leaf_number} (R)" aria-label="Retake leaf ${l.leaf_number}">${ico('retake')}</button>`}
+    ${can ? `<button type="button" class="sm ico" id="spreadDeskewBtn" data-proc="auto_deskew" ${busy ? 'disabled' : ''} title="${isSpreadGroup ? 'Auto deskew / straighten both spread leaves together (W)' : `Auto deskew / straighten leaf ${l.leaf_number} (W)`}">${ico('straighten')}<span>${isSpreadGroup ? 'Deskew both' : 'Deskew'}</span></button>
+    <span class="skew-ctl" title="${isSpreadGroup ? 'Fine manual skew angle for both spread leaves' : 'Fine manual skew angle (live preview)'}">
+      <button type="button" class="sm" id="skewDec" ${isSpreadGroup ? '' : `data-n="${l.leaf_number}"`} style="border:0;padding:2px 6px" ${busy ? 'disabled' : ''}>−</button>
       <span class="num" id="skewVal">${skewDraft >= 0 ? '+' : ''}${skewDraft.toFixed(2)}°</span>
-      <button type="button" class="sm" id="skewInc" data-n="${l.leaf_number}" style="border:0;padding:2px 6px" ${busy ? 'disabled' : ''}>+</button>
-      <button type="button" class="sm ico" id="skewApply" data-n="${l.leaf_number}" ${busy || Math.abs(skewDraft) < 0.01 ? 'disabled' : ''} style="padding:2px 7px">${ico('angle')}<span>Skew</span></button>
+      <button type="button" class="sm" id="skewInc" ${isSpreadGroup ? '' : `data-n="${l.leaf_number}"`} style="border:0;padding:2px 6px" ${busy ? 'disabled' : ''}>+</button>
+      <button type="button" class="sm ico" id="skewApply" ${isSpreadGroup ? '' : `data-n="${l.leaf_number}"`} ${busy || Math.abs(skewDraft) < 0.01 ? 'disabled' : ''} style="padding:2px 7px">${ico('angle')}<span>${isSpreadGroup ? 'Skew both' : 'Skew'}</span></button>
     </span>
-    ${cropDraft && sel === l.leaf_number
+    ${!isSpreadGroup && cropDraft && sel === l.leaf_number
       ? `<button type="button" class="sm ico primary" id="cropApply" ${busy ? 'disabled' : ''}>${ico('check')}<span>Apply crop</span></button><button type="button" class="sm ico" id="cropCancel">${ico('close')}<span>Cancel</span></button>`
-      : `<button type="button" class="sm ico" id="cropToggle" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Crop box on leaf ${l.leaf_number} (X)">${ico('crop')}<span>Crop</span></button><button type="button" class="sm ico" data-leaf-proc="auto_crop" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Auto-crop page borders 1:1 (preserves raw)">${ico('autoCrop')}<span>Auto-crop leaf</span></button>`}
-    ${l.has_original ? `<button type="button" class="sm ico" data-leaf-proc="reset" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Restore untouched raw capture">${ico('undo')}<span>Raw</span></button>` : ''}` : ''}
+      : `${isSpreadGroup ? '' : `<button type="button" class="sm ico" id="cropToggle" data-n="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Crop box on leaf ${l.leaf_number} (X)">${ico('crop')}<span>Crop</span></button>`}<button type="button" class="sm ico" data-proc="auto_crop" ${busy ? 'disabled' : ''} title="${isSpreadGroup ? 'Auto-crop both spread pages together (K)' : `Auto-crop page borders on leaf ${l.leaf_number} (K)`}">${ico('autoCrop')}<span>${isSpreadGroup ? 'Auto-crop both' : 'Auto-crop leaf'}</span></button>`}
+    ${anyOrig ? `<button type="button" class="sm ico" data-proc="reset" ${busy ? 'disabled' : ''} title="${isSpreadGroup ? 'Restore untouched raw capture for both spread leaves' : 'Restore untouched raw capture'}">${ico('undo')}<span>${isSpreadGroup ? 'Raw both' : 'Raw'}</span></button>` : ''}` : ''}
     ${delOk && !opts.quick ? `<button class="icon danger" id="delLeaf" data-del-one="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only leaf ${l.leaf_number} (${esc(SIDE[l.side])}) (Del)" aria-label="Delete leaf ${l.leaf_number}">${ico('trash')}</button>${isPair ? `<button class="sm ico danger" id="delSpread" data-del-spread="${l.leaf_number}" ${busy ? 'disabled' : ''} title="Delete entire spread (leaves ${sm.pair[0]} and ${sm.pair[1]}) (Shift+Del)" aria-label="Delete spread">${ico('trash')}<span>Spread</span></button>` : ''}` : ''}
     ${note ? `<span class="small" style="color:var(--bad)"><b>Correction:</b> ${esc(note)}</span>` : ''}
   </div>`;
@@ -2182,7 +2199,14 @@ function bindBook() {
   bind('repubStatus', () => run('repubStatus', 'repub-status', 'Checking Repub status'));
   bind('submitCorrections', () => run('submitCorrections', 'submit-corrections', 'Submitting corrections to Repub'));
   bind('retake', () => { const tn = $('#retake')?.dataset.n !== undefined ? +$('#retake').dataset.n : sel; if (tn !== null && tn !== undefined) { sel = tn; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); } });
-  $$('[data-pick-leaf]').forEach(b => b.onclick = e => { e.stopPropagation(); sel = +b.dataset.pickLeaf; skewDraft = 0; cropDraft = null; render(); });
+  $$('[data-pick-leaf]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const n = +b.dataset.pickLeaf;
+    sel = (sel === n && tab === 'capture' && shown.length > 1) ? null : n;
+    skewDraft = 0; cropDraft = null; render();
+  });
+  bind('clearLeafSelBtn', () => { sel = null; skewDraft = 0; cropDraft = null; render(); });
+  bind('restoreRawBarBtn', () => runProcess('reset'));
   bind('toggleShots', () => { showShots = !showShots; localStorage.showShots = showShots ? '1' : '0'; render(); });
   if ($('#laserToggle')) $('#laserToggle').onclick = async () => {
     if (item && item.laser_crops && item.laser_crops.locked && canEditLeaves()) {
@@ -2324,8 +2348,7 @@ function bindBook() {
   if ($('#cropCancel')) $('#cropCancel').onclick = () => { cropDraft = null; render(); };
   if ($('#cropApply')) $('#cropApply').onclick = () => runProcess('crop', {crop_box: cropDraft});
   const nudgeSkew = (d, el) => {
-    const tn = el?.dataset.n !== undefined ? +el.dataset.n : (sel !== null ? sel : shown[0]);
-    if (tn !== undefined && tn !== null) sel = tn;
+    if (el?.dataset.n !== undefined) sel = +el.dataset.n;
     skewDraft = Math.max(-15, Math.min(15, Math.round((skewDraft + d) * 100) / 100));
     render();
   };
@@ -2641,8 +2664,27 @@ function openBatchDeleteModal(nums) {
 }
 
 async function runProcess(action, extra = {}, leafOverride = null, onDone = null) {
-  const target = leafOverride !== null && leafOverride !== undefined ? leafOverride : (sel !== null ? sel : shown[0]);
-  if (busy || target === null || target === undefined) return;
+  if (busy) return;
+  const visibleNums = shown.map(leafBy).filter(Boolean).map(x => x.leaf_number);
+  if (leafOverride === null || leafOverride === undefined) {
+    if (sel === null && visibleNums.length > 1) {
+      busy = true;
+      say(action === 'reset' ? 'Restoring original spread…' : action === 'auto_deskew' ? 'Straightening spread leaves…' : action === 'auto_crop' ? 'Auto-cropping spread leaves…' : 'Adjusting spread leaves…');
+      render();
+      try {
+        const res = await api('POST', `${base()}/leaves/process`, {leaves: visibleNums, action, ...extra});
+        item = res.item;
+        if (action === 'skew' || action === 'reset') skewDraft = 0;
+        if (action === 'crop' || action === 'auto_crop' || action === 'auto_all' || action === 'reset') cropDraft = null;
+        say(res.detail || 'Spread updated.');
+      } catch (err) { queuedCapture = null; say(err.message, true); }
+      captureInFlight = false;
+      busy = false; onDone?.(); render(); watchJp2();
+      return;
+    }
+  }
+  const target = leafOverride !== null && leafOverride !== undefined ? leafOverride : (sel !== null ? sel : visibleNums[0]);
+  if (target === null || target === undefined) return;
   sel = target;
   busy = true; say(action === 'reset' ? 'Restoring original…' : action === 'auto_deskew' ? `Straightening leaf ${target}…` : 'Adjusting page…'); render();
   try {
@@ -4925,6 +4967,12 @@ document.addEventListener('keydown', e => {
     say('Cancelled queued shot.');
     return;
   }
+  if (e.key === 'Escape' && tab === 'capture' && sel !== null && shown.length > 1) {
+    e.preventDefault();
+    sel = null; skewDraft = 0; cropDraft = null;
+    render();
+    return;
+  }
   if (!item || !location.hash.startsWith('#/book/') || (e.target.matches('button') && key === ' ')) return;
   if ((key === ' ' || key === 'F13') && isOpen() && tab === 'capture') { e.preventDefault(); handleCaptureTrigger(bookMode() === 'folio' ? 'folio' : 'shoot'); return; }
   if (busy) return;
@@ -4954,7 +5002,11 @@ document.addEventListener('keydown', e => {
     localStorage.scribeFullscreen = scribeFullscreen ? '1' : '0';
     render();
   }
-  else if ((key === 'r' || key === 'R') && sel !== null && canEditLeaves()) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
+  else if ((key === 'r' || key === 'R') && canEditLeaves()) {
+    if (sel !== null) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
+    else if (shown.length === 2) run('retakeSpread', `leaves/${shown[0]}/retake-spread`, 'Recapturing spread');
+    else if (shown.length === 1) { sel = shown[0]; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); }
+  }
   else if ((key === 'v' || key === 'V') && sel !== null && canEditLeaves()) {
     const curLeaf = leafBy(sel);
     if (curLeaf) {
@@ -4975,8 +5027,25 @@ document.addEventListener('keydown', e => {
   else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key) && tab !== 'details') {
     const n = item.leaves.length; if (!n) return; e.preventDefault();
     const d = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
-    sel = sel === null ? n - 1 : Math.min(n - 1, Math.max(0, sel + d));
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const units = spreadUnits();
+      if (!units.length) return;
+      let curIdx = units.findIndex(u => shown.length ? u.includes(shown[0]) : (sel !== null && u.includes(sel)));
+      if (curIdx < 0) curIdx = units.length - 1;
+      const nextIdx = Math.min(units.length - 1, Math.max(0, curIdx + d));
+      const unit = units[nextIdx];
+      shown = [...unit];
+      sel = (tab === 'capture') ? null : unit[0];
+      skewDraft = 0; cropDraft = null;
+      render();
+      if (sel !== null) document.querySelector(`table.pages tr[data-n="${sel}"]`)?.scrollIntoView({block: 'nearest'});
+      return;
+    }
+    const idxNow = sel === null ? n - 1 : item.leaves.findIndex(x => x.leaf_number === sel);
+    const nextLeaf = item.leaves[Math.min(n - 1, Math.max(0, (idxNow < 0 ? n - 1 : idxNow) + d))];
+    sel = nextLeaf.leaf_number;
     shown = (tab === 'capture') ? jumpPairFor(sel) : [sel];
+    skewDraft = 0; cropDraft = null;
     render();
     document.querySelector(`table.pages tr[data-n="${sel}"]`)?.scrollIntoView({block: 'nearest'});
   } else if (/^[1-9]$/.test(key) && sel !== null && canEditLeaves() && cfg.page_types[+key - 1]) {

@@ -69,6 +69,10 @@ class LeafProcess(BaseModel):
     rotate_type: str = "vertical"
 
 
+class BatchLeafProcess(LeafProcess):
+    leaves: list[int]
+
+
 class Credentials(BaseModel):
     username: str
     password: str
@@ -901,6 +905,13 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/items/{identifier}/leaves/delete")
     def delete_leaf_batch(identifier: str, body: DeleteLeavesIn, op: dict = Depends(current_agent)):
         return station.delete_leaf_batch(identifier, body.leaves, actor=op)
+
+    @app.post("/api/items/{identifier}/leaves/process")
+    def process_leaf_batch(identifier: str, body: BatchLeafProcess, op: dict = Depends(current_agent)):
+        return station.process_leaves_batch(
+            identifier, body.leaves, body.action,
+            angle=body.angle, crop_box=body.crop_box, rotate_type=body.rotate_type, actor=op,
+        )
 
     @app.post("/api/items/{identifier}/leaves/{leaf}/process")
     def process_leaf(identifier: str, leaf: int, body: LeafProcess, op: dict = Depends(current_agent)):

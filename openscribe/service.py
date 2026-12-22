@@ -2375,21 +2375,21 @@ class Station:
                 tmp.replace(out)
         return out
 
-    def process_leaf(
+    def _process_leaf_one(
         self,
-        identifier: str,
+        item: dict,
         leaf_number: int,
         action: str,
         *,
         angle: float | None = None,
         crop_box: list[float] | None = None,
         rotate_type: str = "vertical",
+        push_undo: bool = True,
+        refresh_size: bool = True,
+        clear_upright: bool = True,
         actor: dict | None = None,
-    ) -> dict:
-        """Apply straighten (deskew), crop, skew, dewarp, or reset to original on a leaf."""
-        item = self._item(identifier)
-        self._require_state(item, LEAF_EDITABLE, "adjust pages")
-        self._wait_processing(identifier)
+    ) -> tuple[bool, float, str]:
+        identifier = item["identifier"]
         leaf = self.store.get_leaf(item["id"], leaf_number)
         src = self._capture_path(identifier, leaf_number)
         if not leaf or not src.exists():
@@ -2403,10 +2403,12 @@ class Station:
             restore_src = orig if orig.exists() else (raw_p if raw_p.exists() else None)
             if not restore_src:
                 raise WorkflowError("No original capture saved to reset", 404)
-            self._push_undo(item, f"Restore raw leaf {leaf_number}")
+            if push_undo:
+                self._push_undo(item, f"Restore raw leaf {leaf_number}")
             self._wait_jp2(identifier)
             self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
-            shutil.rmtree(folder / "upright", ignore_errors=True)
+            if clear_upright:
+                shutil.rmtree(folder / "upright", ignore_errors=True)
             shutil.copy2(restore_src, src)
             orig.unlink(missing_ok=True)
             self._write_thumbs(identifier, leaf_number, leaf["rotate_degree"])
@@ -2420,8 +2422,7 @@ class Station:
                                    qa_notes=json.dumps(sys_notes + op_notes), width=rw, height=rh,
                                    cap_bytes=src.stat().st_size, has_original=0)
             self._event(item, "leaf_reset", actor)
-            return {"changed": True, "detail": f"Leaf {leaf_number} restored to original capture",
-                    "item": self.get_item(identifier)}
+            return True, 0.0, f"Leaf {leaf_number} restored to original capture"
 
         if action not in ("auto_deskew", "auto_crop", "auto_crop_laser", "auto_all", "skew", "crop", "dewarp"):
             raise WorkflowError(f"Unknown process action: {action}", 422)
@@ -2473,7 +2474,6 @@ class Station:
             if angle is None or not (-15.0 <= angle <= 15.0):
                 raise WorkflowError("Skew angle must be between -15 and +15 degrees", 422)
             if abs(angle) > 0.01:
-                # Positive angle tilts clockwise visually (processor rotate_image rotates CCW)
                 work = processor.rotate_image(work, -float(angle))
                 applied_angle = round(float(angle), 2)
                 changed = True
@@ -2504,16 +2504,18 @@ class Station:
             msg = ("Already straight." if action == "auto_deskew"
                    else f"No {(self.s.laser_guide or {}).get('color', 'red')} laser beam lines detected on edges — adjust laser guides and click Crop." if action == "auto_crop_laser"
                    else "No automatic boundary change detected — use Crop box or Skew controls.")
-            return {"changed": False, "angle_applied": 0.0, "detail": msg, "item": self.get_item(identifier)}
+            return False, 0.0, msg
 
-        self._push_undo(item, f"{action.replace('_', ' ')} leaf {leaf_number}")
+        if push_undo:
+            self._push_undo(item, f"{action.replace('_', ' ')} leaf {leaf_number}")
         self._wait_jp2(identifier)
         if not raw_p.exists():
             self._hardlink_or_copy(src, raw_p)
         if not orig.exists():
             self._hardlink_or_copy(src, orig)
         self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
-        shutil.rmtree(folder / "upright", ignore_errors=True)
+        if clear_upright:
+            shutil.rmtree(folder / "upright", ignore_errors=True)
 
         out_raw = cv2.rotate(work, inv[rot]) if rot in inv else work
         ok, buf = cv2.imencode(".jpg", out_raw, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
@@ -2531,11 +2533,86 @@ class Station:
                                raw_width=rw, raw_height=rh, raw_bytes=raw_p.stat().st_size,
                                cap_bytes=len(out_bytes), has_original=1)
         self._event(item, f"leaf_{action}", actor)
-        if action in ("auto_crop", "auto_all", "auto_crop_laser", "crop"):
+        if refresh_size and action in ("auto_crop", "auto_all", "auto_crop_laser", "crop"):
             self._maybe_auto_size(identifier, actor=actor)
-        return {"changed": True, "angle_applied": applied_angle,
-                "detail": f"Leaf {leaf_number}: " + ", ".join(detail_parts),
-                "item": self.get_item(identifier)}
+        return True, applied_angle, f"Leaf {leaf_number}: " + ", ".join(detail_parts)
+
+    def process_leaf(
+        self,
+        identifier: str,
+        leaf_number: int,
+        action: str,
+        *,
+        angle: float | None = None,
+        crop_box: list[float] | None = None,
+        rotate_type: str = "vertical",
+        actor: dict | None = None,
+    ) -> dict:
+        """Apply straighten (deskew), crop, skew, dewarp, or reset to original on a leaf."""
+        item = self._item(identifier)
+        self._require_state(item, LEAF_EDITABLE, "adjust pages")
+        self._wait_processing(identifier)
+        changed, applied_angle, detail = self._process_leaf_one(
+            item, leaf_number, action, angle=angle, crop_box=crop_box,
+            rotate_type=rotate_type, push_undo=True, refresh_size=True, actor=actor,
+        )
+        return {"changed": changed, "angle_applied": applied_angle, "detail": detail, "item": self.get_item(identifier)}
+
+    def process_leaves_batch(
+        self,
+        identifier: str,
+        leaf_numbers: list[int],
+        action: str,
+        *,
+        angle: float | None = None,
+        crop_box: list[float] | None = None,
+        rotate_type: str = "vertical",
+        actor: dict | None = None,
+    ) -> dict:
+        """Apply a spread-level action across multiple leaves in one undoable operation."""
+        item = self._item(identifier)
+        self._require_state(item, LEAF_EDITABLE, "adjust pages")
+        self._wait_processing(identifier)
+        ordered = sorted({int(n) for n in (leaf_numbers or [])})
+        all_by_num = {l["leaf_number"]: l for l in self.store.list_leaves(item["id"])}
+        targets = [all_by_num[n] for n in ordered if n in all_by_num]
+        if not targets:
+            raise WorkflowError("No valid target leaves specified", 422)
+        if action in ("auto_crop", "auto_deskew", "auto_all", "auto_crop_laser"):
+            non_card = [lf for lf in targets if lf["page_type"] != "Color Card"]
+            if non_card:
+                targets = non_card
+        folder = self.item_dir(identifier)
+        if action == "reset":
+            resettable = [
+                lf for lf in targets
+                if (folder / "originals" / f"{lf['leaf_number']:04d}.jpg").exists()
+                or self._raw_path(identifier, lf["leaf_number"]).exists()
+            ]
+            if not resettable:
+                raise WorkflowError("No original capture saved to reset", 404)
+            targets = resettable
+        target_nums = [lf["leaf_number"] for lf in targets]
+        self._push_undo(item, f"{action.replace('_', ' ')} leaves {', '.join(map(str, target_nums))}")
+        self._wait_jp2(identifier)
+        shutil.rmtree(folder / "upright", ignore_errors=True)
+        any_changed = False
+        details: list[str] = []
+        last_angle = 0.0
+        for n in target_nums:
+            ch, ang, det = self._process_leaf_one(
+                item, n, action, angle=angle, crop_box=crop_box,
+                rotate_type=rotate_type, push_undo=False, refresh_size=False,
+                clear_upright=False, actor=actor,
+            )
+            if ch:
+                any_changed = True
+                last_angle = ang
+                details.append(det)
+        if any_changed and action in ("auto_crop", "auto_all", "auto_crop_laser", "crop"):
+            self._maybe_auto_size(identifier, actor=actor)
+        summary = " · ".join(details) if details else (details[0] if details else "No boundary or alignment change needed.")
+        return {"changed": any_changed, "angle_applied": last_angle, "detail": summary, "item": self.get_item(identifier)}
 
     def add_qa_note(self, identifier: str, leaf_number: int, note: str, severity: str = "warn",
                     code: str = "manual", actor: dict | None = None) -> dict:
