@@ -1383,9 +1383,23 @@ class Station:
                     scale_source=cal.get("scale_source"),
                 )
             item = self._item(identifier)
+        if getattr(self.s, "auto_apply_laser_preset", True):
+            preset = self._load_laser_preset(eff_mode)
+            if preset:
+                lc = {r: [round(float(v), 4) for v in preset[r]]
+                      for r in ROLES if isinstance(preset.get(r), list) and len(preset[r]) == 4}
+                if lc:
+                    if preset.get("color") in ("red", "green"):
+                        lc["color"] = preset["color"]
+                    lc["locked"] = True
+                    lc["auto_preset"] = True
+                    lc["preset_from"] = str(preset.get("saved_from") or "")
+                    lc["locked_at"] = round(time.time(), 2)
+                    self.store.set_laser_crops(item["id"], json.dumps(lc))
+                    item = self._item(identifier)
         self._event(item, "uuid_assigned", actor)
         self._event(item, "identifier_assigned", actor)
-        return item
+        return self.get_item(identifier)
 
     def update_book(self, identifier: str, fields: dict, actor: dict | None = None) -> dict:
         item = self._item(identifier)
@@ -2503,10 +2517,13 @@ class Station:
         mode = self._item_scan_mode(item)
         inside = [l for l in leaves if l["page_type"] not in ("Color Card", "Cover")]
         setup_leaves = self._spread_numbers(leaves, inside[0]["leaf_number"]) if inside else []
-        preset = None if lc.get("locked") else self._load_laser_preset(mode)
+        preset = self._load_laser_preset(mode)
         if lc.get("locked"):
             stage = "locked"
-            message = "Laser crop outline locked — Spread 2+ crops & straightens automatically in the background."
+            if lc.get("auto_preset") and lc.get("preset_from"):
+                message = f"Auto-locked from laser preset ({lc['preset_from']}) — spreads crop & straighten automatically in the background."
+            else:
+                message = "Laser crop outline locked — Spread 2+ crops & straightens automatically in the background."
         elif not leaves:
             stage = "prep"
             message = (
@@ -2541,9 +2558,59 @@ class Station:
                     cur[role] = [round(float(v), 4) for v in preset[role]]
             if preset.get("color") in ("red", "green"):
                 cur["color"] = preset["color"]
+            cur["auto_preset"] = True
+            cur["preset_from"] = str(preset.get("saved_from") or "")
             if payload.get("locked") is None:
                 cur["locked"] = True
                 cur["locked_at"] = round(time.time(), 2)
+
+        detected_sides: list[str] = []
+        if payload.get("auto_detect"):
+            all_leaves = self.store.list_leaves(item["id"])
+            pick_nums = payload.get("apply_leaves")
+            by_num = {l["leaf_number"]: l for l in all_leaves}
+            if pick_nums:
+                cand_leaves = [by_num[int(n)] for n in pick_nums if int(n) in by_num and by_num[int(n)]["page_type"] != "Color Card"]
+            else:
+                inside = [l for l in all_leaves if l["page_type"] not in ("Color Card", "Cover")]
+                cand_leaves = [by_num[n] for n in self._spread_numbers(all_leaves, inside[0]["leaf_number"])] if inside else [
+                    l for l in all_leaves if l["page_type"] != "Color Card"
+                ]
+            # Prefer one leaf per active side (left/right/insert)
+            per_side: dict[str, dict] = {}
+            for lf in cand_leaves:
+                if lf.get("side") in ROLES and lf["side"] not in per_side:
+                    per_side[lf["side"]] = lf
+            for lf in reversed(all_leaves):
+                if lf.get("page_type") != "Color Card" and lf.get("side") in ROLES and lf["side"] not in per_side:
+                    per_side[lf["side"]] = lf
+            cv2 = processor.cv2
+            fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+            for role, lf in per_side.items():
+                raw_p = self._raw_path(identifier, lf["leaf_number"])
+                cap_p = self._capture_path(identifier, lf["leaf_number"])
+                src_p = raw_p if raw_p.exists() else cap_p
+                if not src_p.exists():
+                    continue
+                img = cv2.imread(str(src_p))
+                if img is None:
+                    continue
+                rot = int(lf.get("rotate_degree") or 0) % 360
+                work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
+                box = self._detect_crop(work)
+                if box is not None and work.shape[1] > 0 and work.shape[0] > 0:
+                    cur[role] = [
+                        round(box[0] / work.shape[1], 4), round(box[1] / work.shape[0], 4),
+                        round(box[2] / work.shape[1], 4), round(box[3] / work.shape[0], 4),
+                    ]
+                    detected_sides.append(role)
+            if detected_sides:
+                cur.pop("auto_preset", None)
+                cur.pop("preset_from", None)
+                cur["auto_detected"] = True
+                if payload.get("locked") is None:
+                    cur["locked"] = True
+                    cur["locked_at"] = round(time.time(), 2)
 
         boxes_in = payload.get("boxes") if isinstance(payload.get("boxes"), dict) else {}
         for role in ROLES:
@@ -2621,7 +2688,7 @@ class Station:
                         )
 
         self._event(item, "laser_outline_locked" if cur.get("locked") else "laser_outline_updated", actor)
-        return {"laser_crops": cur, "item": self.get_item(identifier)}
+        return {"laser_crops": cur, "detected_sides": detected_sides, "item": self.get_item(identifier)}
 
     @staticmethod
     def _detect_skew(work) -> float:
@@ -2653,18 +2720,24 @@ class Station:
 
     @staticmethod
     def _detect_crop(work) -> list[int] | None:
-        """Detect page content box [minx, miny, maxx, maxy], trimming unwanted dark platen & outer rails."""
+        """Detect page content box [minx, miny, maxx, maxy] via multi-cue brightness + Canny edge contours."""
         import numpy as np
         cv2 = processor.cv2
-        gray = cv2.GaussianBlur(cv2.cvtColor(work, cv2.COLOR_BGR2GRAY), (5, 5), 0)
-        h, w = gray.shape
-        if h < 40 or w < 40:
+        full_h, full_w = work.shape[:2]
+        if full_h < 40 or full_w < 40:
             return None
 
+        # Downscale large images (~960px long edge) for 20x-40x faster border & gradient analysis
+        scale = min(1.0, 960.0 / float(max(full_h, full_w)))
+        small = cv2.resize(work, (max(1, int(round(full_w * scale))), max(1, int(round(full_h * scale)))),
+                           interpolation=cv2.INTER_AREA) if scale < 1.0 else work
+        sh, sw = small.shape[:2]
+        gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+
         p20, p88 = float(np.percentile(gray, 20)), float(np.percentile(gray, 88))
-        center = gray[h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4]
+        center = gray[sh // 4 : (3 * sh) // 4, sw // 4 : (3 * sw) // 4]
         center_med = float(np.median(center))
-        strip_y, strip_x = max(2, h // 40), max(2, w // 40)
+        strip_y, strip_x = max(2, sh // 40), max(2, sw // 40)
         border = np.concatenate([
             gray[:strip_y, :].ravel(),
             gray[-strip_y:, :].ravel(),
@@ -2691,37 +2764,40 @@ class Station:
                 mask = (gray <= thresh).astype(np.uint8) * 255
         else:
             _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-            if float(np.mean(mask[h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4])) < 127.0:
+            if float(np.mean(mask[sh // 4 : (3 * sh) // 4, sw // 4 : (3 * sw) // 4])) < 127.0:
                 mask = cv2.bitwise_not(mask)
 
-        k_open = max(3, min(w, h) // 120) | 1
-        k_close = max(5, min(w, h) // 45) | 1
+        k_open = max(3, min(sw, sh) // 120) | 1
+        k_close = max(5, min(sw, sh) // 45) | 1
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k_open, k_open), np.uint8))
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k_close, k_close), np.uint8))
 
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        best_score = -1.0
-        best_rect = None
-        for c in contours:
-            area = float(cv2.contourArea(c))
-            if not (0.04 * w * h <= area <= 0.99 * w * h):
-                continue
-            x, y, bw, bh = cv2.boundingRect(c)
-            if bw < 20 or bh < 20:
-                continue
-            # Ignore narrow bright cradle rails hugging only the outer top/bottom/side edges
-            if (bw > 0.85 * w and bh < 0.16 * h) or (bh > 0.85 * h and bw < 0.12 * w):
-                continue
-            solidity = area / max(1.0, float(bw * bh))
-            if solidity < 0.38:
-                continue
-            cx, cy = x + bw * 0.5, y + bh * 0.5
-            edge_hug = (cy < 0.08 * h or cy > 0.92 * h)
-            score = area * (0.5 + 0.5 * solidity) * (0.35 if edge_hug else 1.0)
-            if score > best_score:
-                best_score = score
-                best_rect = (x, y, bw, bh)
+        def _pick_contour_box(bin_img, min_frac: float = 0.04, min_solid: float = 0.38):
+            contours, _ = cv2.findContours(bin_img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            best_score = -1.0
+            best_rect = None
+            for c in contours:
+                area = float(cv2.contourArea(c))
+                if not (min_frac * sw * sh <= area <= 0.99 * sw * sh):
+                    continue
+                x, y, bw, bh = cv2.boundingRect(c)
+                if bw < 20 or bh < 20:
+                    continue
+                # Ignore narrow bright cradle rails hugging only the outer top/bottom/side edges
+                if (bw > 0.85 * sw and bh < 0.16 * sh) or (bh > 0.85 * sh and bw < 0.12 * sw):
+                    continue
+                solidity = area / max(1.0, float(bw * bh))
+                if solidity < min_solid:
+                    continue
+                cx, cy = x + bw * 0.5, y + bh * 0.5
+                edge_hug = (cy < 0.08 * sh or cy > 0.92 * sh)
+                score = area * (0.5 + 0.5 * solidity) * (0.35 if edge_hug else 1.0)
+                if score > best_score:
+                    best_score = score
+                    best_rect = (x, y, bw, bh)
+            return best_rect
 
+        best_rect = _pick_contour_box(mask)
         box = None
         if best_rect is not None:
             x, y, bw, bh = best_rect
@@ -2733,9 +2809,8 @@ class Station:
             if len(xs) and len(ys):
                 minx, maxx = x + int(xs[0]), x + int(xs[-1]) + 1
                 miny, maxy = y + int(ys[0]), y + int(ys[-1]) + 1
-                # Slight inward trim (2-5 px) so dark edge halos never leak into the cropped page
-                inset = min(5, max(2, int(min(w, h) * 0.002)))
-                minx, miny = min(w - 1, minx + inset), min(h - 1, miny + inset)
+                inset = min(3, max(1, int(min(sw, sh) * 0.002)))
+                minx, miny = min(sw - 1, minx + inset), min(sh - 1, miny + inset)
                 maxx, maxy = max(minx + 1, maxx - inset), max(miny + 1, maxy - inset)
                 box = [minx, miny, maxx, maxy]
 
@@ -2749,13 +2824,37 @@ class Station:
             if len(xs) and len(ys):
                 box = [int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1]
 
+        # Cue 2: Gradient/Canny edge boundary fallback for faint cream pages on grey/wood/lit platens
+        min_trim_s = max(2, int(min(sw, sh) * 0.004))
+        full_box = box and (box[0] < min_trim_s and box[1] < min_trim_s and (sw - box[2]) < min_trim_s and (sh - box[3]) < min_trim_s)
+        if box is None or full_box:
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            enh = cv2.GaussianBlur(clahe.apply(gray), (5, 5), 0)
+            edges = cv2.Canny(enh, 35, 110)
+            k_h = cv2.getStructuringElement(cv2.MORPH_RECT, (13, 3))
+            k_v = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 13))
+            edge_closed = cv2.bitwise_or(cv2.morphologyEx(edges, cv2.MORPH_CLOSE, k_h),
+                                         cv2.morphologyEx(edges, cv2.MORPH_CLOSE, k_v))
+            edge_closed = cv2.dilate(edge_closed, np.ones((3, 3), np.uint8), iterations=1)
+            erect = _pick_contour_box(edge_closed, min_frac=0.14, min_solid=0.35)
+            if erect is not None:
+                ex, ey, ebw, ebh = erect
+                if not (ebw > 0.96 * sw and ebh > 0.96 * sh):
+                    inset = min(3, max(1, int(min(sw, sh) * 0.002)))
+                    box = [min(sw - 1, ex + inset), min(sh - 1, ey + inset),
+                           max(ex + 2, ex + ebw - inset), max(ey + 2, ey + ebh - inset)]
+
         if not box:
             return None
-        minx, miny, maxx, maxy = box
-        if maxx - minx < int(w * 0.15) or maxy - miny < int(h * 0.15):
+        s_minx, s_miny, s_maxx, s_maxy = box
+        minx = max(0, int(round(s_minx / scale)))
+        miny = max(0, int(round(s_miny / scale)))
+        maxx = min(full_w, int(round(s_maxx / scale)))
+        maxy = min(full_h, int(round(s_maxy / scale)))
+        if maxx - minx < int(full_w * 0.15) or maxy - miny < int(full_h * 0.15):
             return None
-        min_trim = max(4, int(min(w, h) * 0.004))
-        if minx < min_trim and miny < min_trim and (w - maxx) < min_trim and (h - maxy) < min_trim:
+        min_trim = max(4, int(min(full_w, full_h) * 0.004))
+        if minx < min_trim and miny < min_trim and (full_w - maxx) < min_trim and (full_h - maxy) < min_trim:
             return None
         return [minx, miny, maxx, maxy]
 

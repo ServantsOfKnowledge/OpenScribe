@@ -1,6 +1,6 @@
 # SOK OpenScribe
 
-Archival book capture station — developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) (Publisher: Servants of Knowledge; Lead Architect & Maintainer: Omshivaprakash). Drive paired DSLRs via pre-warmed persistent `gphoto2 --shell` sessions with background keep-alive (`Book`, `Folio alone`, or `Book + Folio` with insert-only folio preview), shoot with **`Space` or `F13` USB foot pedal** in a **Full-Screen Scribing Workspace (`E`)** using a **single-decode 24 MP in-memory CV pipeline, 1/4 DCT preview thumbnails, zero-copy hardlinks & `O(1)` undo** (~14.4 s/spread wait saved on 24 MP spreads), follow the guided **Book Prep → Spread 1 Laser Lock (with 1-click Reuse last preset) → Automatic Spread 2+** workflow, count book pages from **`0` starting at Cover** (excluding opening/closing Color Cards from deliverable PDFs while stamping a transparent identifier QR code on page 1 of Spread 2), run **Package & Next book** asynchronously (`opj_compress` CLI fast path + parallel checksums) with header status tracking, inspect OCR + ISBN metadata with **Metadata & Rights (`M`)**, launch from a **Desktop Tray Applet** (`install-desktop --tray --autostart`), and sync releases & fleet updates from [OpenScribe-Portal](https://github.com/ServantsOfKnowledge/OpenScribe-Portal).
+Archival book capture station — developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) (Publisher: Servants of Knowledge; Lead Architect & Maintainer: Omshivaprakash). Drive paired DSLRs via pre-warmed persistent `gphoto2 --shell` sessions with background keep-alive (`Book`, `Folio alone`, or `Book + Folio` with insert-only folio preview), shoot with **`Space` or `F13` USB foot pedal** in a **Full-Screen Scribing Workspace (`E`)** using a **single-decode 24 MP in-memory CV pipeline, 1/4 DCT preview thumbnails, zero-copy hardlinks & `O(1)` undo** (~14.4 s/spread wait saved on 24 MP spreads), follow the guided **Book Prep → Auto-Applied Laser Preset & 1-Click Auto-Detect Page Edges → Automatic Spread 2+** workflow, count book pages from **`0` starting at Cover** (excluding opening/closing Color Cards from deliverable PDFs while stamping a transparent identifier QR code on page 1 of Spread 2), run **Package & Next book** asynchronously (`opj_compress` CLI fast path + parallel checksums) with header status tracking, inspect OCR + ISBN metadata with **Metadata & Rights (`M`)**, launch from a **Desktop Tray Applet** (`install-desktop --tray --autostart`), and sync releases & fleet updates from [OpenScribe-Portal](https://github.com/ServantsOfKnowledge/OpenScribe-Portal).
 
 ## Architecture: Local Station + Central Portal
 
@@ -45,7 +45,7 @@ Manual run:
 pip install -r requirements.txt
 python -m openscribe          # http://127.0.0.1:8000 (or set OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443)
 python -m openscribe update   # check/pull fast-forward updates on native git checkouts
-pytest                        # 105 passing automated tests (after: pip install -r requirements-dev.txt)
+pytest                        # 106 passing automated tests (after: pip install -r requirements-dev.txt)
 ```
 
 ## Docker Bottlenecks & Notes

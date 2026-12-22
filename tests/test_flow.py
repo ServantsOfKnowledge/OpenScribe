@@ -2136,6 +2136,60 @@ def test_desktop_autostart_shortcut_creation(tmp_path, monkeypatch):
     assert plist.exists() and "<key>RunAtLoad</key><true/>" in plist.read_text()
 
 
+def test_auto_preset_default_and_canny_page_edge_detection(tmp_path):
+    import numpy as np
+    from fastapi.testclient import TestClient
+    from PIL import Image, ImageDraw
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book")
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    # 1. Cue 2 Canny/gradient fallback detects a cream page over mid-grey platen (low brightness gap)
+    arr = np.full((800, 600, 3), 178, dtype=np.uint8)
+    arr[90:710, 75:525] = [194, 198, 200]  # only ~18 luma diff, crisp page edge border + text lines
+    for y in range(150, 650, 28):
+        arr[y : y + 4, 130:470] = 60
+    box = svc._detect_crop(arr)
+    assert box is not None
+    x0, y0, x1, y1 = box
+    assert 60 <= x0 <= 95 and 75 <= y0 <= 110 and 505 <= x1 <= 540 and 690 <= y1 <= 725
+
+    # 2. Seed Book 1, lock laser preset, then create Book 2 -> preset is auto-applied & locked by default
+    assert client.post("/api/items", json={"identifier": "edge-book-1", "title": "Edge 1"}).status_code == 201
+    # Prepare Spread 0 + Spread 1 page shots on edge-book-1
+    page_im = Image.new("RGB", (600, 800), (25, 25, 25))
+    ImageDraw.Draw(page_im).rectangle([70, 80, 530, 720], fill=(242, 238, 228))
+    import io
+    buf = io.BytesIO()
+    page_im.save(buf, "JPEG")
+    b_bytes = buf.getvalue()
+    svc.rig.cameras["left"]._next = [b_bytes] * 6
+    svc.rig.cameras["right"]._next = [b_bytes] * 6
+    assert client.post("/api/items/edge-book-1/shoot").status_code == 200  # Spread 0
+    assert client.post("/api/items/edge-book-1/shoot").status_code == 200  # Spread 1
+    svc._wait_processing("edge-book-1")
+
+    # Auto-detect page edges & lock on Book 1 -> saves last_laser_crops.json preset
+    ad = client.post("/api/items/edge-book-1/laser-crop", json={"auto_detect": True})
+    assert ad.status_code == 200
+    assert set(ad.json()["detected_sides"]) >= {"left", "right"}
+    assert ad.json()["item"]["laser_crops"]["locked"] is True
+
+    # Creating Book 2 automatically seeds and locks Book 1's laser preset by default
+    b2_res = client.post("/api/items", json={"identifier": "edge-book-2", "title": "Edge 2"})
+    assert b2_res.status_code == 201
+    b2 = b2_res.json()
+    assert b2["laser_crops"]["locked"] is True
+    assert b2["laser_crops"]["auto_preset"] is True
+    assert b2["laser_crops"]["preset_from"] == "edge-book-1"
+    assert b2["laser_workflow"]["stage"] == "locked"
+
+
 
 
 

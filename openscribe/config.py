@@ -143,6 +143,7 @@ class Settings:
     auto_deskew_on_capture: bool = True # auto-straighten skewed pages on the fly
     auto_qa: bool = True                # run automated QA checks on capture and record system notes
     require_same_camera_config: bool = True
+    auto_apply_laser_preset: bool = True  # auto-lock last saved laser preset on newly created books
     laser_guide: dict = field(default_factory=_default_laser)
     calibration: dict = field(default_factory=dict)  # saved station baselines by profile ('book', 'folio')
     # what a new book starts from
@@ -167,7 +168,7 @@ class Settings:
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",
                 "auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "require_same_camera_config",
-                "laser_guide", "calibration")
+                "auto_apply_laser_preset", "laser_guide", "calibration")
 
     def active_roles(self, mode: str | None = None) -> tuple[str, ...]:
         m = mode or self.scan_mode
@@ -338,7 +339,7 @@ class Settings:
                     value = int(value)
                 elif key in ("background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "pdf_identifier_qr", "auto_update",
                              "auto_assert_first", "auto_assert_last", "auto_crop_on_capture",
-                             "auto_deskew_on_capture", "auto_qa", "require_same_camera_config"):
+                             "auto_deskew_on_capture", "auto_qa", "require_same_camera_config", "auto_apply_laser_preset"):
                     value = bool(value)
                 elif key == "pdf_qr_url_prefix":
                     value = str(value or "").strip()

@@ -1532,12 +1532,14 @@ function tile(l) {
 const magSeg = () => `<span class="seg" role="group" aria-label="Magnifier">${[['off','Off'],['0.1','10%'],['0.25','25%'],['0.5','50%'],['1','100%'],['2','200%']].map(([v, t]) => `<button data-mag="${v}" aria-pressed="${mag === v}">${t}</button>`).join('')}</span>`;
 function laserWorkflowBannerHtml() {
   if (!item || !canEditLeaves()) return '';
-  const lw = item.laser_workflow || {};
+  const lw = item.laser_workflow || {}, lc = item.laser_crops || {};
   const stage = lw.stage || 'prep';
+  const hasDocLeaves = item.leaves.some(x => x.page_type !== 'Color Card');
   if (stage === 'setup_spread1' || adjustLaserOpen) {
     return `<div class="calib-banner" style="background:#eef4ff;border-color:#bfd2f2">
-      <div><strong>${adjustLaserOpen ? 'Adjust Locked Laser Outline' : 'Step 2 · Fix Laser Crop Outline (Spread 1)'}</strong> <span class="small">Drag the red laser lines on the full frames below to hug the page borders, then lock it — all subsequent spreads crop &amp; deskew automatically in the background.</span></div>
+      <div><strong>${adjustLaserOpen ? 'Adjust Locked Laser Outline' : 'Step 2 · Fix Laser Crop Outline (Spread 1)'}</strong> <span class="small">Drag the red laser lines on the full frames below to hug the page borders, or click Auto-detect edges — all subsequent spreads crop &amp; deskew automatically.</span></div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${hasDocLeaves ? `<button type="button" class="sm" id="autoEdgeLaserBtn" ${busy ? 'disabled' : ''} title="Automatically detect page edges from captured leaves and lock laser outline">Auto-detect edges</button>` : ''}
         ${lw.preset && !adjustLaserOpen ? `<button type="button" class="sm" id="reuseLaserBtn" ${busy ? 'disabled' : ''} title="Reuse locked laser outline from ${esc(lw.preset.saved_from || 'previous book')}">Reuse last preset</button>` : ''}
         ${adjustLaserOpen ? `<button type="button" class="sm" id="cancelLaserAdjustBtn" ${busy ? 'disabled' : ''}>Cancel</button>` : ''}
         <button type="button" class="sm primary" id="lockLaserBtn" ${busy ? 'disabled' : ''}>Apply &amp; Lock Laser Outline</button>
@@ -1552,8 +1554,11 @@ function laserWorkflowBannerHtml() {
   }
   if (stage === 'locked') {
     return `<div class="calib-banner" style="padding:6px 12px">
-      <div><span class="qa-pill ok">Laser outline locked</span> <span class="small">Spreads auto-crop &amp; deskew in the background using this book&apos;s locked Left/Right outline.</span></div>
-      <button type="button" class="sm" id="adjustLaserBtn" ${busy ? 'disabled' : ''}>Adjust laser</button>
+      <div><span class="qa-pill ok">${lc.auto_preset ? 'Auto-preset locked' : 'Laser outline locked'}</span> <span class="small">${esc(lw.message || 'Spreads auto-crop &amp; deskew in the background using this book\u2019s locked Left/Right outline.')}</span></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${hasDocLeaves ? `<button type="button" class="sm" id="autoEdgeLaserBtn" ${busy ? 'disabled' : ''} title="Re-detect physical page borders from current book &amp; update laser outline">Auto-detect edges</button>` : ''}
+        <button type="button" class="sm" id="adjustLaserBtn" ${busy ? 'disabled' : ''}>Adjust laser</button>
+      </div>
     </div>`;
   }
   return '';
@@ -2370,6 +2375,22 @@ function bindBook() {
       say(`Calibrated from book size (${res.item.book_size?.label || ''}) → ${res.measurement.ppi} PPI.`);
       render();
     } catch (err) { say(err.message, true); }
+  };
+  if ($('#autoEdgeLaserBtn')) $('#autoEdgeLaserBtn').onclick = async () => {
+    if (!item || busy) return;
+    const applyLeaves = adjustLaserOpen
+      ? shown.filter(n => { const lf = leafBy(n); return lf && lf.page_type !== 'Color Card'; })
+      : undefined;
+    busy = true; say('Detecting page edges & updating laser outline…'); render();
+    try {
+      const payload = {auto_detect: true, locked: true, apply: true};
+      if (applyLeaves && applyLeaves.length) payload.apply_leaves = applyLeaves;
+      const res = await api('POST', `${base()}/laser-crop`, payload);
+      adjustLaserOpen = false; laserDraft = {}; item = res.item;
+      const sides = (res.detected_sides || []).map(s => SIDE[s] || s).join(', ');
+      say(sides ? `Auto-detected page edges (${sides}) and locked laser outline.` : 'Could not detect clear page edges — drag laser lines manually and click Apply & Lock.', !sides);
+    } catch (err) { say(err.message, true); }
+    busy = false; render(); watchJp2();
   };
   if ($('#reuseLaserBtn')) $('#reuseLaserBtn').onclick = async () => {
     if (!item || busy) return;
@@ -4976,6 +4997,7 @@ function renderStation(res) {
           <div style="display:flex;gap:16px;flex-wrap:wrap">
             <label class="check"><input type="checkbox" data-lg="enabled" ${(st.laser_guide || {}).enabled ? 'checked' : ''}><span>Enable laser book-edge guide beams</span></label>
             <label class="check"><input type="checkbox" data-lg="auto_crop" ${(st.laser_guide || {}).auto_crop ? 'checked' : ''}><span>Project / detect laser edges for crop</span></label>
+            <label class="check"><input type="checkbox" data-k="auto_apply_laser_preset" ${st.auto_apply_laser_preset !== false ? 'checked' : ''}><span>Auto-apply last laser preset on new books (skips Spread 1 manual lock)</span></label>
           </div>
           <div style="display:flex;gap:16px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--line)">
             <label class="check"><input type="checkbox" data-k="auto_crop_on_capture" ${st.auto_crop_on_capture ? 'checked' : ''}><span>Crop unwanted edges on the fly (preserves raw captures)</span></label>
