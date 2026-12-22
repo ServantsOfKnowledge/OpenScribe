@@ -1007,6 +1007,14 @@ async function showBooks() {
     if (!y || !m || !d) return null;
     return new Date(y, m - 1, d, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0).getTime() / 1000;
   };
+  const openBanner = openOnlineItems.length
+    ? `<div class="calib-banner" id="openOnlineBanner" style="background:rgba(154,103,0,.09);border-color:rgba(154,103,0,.28)">
+        <div><b>${openOnlineItems.length} item${openOnlineItems.length === 1 ? '' : 's'} kept open awaiting internet / portal sync</b> — external ISBN lookups, Repub hand-offs &amp; portal catch-up sync automatically when connection is restored.</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="sm primary ico" id="syncRetryOnlineBtn">${ico('refresh')}<span>Sync &amp; retry online</span></button>
+        </div>
+      </div>`
+    : '';
   const rowBadges = i => {
     const parts = [];
     if (i.state === 'packaging' || (i.package_job && i.package_job.state === 'running')) {

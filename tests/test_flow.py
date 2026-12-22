@@ -2461,7 +2461,7 @@ def test_books_page_exposes_created_and_modified_timestamps_and_ui_controls(tmp_
     html = client.get("/").text
     for marker in (
         "Date created", "Last modified", 'id="booksSort"', 'id="booksDateField"', 'id="booksDateFrom"',
-        'id="editNewIdentBtn"', 'id="detailEditIdentBtn"', 'id="metaEditIdentBtn"',
+        'id="editNewIdentBtn"', 'id="detailEditIdentBtn"', 'id="metaEditIdentBtn"', 'const openBanner =',
     ):
         assert marker in html
 
