@@ -2450,7 +2450,8 @@ function bindBook() {
       const res = await api('POST', `${base()}/laser-crop`, payload);
       adjustLaserOpen = false; laserDraft = {}; item = res.item;
       const sides = (res.detected_sides || []).map(s => SIDE[s] || s).join(', ');
-      say(sides ? `Auto-detected page edges (${sides}) and locked laser outline.` : 'Could not detect clear page edges — drag laser lines manually and click Apply & Lock.', !sides);
+      const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
+      say(sides ? `Auto-detected page edges (${sides}) and locked laser outline${bsz}.` : 'Could not detect clear page edges — drag laser lines manually and click Apply & Lock.', !sides);
     } catch (err) { say(err.message, true); }
     busy = false; render(); watchJp2();
   };
@@ -2460,7 +2461,8 @@ function bindBook() {
     try {
       const res = await api('POST', `${base()}/laser-crop`, {use_preset: true, locked: true, apply: true});
       adjustLaserOpen = false; laserDraft = {}; item = res.item;
-      say('Reused laser preset — Spread 2+ will auto-crop & straighten in the background.');
+      const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
+      say(`Reused laser preset — Spread 2+ will auto-crop & straighten in the background${bsz}.`);
     } catch (err) { say(err.message, true); }
     busy = false; render(); watchJp2();
   };
@@ -2479,7 +2481,8 @@ function bindBook() {
       adjustLaserOpen = false;
       laserDraft = {};
       item = res.item;
-      say('Laser outline locked — Spread 1 & all following spreads crop automatically in the background.');
+      const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
+      say(`Laser outline locked — Spread 1 & all following spreads crop automatically in the background${bsz}.`);
     } catch (err) { say(err.message, true); }
     busy = false; render(); watchJp2();
   };

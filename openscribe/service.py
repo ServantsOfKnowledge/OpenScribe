@@ -2769,6 +2769,8 @@ class Station:
                         )
 
         self._event(item, "laser_outline_locked" if cur.get("locked") else "laser_outline_updated", actor)
+        if cur.get("locked") and item.get("book_size_source") != "manual":
+            self._maybe_auto_size(identifier, actor=actor, _wait_proc=False)
         return {"laser_crops": cur, "detected_sides": detected_sides, "item": self.get_item(identifier)}
 
     @staticmethod
@@ -3465,32 +3467,67 @@ class Station:
         cv2 = processor.cv2
         fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
         lg = self.s.laser_guide or {}
+        lc = self._decode_json_field(item.get("laser_crops"), {})
+        if not isinstance(lc, dict):
+            lc = {}
         ws_mm: list[float] = []
         hs_mm: list[float] = []
 
         for leaf in sample:
-            cap = self._capture_path(identifier, leaf["leaf_number"])
-            if not cap.exists():
-                continue
-            img = cv2.imread(str(cap))
-            if img is None:
-                continue
+            n = leaf["leaf_number"]
+            side = leaf.get("side") or ""
             rot = leaf["rotate_degree"] % 360
-            work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
-            h, w = work.shape[:2]
-            already_cropped = (self.item_dir(identifier) / "originals" / f"{leaf['leaf_number']:04d}.jpg").exists()
-            box = None
-            if not already_cropped:
-                if lg.get("enabled") and lg.get("auto_crop"):
-                    box = self._detect_laser_box(work, color=lg.get("color", "red"))
-                if box is None:
-                    box = self._detect_crop(work)
-            if box is not None:
-                pw, ph = float(box[2] - box[0]), float(box[3] - box[1])
-            else:
-                pw, ph = float(w), float(h)
-            ws_mm.append(pw / px_per_mm)
-            hs_mm.append(ph / px_per_mm)
+            cap = self._capture_path(identifier, n)
+            raw_p = self._raw_path(identifier, n)
+            already_cropped = (self.item_dir(identifier) / "originals" / f"{n:04d}.jpg").exists()
+            box_norm = (
+                lc.get(side)
+                if lc.get("locked") and isinstance(lc.get(side), list) and len(lc.get(side)) == 4
+                else None
+            )
+
+            pw = ph = 0.0
+            if box_norm is not None:
+                rw, rh = int(leaf.get("raw_width") or 0), int(leaf.get("raw_height") or 0)
+                if (rw <= 0 or rh <= 0) and not already_cropped:
+                    rw, rh = int(leaf.get("width") or 0), int(leaf.get("height") or 0)
+                if rw <= 0 or rh <= 0:
+                    dim_p = raw_p if raw_p.exists() else (cap if (not already_cropped and cap.exists()) else None)
+                    if dim_p is not None:
+                        rw, rh = self._upright_dims(dim_p, rot)
+                if rw > 0 and rh > 0:
+                    pw = float(rw) * float(box_norm[2] - box_norm[0])
+                    ph = float(rh) * float(box_norm[3] - box_norm[1])
+
+            if (pw <= 0 or ph <= 0) and already_cropped:
+                cw, ch = int(leaf.get("width") or 0), int(leaf.get("height") or 0)
+                if (cw <= 0 or ch <= 0) and cap.exists():
+                    cw, ch = self._upright_dims(cap, rot)
+                if cw > 0 and ch > 0:
+                    pw, ph = float(cw), float(ch)
+
+            if pw <= 0 or ph <= 0:
+                if not cap.exists():
+                    continue
+                img = cv2.imread(str(cap))
+                if img is None:
+                    continue
+                work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
+                h, w = work.shape[:2]
+                box = None
+                if not already_cropped:
+                    if lg.get("enabled") and lg.get("auto_crop"):
+                        box = self._detect_laser_box(work, color=lg.get("color", "red"))
+                    if box is None:
+                        box = self._detect_crop(work)
+                if box is not None:
+                    pw, ph = float(box[2] - box[0]), float(box[3] - box[1])
+                else:
+                    pw, ph = float(w), float(h)
+
+            if pw > 0 and ph > 0:
+                ws_mm.append(pw / px_per_mm)
+                hs_mm.append(ph / px_per_mm)
 
         if not ws_mm or not hs_mm:
             raise WorkflowError("Could not read page images to detect book size", 422)

@@ -2285,6 +2285,47 @@ def test_operator_remove_book_from_queue(tmp_path):
     assert all(x["identifier"] != "test.queue.item" for x in op_client.get("/api/items").json())
 
 
+def test_book_size_detected_from_laser_border(tmp_path):
+    import io
+    from fastapi.testclient import TestClient
+    from PIL import Image, ImageDraw
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    # Disable auto_crop_on_capture so leaves start uncropped, then lock laser borders
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book", sim_size=(2400, 1800), auto_crop_on_capture=False)
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert client.post("/api/items", json={"identifier": "laser.size.book", "title": "Laser Size Test", "ppi": 254}).status_code == 201
+
+    assert client.post("/api/items/laser.size.book/shoot").status_code == 200  # Spread 0 (Color Card + Cover)
+    assert client.post("/api/items/laser.size.book/shoot").status_code == 200  # Spread 1 (Normal pages)
+    svc._wait_processing("laser.size.book")
+
+    # Auto-detect laser borders even with apply=False -> computes ~144 x 216 mm book size immediately from laser crop
+    ad = client.post("/api/items/laser.size.book/laser-crop", json={"auto_detect": True, "apply": False})
+    assert ad.status_code == 200
+    bsize = ad.json()["item"]["book_size"]
+    assert bsize is not None
+    assert 138.0 <= bsize["width_mm"] <= 152.0 and 206.0 <= bsize["height_mm"] <= 220.0
+    assert bsize["format"] in ("A5", "Demi Octavo", "Digest (Half-Letter)")
+
+    # Updating laser outline box manually (e.g. 1397 x 2159 px at 254 PPI -> 5.50 x 8.50 in Digest) updates book size
+    # 1397/1800 = 0.7761 width, 2159/2400 = 0.8996 height -> exact Digest (5.5 x 8.5 in)
+    upd = client.post("/api/items/laser.size.book/laser-crop", json={
+        "boxes": {"left": [0.112, 0.0502, 0.8881, 0.9498], "right": [0.112, 0.0502, 0.8881, 0.9498]},
+        "locked": True,
+        "apply": False,
+    })
+    assert upd.status_code == 200
+    bsize2 = upd.json()["item"]["book_size"]
+    assert bsize2 is not None
+    assert abs(bsize2["width_in"] - 5.5) <= 0.05 and abs(bsize2["height_in"] - 8.5) <= 0.05
+
+
+
 
 
 
