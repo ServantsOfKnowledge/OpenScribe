@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pathlib import Path
 
-from . import auth, processor
+from . import auth, processor, updater
 from .auth import AuthError
 from .cameras import CameraError
 from .config import (APP_VERSION, CAMERA_BACKENDS, CENTRAL_KEYS, LICENSE_PRESETS, PAGE_PROGRESSIONS, PAGE_TYPES, RELEASE_CODENAME, RELEASE_LABEL,
@@ -207,7 +207,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         op = station.session_agent(request.cookies.get(auth.COOKIE))
         p = station.portal.status()
         return {"setup_needed": station.setup_needed(), "agent": auth.public(op),
-                "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center, "software": f"openscribe-{APP_VERSION}", "release": RELEASE_LABEL, "codename": RELEASE_CODENAME},
+                "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center, "software": f"openscribe-{APP_VERSION}", "release": RELEASE_LABEL, "codename": RELEASE_CODENAME, "update": updater.public_update_summary(station.root)},
                 "portal": {"enrolled": p["enrolled"], "url": p["url"], "online": p["online"]}}
 
     @app.post("/api/auth/enroll")
@@ -362,7 +362,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
                 for r, c in s.cameras.items()
             },
             "camera_parity": __import__("openscribe.diagnostics", fromlist=["check_camera_parity"]).check_camera_parity(station),
-            "station": {"scanner": s.scanner, "scanning_center": s.scanning_center, "software": s.software, "release": RELEASE_LABEL, "codename": RELEASE_CODENAME, "local_books_dir": s.local_books_dir},
+            "station": {"scanner": s.scanner, "scanning_center": s.scanning_center, "software": s.software, "release": RELEASE_LABEL, "codename": RELEASE_CODENAME, "update": updater.public_update_summary(station.root), "local_books_dir": s.local_books_dir},
             "book_defaults": s.book_defaults,
             "cameras": station.rig.status(),
             "package_jobs": station.package_jobs_summary(),

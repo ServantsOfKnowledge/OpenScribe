@@ -255,6 +255,21 @@ def load_update_state(data_dir: Path) -> dict:
     return base
 
 
+def public_update_summary(data_dir: Path) -> dict:
+    """Return safe update availability status for header indicators across all user roles."""
+    st = load_update_state(data_dir)
+    state = str(st.get("state") or "idle")
+    return {
+        "update_available": bool(st.get("update_available")),
+        "restart_required": state == "updated_restart_required",
+        "pending_request": bool(st.get("pending_request")),
+        "state": state,
+        "latest_version": str(st.get("latest_version") or ""),
+        "latest_commit": str(st.get("latest_commit") or ""),
+        "message": str(st.get("message") or ""),
+    }
+
+
 def save_update_state(data_dir: Path, state: dict) -> dict:
     p = Path(data_dir) / "update_state.json"
     p.parent.mkdir(parents=True, exist_ok=True)

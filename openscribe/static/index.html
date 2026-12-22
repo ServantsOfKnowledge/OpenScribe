@@ -49,6 +49,15 @@ header.bar{height:49px;display:flex;align-items:center;gap:6px;padding:0 24px;ba
 .rel-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--soft);color:var(--text);font-size:11.5px;font-weight:600;letter-spacing:.01em;text-decoration:none;white-space:nowrap;flex:0 0 auto;margin-right:14px}
 .rel-pill:hover{color:var(--ink);border-color:var(--ink);background:var(--mark)}
 .rel-pill::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--ok);flex:0 0 auto}
+.rel-pill.has-update{background:var(--warn-soft);border-color:#d97706;color:#78350f}
+.rel-pill.has-update::before{background:#d97706}
+.rel-pill.needs-restart{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+.rel-pill.needs-restart::before{background:var(--bad)}
+.upd-banner{max-width:1500px;margin:10px auto 0;padding:8px 14px;border:1px solid #e3cf74;border-radius:10px;background:var(--warn-soft);color:#5c4a00;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px}
+.upd-banner.restart{background:var(--bad-soft);border-color:#eab5af;color:var(--bad)}
+.upd-banner-msg{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.upd-banner-acts{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+body.scribe-fs .upd-banner{display:none !important}
 .fs-brand{display:none;align-items:center;gap:7px;text-decoration:none;color:var(--ink);font-weight:600;font-size:14.5px;flex:0 0 auto;margin-right:4px;white-space:nowrap}
 .fs-brand img{width:22px;height:22px;border-radius:50%;display:block}
 .fs-brand .rel-pill{margin-right:0;font-size:11px;padding:1px 8px}
@@ -507,6 +516,7 @@ tr.inactive td{color:#9a9a98}
   <button type="button" class="icon sm" id="helpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" style="margin-left:10px" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></button>
   <span class="agent" id="agent" hidden></span>
 </header>
+<div class="upd-banner" id="updateBanner" hidden role="status"></div>
 <main id="view"></main>
 <footer class="site">OpenScribe, developed by <a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a> · Packages go to Repub · <a href="/handbook" target="_blank" rel="noopener">Handbook</a> · <a href="/guide#arch" target="_blank" rel="noopener">Docs &amp; Architecture</a> · <a href="/guide#brochure" target="_blank" rel="noopener">Brochure</a> · <a href="/guide#standards" target="_blank" rel="noopener">Archival Standards</a></footer>
 <div id="edge-stack" class="edge-stack" aria-live="polite"></div>
@@ -553,16 +563,48 @@ let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let focusDetailIdentOnRender = false;
 let releaseMeta = null;
 const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.3.0 · Nalanda';
+const updateMeta = () => (cfg && cfg.station && cfg.station.update) || (releaseMeta && releaseMeta.update) || {};
+function updateHintText(upd) {
+  const ver = upd.latest_version || upd.latest_commit || 'a newer build';
+  if (upd.restart_required) return 'OpenScribe updated and needs a service restart to finish applying changes.';
+  return `A new OpenScribe update (${ver}) is available.`;
+}
+function renderUpdateBanner() {
+  const b = $('#updateBanner');
+  if (!b) return;
+  const upd = updateMeta();
+  const active = !!(me && (upd.update_available || upd.restart_required));
+  if (!active) { b.hidden = true; return; }
+  const key = `${upd.state || ''}:${upd.latest_commit || upd.latest_version || ''}`;
+  if (sessionStorage.getItem('updDismissed') === key) { b.hidden = true; return; }
+  const isAdmin = !!(me && me.role === 'admin');
+  const ver = upd.latest_version || upd.latest_commit || '';
+  b.className = `upd-banner${upd.restart_required ? ' restart' : ''}`;
+  b.innerHTML = `<div class="upd-banner-msg"><span class="dot" style="background:${upd.restart_required ? 'var(--bad)' : '#d97706'}"></span><b>${upd.restart_required ? 'Restart required' : 'New update available'}:</b> <span>${esc(upd.restart_required ? 'An installed update needs a service restart to take effect.' : `${ver ? `Release ${ver} is ready.` : 'A newer OpenScribe build is ready.'}`)}</span></div>
+    <div class="upd-banner-acts">${isAdmin ? '<a href="#/station/system" style="display:inline-flex;align-items:center;padding:4px 10px;border:1px solid var(--ink);border-radius:7px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600;font-size:12.5px">Open Station Updates</a>' : '<span class="small muted">Ask a station admin to apply it under Station → System.</span>'}<button type="button" class="sm" id="updDismissBtn">Dismiss</button></div>`;
+  b.hidden = false;
+  $('#updDismissBtn', b).onclick = () => { sessionStorage.setItem('updDismissed', key); b.hidden = true; };
+}
 function renderReleasePill() {
   const el = $('#releasePill');
   if (!el) return;
   const lbl = releaseLabel();
+  const upd = updateMeta();
   if (!lbl) { el.hidden = true; return; }
-  el.textContent = lbl;
   const isAdmin = !!(me && me.role === 'admin');
+  el.classList.toggle('has-update', !!(upd.update_available && !upd.restart_required));
+  el.classList.toggle('needs-restart', !!upd.restart_required);
+  el.textContent = upd.restart_required ? `${lbl} · Restart required` : upd.update_available ? `${lbl} · New update` : lbl;
   el.href = isAdmin ? '#/station/system' : '#/guide';
-  el.title = isAdmin ? `OpenScribe ${lbl} — Station updates & system info` : `OpenScribe ${lbl}`;
+  el.title = (upd.update_available || upd.restart_required) ? updateHintText(upd) : (isAdmin ? `OpenScribe ${lbl} — Station updates & system info` : `OpenScribe ${lbl}`);
+  el.onclick = e => {
+    if (!isAdmin && (upd.update_available || upd.restart_required)) {
+      e.preventDefault();
+      say(`${updateHintText(upd)} Ask your station admin to update under Station → System.`);
+    }
+  };
   el.hidden = false;
+  renderUpdateBanner();
 }
 let scribeFullscreen = localStorage.scribeFullscreen !== '0';
 const scribeFsActive = () => !!(scribeFullscreen && item && location.hash.startsWith('#/book/') && ['capture', 'pages'].includes(tab));
@@ -1630,9 +1672,13 @@ function render() {
       : er.decided
         ? 'Metadata · Rights ✓'
         : 'Metadata &amp; Rights';
+  const fsUpd = updateMeta();
+  const fsBadgeCls = fsUpd.restart_required ? 'rel-pill needs-restart' : fsUpd.update_available ? 'rel-pill has-update' : 'rel-pill';
+  const fsBadgeTxt = fsUpd.restart_required ? 'Restart required' : fsUpd.update_available ? 'New update' : releaseLabel();
+  const fsBadgeHref = (me && me.role === 'admin' && (fsUpd.update_available || fsUpd.restart_required)) ? '#/station/system' : '#/';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="#/" class="fs-brand" title="Servants of Knowledge · SOK OpenScribe"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="rel-pill">${esc(releaseLabel())}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
+      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
@@ -5713,13 +5759,14 @@ async function loadSystemInfo() {
   if ($('#sysRefreshBtn')) $('#sysRefreshBtn').onclick = loadSystemInfo;
   if ($('#stUpdCheckBtn')) $('#stUpdCheckBtn').onclick = async () => {
     const m = $('#stUpdMsg'); if (m) m.textContent = 'Checking remote repository…';
-    try { await api('POST', '/api/station/updates/check'); await loadSystemInfo(); }
+    try { await api('POST', '/api/station/updates/check'); cfg = await api('GET', '/api/config'); renderReleasePill(); await loadSystemInfo(); }
     catch (err) { if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; } }
   };
   if ($('#stUpdApplyBtn')) $('#stUpdApplyBtn').onclick = async () => {
     const m = $('#stUpdMsg'); if (m) m.textContent = 'Applying update…';
     try {
       const r = await api('POST', '/api/station/updates/apply', {});
+      cfg = await api('GET', '/api/config'); renderReleasePill();
       await loadSystemInfo();
       const m2 = $('#stUpdMsg');
       if (m2) { m2.textContent = (r.update_state || {}).message || 'Update triggered.'; m2.style.color = 'var(--ok)'; }

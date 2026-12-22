@@ -287,16 +287,19 @@ class PortalLink:
                     updater.mark_restarting(self.station.root, requested_by="portal", trigger="portal")
                     pending_restart = ("restart_service", "portal")
                     ran = True
-            # Auto-update when Portal advertises a newer target_release and auto_update is enabled
+            # Track / auto-apply when Portal advertises a target_release
             target_rel = answer.get("target_release")
-            if self.station.s.auto_update and isinstance(target_rel, dict) and target_rel.get("commit"):
+            if isinstance(target_rel, dict) and target_rel.get("commit"):
                 from . import updater
                 repo_dir = Path(__file__).resolve().parent.parent
                 cur_b = updater.current_build_info(repo_dir, self.station.root, fallback_version=self.station.s.software)
                 cur_sha = cur_b.get("full_commit") or cur_b.get("commit") or ""
                 tgt_sha = str(target_rel.get("full_commit") or target_rel.get("commit") or "")
+                tgt_ver = str(target_rel.get("version") or target_rel.get("commit") or "")
+                tgt_short = str(target_rel.get("commit") or tgt_sha[:7])
                 ust = updater.load_update_state(self.station.root)
-                if cur_sha and tgt_sha and not updater._commits_match(cur_sha, tgt_sha) and not ust.get("pending_request"):
+                mismatch = bool(cur_sha and tgt_sha and not updater._commits_match(cur_sha, tgt_sha))
+                if self.station.s.auto_update and mismatch and not ust.get("pending_request"):
                     res = updater.apply_update(
                         repo_dir, self.station.root, trigger="auto",
                         requested_by="portal-auto", target_commit=tgt_sha,
@@ -305,6 +308,34 @@ class PortalLink:
                     if res.get("ok") and res.get("changed") and not res.get("queued_for_host"):
                         pending_restart = pending_restart or ("auto_update", "portal-auto")
                     ran = True
+                elif mismatch and not ust.get("pending_request") and ust.get("state") != "updated_restart_required":
+                    if (
+                        not ust.get("update_available")
+                        or ust.get("latest_full_commit") != tgt_sha
+                        or ust.get("latest_version") != tgt_ver
+                    ):
+                        updater.save_update_state(self.station.root, {
+                            **ust,
+                            "state": "update_available",
+                            "update_available": True,
+                            "latest_version": tgt_ver,
+                            "latest_commit": tgt_short,
+                            "latest_full_commit": tgt_sha,
+                            "last_checked": time.time(),
+                            "source": "portal",
+                            "message": f"Update available from Portal: {tgt_ver or tgt_short}",
+                        })
+                elif (not mismatch) and ust.get("update_available") and ust.get("source") == "portal":
+                    updater.save_update_state(self.station.root, {
+                        **ust,
+                        "state": "up_to_date",
+                        "update_available": False,
+                        "latest_version": tgt_ver or ust.get("latest_version", ""),
+                        "latest_commit": tgt_short or ust.get("latest_commit", ""),
+                        "latest_full_commit": tgt_sha or ust.get("latest_full_commit", ""),
+                        "last_checked": time.time(),
+                        "message": f"Up to date at {cur_b.get('commit') or cur_b.get('version')}",
+                    })
             if ran:
                 out = self.sync_now(_run_commands=False)
                 if pending_restart:

@@ -2747,6 +2747,54 @@ def test_release_version_and_fullscreen_brand_ui(tmp_path):
         assert marker in html
 
 
+def test_update_indication_and_portal_target_notice(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from openscribe import updater
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book", auto_update=False)
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert client.get("/api/auth/status").json()["station"]["update"]["update_available"] is False
+
+    # Enroll fake portal and return target_release ahead of local HEAD (auto_update=False still flags update_available)
+    svc.portal.state = {"url": "http://portal.test", "token": "tok", "station_id": 1, "station_name": "s1"}
+    def_set = svc.s.book_defaults["collection_set"]
+    csets = [{"name": def_set, "collections": [def_set], "contributor": "SoK", "sponsor": "No Sponsor"}]
+    monkeypatch.setattr(svc.portal, "_post", lambda *a, **kw: {
+        "station": {"id": 1, "name": "s1", "center": "sok", "center_name": "SoK"},
+        "collection_sets": csets,
+        "settings": {"auto_update": False},
+        "agents": [],
+        "acks": {"events_through": 0, "books_through": 0},
+        "commands": [],
+        "target_release": {"version": "v0.3.1 · Nalanda", "commit": "feedbee", "full_commit": "feedbee1234567890"},
+    })
+    monkeypatch.setattr(updater, "current_build_info", lambda *a, **kw: {"commit": "1234567", "full_commit": "1234567000000000", "version": "v0.3.0"})
+    svc.portal.sync_now()
+
+    st_upd = client.get("/api/auth/status").json()["station"]["update"]
+    assert st_upd["update_available"] is True
+    assert st_upd["latest_version"] == "v0.3.1 · Nalanda"
+    assert st_upd["latest_commit"] == "feedbee"
+    cfg_upd = client.get("/api/config").json()["station"]["update"]
+    assert cfg_upd["update_available"] is True
+
+    # Restart required state also surfaces cleanly
+    cur_state = updater.load_update_state(svc.root)
+    updater.save_update_state(svc.root, {**cur_state, "state": "updated_restart_required", "update_available": False})
+    rst_upd = client.get("/api/config").json()["station"]["update"]
+    assert rst_upd["restart_required"] is True
+
+    html = client.get("/").text
+    for marker in ('id="updateBanner"', '.rel-pill.has-update', '.rel-pill.needs-restart', 'function renderUpdateBanner()', 'New update'):
+        assert marker in html
+
+
 
 
 
