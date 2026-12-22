@@ -100,7 +100,11 @@ label.check span small{display:block;color:var(--text);font-size:12.5px}
 .books{display:flex;flex-direction:column;gap:8px}
 .books-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .books-head .right{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.books-head input{width:260px}
+.books-head input{width:240px}
+.books-head input[type="date"]{width:138px}
+.books-head select{max-width:190px}
+.books-tbl th.sort-col{cursor:pointer;user-select:none}
+.books-tbl th.sort-col:hover{color:var(--ink)}
 .books-scroll{overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
 table.books-tbl th{position:sticky;top:0;z-index:1;background:#fff}
 table.list tr.row[aria-selected=true]{background:rgba(255,241,168,.55);box-shadow:inset 3px 0 0 var(--ink)}
@@ -522,6 +526,17 @@ let showArchScale = localStorage.showArchScale !== '0';
 let showAlignGrid = localStorage.showAlignGrid === '1';
 let tiltChime = localStorage.tiltChime === '1';
 let scanLogOpen = false, scanLogRows = null, lastChimeSig = '', pageTimer = null, activeStep = null;
+let booksSort = 'updated_desc', booksDateField = 'updated_at', booksDateFrom = '', booksDateTo = '';
+const shortDateTime = ts => {
+  if (!ts) return '—';
+  const d = new Date(ts * 1000);
+  return d.toLocaleString(undefined, {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
+};
+const agoShort = ts => {
+  if (!ts) return '';
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago';
+};
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let scribeFullscreen = localStorage.scribeFullscreen !== '0';
 const scribeFsActive = () => !!(scribeFullscreen && item && location.hash.startsWith('#/book/') && ['capture', 'pages'].includes(tab));
@@ -955,24 +970,17 @@ async function showBooks() {
       </div>` : '');
   const openOnlineItems = items.filter(i => i.kept_open || i.unsynced_to_portal);
   let openOnlyFilter = false;
-  const applyBooksFilter = () => {
-    const q = ($('#filter')?.value || '').trim().toLowerCase();
-    $$('tr.row').forEach(r => {
-      const matchQ = !q || r.dataset.text.includes(q);
-      const matchOpen = !openOnlyFilter || r.dataset.open === '1';
-      r.hidden = !(matchQ && matchOpen);
-      r.removeAttribute('aria-selected');
-    });
-    bookIdx = -1;
+  const sortItems = list => {
+    const dir = booksSort.endsWith('_asc') ? 1 : -1;
+    const key = booksSort.startsWith('created_') ? 'created_at' : 'updated_at';
+    return list.slice().sort((a, b) => (((a[key] || 0) - (b[key] || 0)) * dir) || String(a.identifier).localeCompare(String(b.identifier)));
   };
-  const openBanner = openOnlineItems.length
-    ? `<div class="calib-banner" id="openOnlineBanner" style="background:rgba(154,103,0,.09);border-color:rgba(154,103,0,.28)">
-        <div><b>${openOnlineItems.length} item${openOnlineItems.length === 1 ? '' : 's'} kept open awaiting internet / portal sync</b> — external ISBN lookups, Repub hand-offs &amp; portal catch-up sync automatically when connection is restored.</div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button type="button" class="sm primary ico" id="syncRetryOnlineBtn">${ico('refresh')}<span>Sync &amp; retry online</span></button>
-        </div>
-      </div>`
-    : '';
+  const parseDateBound = (ymd, endOfDay) => {
+    if (!ymd) return null;
+    const [y, m, d] = ymd.split('-').map(Number);
+    if (!y || !m || !d) return null;
+    return new Date(y, m - 1, d, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0).getTime() / 1000;
+  };
   const rowBadges = i => {
     const parts = [];
     if (i.state === 'packaging' || (i.package_job && i.package_job.state === 'running')) {
@@ -985,33 +993,93 @@ async function showBooks() {
     if (i.unsynced_to_portal) parts.push(`<span class="qa-pill warn">Unsynced</span>`);
     return parts.join(' ');
   };
+  const tsCell = ts => {
+    if (!ts) return '<span class="muted">—</span>';
+    const full = new Date(ts * 1000).toLocaleString();
+    return `<div title="${esc(full)}"><div>${esc(shortDateTime(ts))}</div><div class="muted" style="font-size:11.5px">${esc(agoShort(ts))}</div></div>`;
+  };
+  const renderBookRows = () => {
+    const q = ($('#filter')?.value || '').trim().toLowerCase();
+    const fromTs = parseDateBound(booksDateFrom, false);
+    const toTs = parseDateBound(booksDateTo, true);
+    const filtered = sortItems(items).filter(i => {
+      if (openOnlyFilter && !(i.kept_open || i.unsynced_to_portal)) return false;
+      if (q) {
+        const hay = `${i.identifier || ''} ${i.title || ''} ${i.isbn || ''} ${i.operator || ''} ${i.collection_set || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (fromTs != null || toTs != null) {
+        const tv = i[booksDateField === 'created_at' ? 'created_at' : 'updated_at'] || 0;
+        if (fromTs != null && tv < fromTs) return false;
+        if (toTs != null && tv > toTs) return false;
+      }
+      return true;
+    });
+    const tb = $('#booksTbody');
+    if (tb) {
+      tb.innerHTML = filtered.map(i => {
+        const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
+        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td class="small">${esc(i.operator || '—')}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+      }).join('');
+      $$('tr.row', tb).forEach(r => {
+        const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
+        r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
+      });
+      $$('[data-remove-book]', tb).forEach(btn => btn.onclick = e => {
+        e.stopPropagation();
+        const target = items.find(x => x.identifier === btn.dataset.removeBook);
+        if (target) openRemoveBookModal(target, {onRemoved: () => showBooks()});
+      });
+    }
+    const cntEl = $('#booksCountLabel');
+    if (cntEl) cntEl.textContent = filtered.length === items.length ? String(items.length) : `${filtered.length} / ${items.length}`;
+    const emptyEl = $('#booksEmptyMsg');
+    if (emptyEl) emptyEl.hidden = filtered.length > 0;
+    const clrEl = $('#booksDateClear');
+    if (clrEl) clrEl.hidden = !(booksDateFrom || booksDateTo);
+    const sortArrow = col => booksSort.startsWith(col + '_') ? (booksSort.endsWith('_asc') ? ' ↑' : ' ↓') : '';
+    const cHdr = $('#hdrCreated'), uHdr = $('#hdrUpdated');
+    if (cHdr) cHdr.textContent = 'Date created' + sortArrow('created');
+    if (uHdr) uHdr.textContent = 'Last modified' + sortArrow('updated');
+    bookIdx = -1;
+  };
   $('#view').innerHTML = `<div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>SOK OpenScribe</h1><p>Capture, check and package books for Repub. Station <b class="ident">${esc(cfg.station.scanner)}</b>.</p></div></div>
     <div class="books">
       ${calBanner}${openBanner}
       <div class="books-head">
-        <h2>Books <span class="muted num small">${items.length}</span></h2>
+        <h2>Books <span class="muted num small" id="booksCountLabel">${items.length}</span></h2>
         <div class="right">
           ${openOnlineItems.length ? `<button type="button" class="sm" id="filterOpenBtn" aria-pressed="false">Open · awaiting internet (${openOnlineItems.length})</button>` : ''}
-          <input id="filter" type="search" placeholder="Filter by identifier or title (/)" aria-label="Filter books">
+          <select id="booksDateField" aria-label="Filter date by" title="Choose whether date filter checks Date created or Last modified">
+            <option value="updated_at" ${booksDateField === 'updated_at' ? 'selected' : ''}>Modified date</option>
+            <option value="created_at" ${booksDateField === 'created_at' ? 'selected' : ''}>Created date</option>
+          </select>
+          <input id="booksDateFrom" type="date" value="${esc(booksDateFrom)}" aria-label="From date" title="From date">
+          <input id="booksDateTo" type="date" value="${esc(booksDateTo)}" aria-label="To date" title="To date">
+          <button type="button" class="sm" id="booksDateClear" ${booksDateFrom || booksDateTo ? '' : 'hidden'}>Clear</button>
+          <select id="booksSort" aria-label="Sort books by">
+            <option value="updated_desc" ${booksSort === 'updated_desc' ? 'selected' : ''}>Last modified (newest)</option>
+            <option value="updated_asc" ${booksSort === 'updated_asc' ? 'selected' : ''}>Last modified (oldest)</option>
+            <option value="created_desc" ${booksSort === 'created_desc' ? 'selected' : ''}>Date created (newest)</option>
+            <option value="created_asc" ${booksSort === 'created_asc' ? 'selected' : ''}>Date created (oldest)</option>
+          </select>
+          <input id="filter" type="search" placeholder="Filter ID, title, ISBN, operator (/)" aria-label="Filter books">
           <button type="button" class="primary ico" id="newBookBtn" title="Start a new book (N)">${ico('plus')}<span>New book<kbd>N</kbd></span></button>
         </div>
       </div>
       <div class="books-scroll">
-        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th><th style="width:44px"></th></tr></thead><tbody>
-        ${items.map(i => {
-          const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
-          return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}" data-open="${(i.kept_open || i.unsynced_to_portal) ? '1' : '0'}" data-text="${esc((i.identifier + ' ' + i.title + ' ' + (i.isbn || '')).toLowerCase())}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
-        }).join('')}
+        <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th>Collection set</th><th>Operator</th><th class="sort-col" id="hdrCreated" title="Click to sort by Date created">Date created</th><th class="sort-col" id="hdrUpdated" title="Click to sort by Last modified">Last modified</th><th style="width:44px"></th></tr></thead><tbody id="booksTbody">
         </tbody></table>
-        ${items.length ? '' : '<p class="empty">No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.</p>'}
+        <p class="empty" id="booksEmptyMsg" hidden>${items.length ? 'No books match the selected filter or date range.' : 'No books yet. Press <kbd>N</kbd> or click <b>New book</b> to start capturing.'}</p>
       </div>
     </div>`;
+  renderBookRows();
   if ($('#startupCalibBtn')) $('#startupCalibBtn').onclick = () => openScaleCalib(null, {stationMode: activeMode});
   if ($('#skipStartupCalibBtn')) $('#skipStartupCalibBtn').onclick = () => { sessionStorage.skipStartupCalib = '1'; $('#startupCalibBanner')?.remove(); };
   if ($('#filterOpenBtn')) $('#filterOpenBtn').onclick = () => {
     openOnlyFilter = !openOnlyFilter;
     $('#filterOpenBtn').setAttribute('aria-pressed', openOnlyFilter ? 'true' : 'false');
-    applyBooksFilter();
+    renderBookRows();
   };
   if ($('#syncRetryOnlineBtn')) $('#syncRetryOnlineBtn').onclick = async () => {
     const btn = $('#syncRetryOnlineBtn'); btn.disabled = true;
@@ -1024,17 +1092,28 @@ async function showBooks() {
     } catch (err) { btn.disabled = false; say(err.message, true); }
   };
   $('#newBookBtn').onclick = openNewBookModal;
-  $$('tr.row').forEach(r => {
-    const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
-    r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
-  });
-  $$('[data-remove-book]').forEach(btn => btn.onclick = e => {
-    e.stopPropagation();
-    const target = items.find(x => x.identifier === btn.dataset.removeBook);
-    if (target) openRemoveBookModal(target, {onRemoved: () => showBooks()});
-  });
+  if ($('#booksSort')) $('#booksSort').onchange = e => { booksSort = e.target.value; renderBookRows(); };
+  if ($('#booksDateField')) $('#booksDateField').onchange = e => { booksDateField = e.target.value; renderBookRows(); };
+  if ($('#booksDateFrom')) $('#booksDateFrom').onchange = e => { booksDateFrom = e.target.value; renderBookRows(); };
+  if ($('#booksDateTo')) $('#booksDateTo').onchange = e => { booksDateTo = e.target.value; renderBookRows(); };
+  if ($('#booksDateClear')) $('#booksDateClear').onclick = () => {
+    booksDateFrom = ''; booksDateTo = '';
+    if ($('#booksDateFrom')) $('#booksDateFrom').value = '';
+    if ($('#booksDateTo')) $('#booksDateTo').value = '';
+    renderBookRows();
+  };
+  if ($('#hdrCreated')) $('#hdrCreated').onclick = () => {
+    booksSort = booksSort === 'created_desc' ? 'created_asc' : 'created_desc';
+    if ($('#booksSort')) $('#booksSort').value = booksSort;
+    renderBookRows();
+  };
+  if ($('#hdrUpdated')) $('#hdrUpdated').onclick = () => {
+    booksSort = booksSort === 'updated_desc' ? 'updated_asc' : 'updated_desc';
+    if ($('#booksSort')) $('#booksSort').value = booksSort;
+    renderBookRows();
+  };
   const filter = $('#filter');
-  if (filter) filter.oninput = applyBooksFilter;
+  if (filter) filter.oninput = renderBookRows;
 }
 function openRemoveBookModal(b, {onRemoved} = {}) {
   closeModal();

@@ -2439,6 +2439,30 @@ def test_multilingual_identifier_generation_and_prefix_limits(tmp_path):
     assert IDENTIFIER_RE.match(id1) and IDENTIFIER_RE.match(id2)
 
 
+def test_books_page_exposes_created_and_modified_timestamps_and_ui_controls(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=tmp_path / "data", sim_size=(300, 200))
+    client = TestClient(create_app(s), headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"username": "admin", "name": "Admin", "password": "secret-pass"}).status_code == 200
+
+    b1 = client.post("/api/items", json={"identifier": "sok.first.book", "title": "First"}).json()
+    b2 = client.post("/api/items", json={"identifier": "sok.second.book", "title": "Second"}).json()
+    assert b1["created_at"] and b1["updated_at"]
+
+    items = client.get("/api/items").json()
+    by_id = {x["identifier"]: x for x in items}
+    assert set(by_id) == {"sok.first.book", "sok.second.book"}
+    assert by_id["sok.first.book"]["created_at"] <= by_id["sok.second.book"]["created_at"]
+    assert by_id["sok.first.book"]["operator"] == "admin"
+
+    html = client.get("/").text
+    for marker in ("Date created", "Last modified", 'id="booksSort"', 'id="booksDateField"', 'id="booksDateFrom"'):
+        assert marker in html
+
+
 
 
 
