@@ -86,7 +86,11 @@ class Station:
         self._isbn_fetcher = isbn_fetcher
         self._page_num_reader = None
         self._jobs_lock = threading.Lock()
-        self._pool = ThreadPoolExecutor(max_workers=settings.worker_count(), thread_name_prefix="jp2")
+        workers = settings.worker_count()
+        # Separate pools so foreground capture & preview thumbnails never queue behind JP2/OCR CPU work
+        self._capture_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cap")
+        self._proc_pool = ThreadPoolExecutor(max_workers=min(4, max(2, workers)), thread_name_prefix="proc")
+        self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jp2")
         self._pkg_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pkg")
         self.throttle = auth.LoginThrottle()
         self.log_buffer = StationLogBuffer()
@@ -113,6 +117,8 @@ class Station:
             pass
         logging.getLogger("openscribe").removeHandler(self.log_buffer)
         self._pkg_pool.shutdown(wait=True)
+        self._capture_pool.shutdown(wait=True)
+        self._proc_pool.shutdown(wait=True)
         self._pool.shutdown(wait=True)
 
     def prewarm_cameras(self, roles: list[str] | None = None) -> dict[str, bool]:
@@ -411,7 +417,7 @@ class Station:
         rotate_degree: int,
         *,
         upright_bgr=None,
-    ) -> None:
+    ) -> tuple[int, int] | None:
         """Upright preview (900 px) and list thumbnail (240 px) written atomically without full-frame re-decode when possible."""
         folder = self.item_dir(identifier) / "thumbs"
         (folder / "small").mkdir(parents=True, exist_ok=True)
@@ -446,8 +452,10 @@ class Station:
 
         if upright_bgr is not None and cv2 is not None:
             _write_cv_thumbs(upright_bgr)
-            return
+            uh, uw = upright_bgr.shape[:2]
+            return int(uw), int(uh)
 
+        rot = int(rotate_degree) % 360
         # Fast DCT-reduced decode for large DSLR JPEGs (>= 2400px long edge -> 1/4 res in libjpeg)
         if isinstance(source, (bytes, bytearray)) and cv2 is not None and hasattr(cv2, "IMREAD_REDUCED_COLOR_4"):
             try:
@@ -457,16 +465,16 @@ class Station:
                 if max(pw, ph) >= 2400:
                     dec = cv2.imdecode(np.frombuffer(source, dtype=np.uint8), cv2.IMREAD_REDUCED_COLOR_4)
                     if dec is not None:
-                        rot = int(rotate_degree) % 360
                         fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
                         work = cv2.rotate(dec, fwd[rot]) if rot in fwd else dec
                         _write_cv_thumbs(work)
-                        return
+                        return (ph, pw) if (rot % 180) != 0 else (pw, ph)
             except Exception:
                 pass
 
         src_obj = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
         with Image.open(src_obj) as im:
+            pw, ph = im.size
             im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
             im = im.convert("RGB")
             if rotate_degree:
@@ -479,6 +487,7 @@ class Station:
             t2 = p2.with_suffix(".part")
             im.save(t2, "JPEG", quality=75)
             t2.replace(p2)
+            return (ph, pw) if (rot % 180) != 0 else (pw, ph)
 
     def _write_thumbs(self, identifier: str, leaf_number: int, rotate_degree: int) -> None:
         """Upright preview (900 px) and list thumbnail (240 px) from the camera JPEG."""
@@ -499,7 +508,7 @@ class Station:
         page_type: str,
         *,
         fixed_box: list[float] | None = None,
-    ) -> tuple[bytes, list[str], list[float] | None, object | None]:
+    ) -> tuple[bytes, list[str], list[float] | None, object | None, float | None]:
         """Optionally straighten & trim unwanted edges on the fly while keeping upright work array in memory."""
         import numpy as np
         cv2 = processor.cv2
@@ -508,20 +517,24 @@ class Station:
         inv = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_CLOCKWISE}
         img = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
         if img is None:
-            return jpeg, [], None, None
+            return jpeg, [], None, None, None
         work = cv2.rotate(img, fwd[rot]) if rot in fwd else img
         if page_type == "Color Card" or not (self.s.auto_deskew_on_capture or self.s.auto_crop_on_capture or fixed_box):
-            return jpeg, [], None, work
+            return jpeg, [], None, work, None
         before_h, before_w = work.shape[:2]
         changed = False
         notes: list[str] = []
         detected_norm: list[float] | None = None
+        known_skew: float | None = None
         if self.s.auto_deskew_on_capture:
             deg = self._detect_skew(work)
             if abs(deg) > 0.15:
                 work = processor.rotate_image(work, deg)
                 changed = True
                 notes.append(f"straightened {deg:+.2f}°")
+                known_skew = 0.0
+            else:
+                known_skew = round(float(deg), 2)
         if self.s.auto_crop_on_capture or fixed_box:
             box = None
             from_locked = False
@@ -550,10 +563,10 @@ class Station:
                     prefix = "laser-cropped" if from_locked else "cropped"
                     notes.append(f"{prefix} {before_w}×{before_h} → {cropped.shape[1]}×{cropped.shape[0]}")
         if not changed:
-            return jpeg, [], detected_norm, work
+            return jpeg, [], detected_norm, work, known_skew
         out_raw = cv2.rotate(work, inv[rot]) if rot in inv else work
         ok, buf = cv2.imencode(".jpg", out_raw, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
-        return (buf.tobytes(), notes, detected_norm, work) if ok else (jpeg, [], detected_norm, work)
+        return (buf.tobytes(), notes, detected_norm, work, known_skew) if ok else (jpeg, [], detected_norm, work, known_skew)
 
     def _process_on_capture(
         self,
@@ -564,7 +577,7 @@ class Station:
         fixed_box: list[float] | None = None,
     ) -> tuple[bytes, list[str], list[float] | None]:
         """Optionally straighten & trim unwanted edges on the fly while preserving raw bytes."""
-        proc_jpeg, notes, detected_norm, _ = self._process_on_capture_img(
+        proc_jpeg, notes, detected_norm, _, _ = self._process_on_capture_img(
             jpeg, rotate_degree, page_type, fixed_box=fixed_box
         )
         return proc_jpeg, notes, detected_norm
@@ -590,24 +603,29 @@ class Station:
         return (active_bins >= 4), {"hue_bins": active_bins, "sat_frac": round(sat_frac, 4)}
 
     def _evaluate_leaf_qa_img(self, work, rotate_degree: int, page_type: str, blur_score: float,
-                              auto_actions: list[str] | None = None) -> tuple[list[dict], float, float]:
-        """Run automated on-the-fly QA checks on an already-upright BGR NumPy array."""
+                              auto_actions: list[str] | None = None,
+                              *, known_skew: float | None = None,
+                              check_border: bool = True) -> tuple[list[dict], float, float]:
+        """Run automated on-the-fly QA checks on an already-upright BGR NumPy array (resizing first)."""
         import numpy as np
         cv2 = processor.cv2
         if work is None:
             return [], -1.0, 0.0
-        gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
-        h, w = gray.shape
-        scale = min(1.0, 900.0 / max(h, w))
-        small_gray = cv2.resize(gray, (max(1, int(w * scale)), max(1, int(h * scale)))) if scale < 1 else gray
+        h, w = work.shape[:2]
+        scale = min(1.0, 900.0 / max(1, h, w))
+        small_bgr = cv2.resize(work, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else work
+        small_gray = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2GRAY)
         mean_luma = round(float(np.mean(small_gray)), 1)
         std_luma = round(float(np.std(small_gray)), 1)
         skew_angle = 0.0
         if page_type in ("Normal", "Title", "Technical", "Index", "Cover"):
-            try:
-                skew_angle = round(float(self._detect_skew(work)), 2)
-            except Exception:
-                skew_angle = 0.0
+            if known_skew is not None:
+                skew_angle = known_skew
+            else:
+                try:
+                    skew_angle = round(float(self._detect_skew(small_bgr)), 2)
+                except Exception:
+                    skew_angle = 0.0
         notes: list[dict] = []
         now = round(time.time(), 2)
         if auto_actions:
@@ -686,7 +704,7 @@ class Station:
             if abs(skew_angle) > 2.0:
                 notes.append({"code": "skewed", "severity": "warn", "source": "system",
                               "note": f"Page skewed {skew_angle:+.1f}° — straighten recommended", "ts": now})
-        if page_type != "Color Card" and not any("cropped" in a for a in (auto_actions or [])):
+        if check_border and page_type != "Color Card" and not any("cropped" in a for a in (auto_actions or [])):
             box = self._detect_crop(work)
             if box is not None:
                 kept = ((box[2] - box[0]) * (box[3] - box[1])) / max(1, w * h)
@@ -729,19 +747,19 @@ class Station:
             if defer_process:
                 for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
                     uf.unlink(missing_ok=True)
-                self._write_thumbs_from_source(jpeg, identifier, leaf_number, rotate_degree)
-                w, h = self._upright_dims_bytes(jpeg, rotate_degree)
+                dims = self._write_thumbs_from_source(jpeg, identifier, leaf_number, rotate_degree)
+                w, h = dims if dims else self._upright_dims_bytes(jpeg, rotate_degree)
                 op_notes = [n for n in (existing_notes or []) if n.get("source") == "operator"]
                 proc_note = {"code": "processing", "severity": "info", "source": "system",
                              "note": "Auto-deskew & crop running in background…", "ts": round(time.time(), 2)}
                 return -1.0, w, h, -1.0, 0.0, [proc_note] + op_notes
-            proc_jpeg, auto_actions, detected_norm, work_bgr = self._process_on_capture_img(
+            proc_jpeg, auto_actions, detected_norm, work_bgr, known_skew = self._process_on_capture_img(
                 jpeg, rotate_degree, page_type, fixed_box=fixed_box
             )
             if auto_actions:
                 self._hardlink_or_copy(raw_path, self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg")
         elif fixed_box is not None:
-            proc_jpeg, auto_actions, detected_norm, work_bgr = self._process_on_capture_img(
+            proc_jpeg, auto_actions, detected_norm, work_bgr, known_skew = self._process_on_capture_img(
                 jpeg, rotate_degree, page_type, fixed_box=fixed_box
             )
             if auto_actions:
@@ -749,6 +767,8 @@ class Station:
                 orig = self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg"
                 if raw_path.exists() and not orig.exists():
                     self._hardlink_or_copy(raw_path, orig)
+        else:
+            known_skew = None
         tmp = path.with_suffix(".part")
         tmp.write_bytes(proc_jpeg)
         tmp.replace(path)
@@ -760,14 +780,16 @@ class Station:
         else:
             w, h = self._upright_dims_bytes(proc_jpeg, rotate_degree)
         op_notes = [n for n in (existing_notes or []) if n.get("source") == "operator"]
-        self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
+        if fixed_box is None:
+            self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
         self._queue_jp2(identifier, leaf_number)
         if page_type != "Color Card":
             self._queue_ocr(identifier, leaf_number, rotate_degree, force=(page_type in ("Title", "Technical", "Index")))
         if work_bgr is not None:
             blur = self.compute_blur_score(work_bgr)
             sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa_img(
-                work_bgr, rotate_degree, page_type, blur, auto_actions=auto_actions
+                work_bgr, rotate_degree, page_type, blur, auto_actions=auto_actions,
+                known_skew=known_skew, check_border=(fixed_box is None),
             )
         else:
             blur = self.compute_blur_score(path)
@@ -823,7 +845,7 @@ class Station:
             if not cur_item:
                 return
             use_fixed = fixed_box or self._fixed_crop_for_side(cur_item, side)
-            proc_jpeg, auto_actions, detected_norm, work_bgr = self._process_on_capture_img(
+            proc_jpeg, auto_actions, detected_norm, work_bgr, known_skew = self._process_on_capture_img(
                 jpeg, rotation, page_type, fixed_box=use_fixed
             )
             cur_leaf = self.store.get_leaf(cur_item["id"], leaf_number)
@@ -842,16 +864,18 @@ class Station:
                 for uf in (self.item_dir(identifier) / "upright").glob(f"{leaf_number:04d}_*.jpg"):
                     uf.unlink(missing_ok=True)
                 self._write_thumbs_from_source(proc_jpeg, identifier, leaf_number, rotation, upright_bgr=work_bgr)
+            cached_rw, cached_rh = int(cur_leaf.get("raw_width") or 0), int(cur_leaf.get("raw_height") or 0)
             if work_bgr is not None:
                 h, w = int(work_bgr.shape[0]), int(work_bgr.shape[1])
-                raw_w, raw_h = self._upright_dims_bytes(jpeg, rotation)
+                raw_w, raw_h = (cached_rw, cached_rh) if (cached_rw > 0 and cached_rh > 0) else self._upright_dims_bytes(jpeg, rotation)
                 blur = self.compute_blur_score(work_bgr)
                 sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa_img(
-                    work_bgr, rotation, page_type, blur, auto_actions=auto_actions
+                    work_bgr, rotation, page_type, blur, auto_actions=auto_actions,
+                    known_skew=known_skew, check_border=(use_fixed is None),
                 )
             else:
                 w, h = self._upright_dims_bytes(proc_jpeg, rotation)
-                raw_w, raw_h = self._upright_dims_bytes(jpeg, rotation)
+                raw_w, raw_h = (cached_rw, cached_rh) if (cached_rw > 0 and cached_rh > 0) else self._upright_dims_bytes(jpeg, rotation)
                 blur = self.compute_blur_score(path)
                 sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa(
                     path, rotation, page_type, blur, auto_actions=auto_actions
@@ -868,7 +892,8 @@ class Station:
                 raw_width=raw_w, raw_height=raw_h, raw_bytes=len(jpeg),
                 cap_bytes=len(proc_jpeg), has_original=has_orig,
             )
-            self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
+            if use_fixed is None:
+                self._record_draft_laser_box(identifier, leaf_number, side, page_type, detected_norm)
             self._queue_jp2(identifier, leaf_number)
             if page_type != "Color Card":
                 self._queue_ocr(identifier, leaf_number, rotation, force=(page_type in ("Title", "Technical", "Index")))
@@ -883,7 +908,8 @@ class Station:
                         l_a["qa_notes"] = self._decode_json_field(l_a.get("qa_notes"), [])
                         l_b["qa_notes"] = self._decode_json_field(l_b.get("qa_notes"), [])
                         self._check_spread_lamp_balance(cur_item, l_a, l_b)
-            if page_type != "Color Card":
+            # Only auto-detect book size on initial spreads or while book size isn't computed yet
+            if page_type != "Color Card" and (float(cur_item.get("book_width_mm") or 0) <= 0 or leaf_number <= 3):
                 self._maybe_auto_size(identifier, actor=actor, _wait_proc=False)
         except Exception as exc:
             logging.getLogger("openscribe.service").warning(
@@ -903,7 +929,7 @@ class Station:
                             rotation: int, jpeg: bytes, existing_notes: list[dict] | None = None,
                             fixed_box: list[float] | None = None, actor: dict | None = None) -> None:
         with self._jobs_lock:
-            self._proc_jobs[(identifier, leaf_number)] = self._pool.submit(
+            self._proc_jobs[(identifier, leaf_number)] = self._proc_pool.submit(
                 self._finish_leaf_background, identifier, leaf_number, side, page_type,
                 rotation, jpeg, existing_notes, fixed_box, actor,
             )
@@ -1004,10 +1030,14 @@ class Station:
             item["identifier"], number, shot.jpeg, rotation, page_type=page_type, is_raw=True,
             fixed_box=fixed_box, side=side, defer_process=bg,
         )
-        raw_w, raw_h = self._upright_dims_bytes(shot.jpeg, rotation)
-        cap_p = self._capture_path(item["identifier"], number)
-        cap_bytes = cap_p.stat().st_size if cap_p.exists() else len(shot.jpeg)
-        has_orig = 1 if (not bg and (self.item_dir(item["identifier"]) / "originals" / f"{number:04d}.jpg").exists()) else 0
+        raw_w, raw_h = (width, height) if bg else self._upright_dims_bytes(shot.jpeg, rotation)
+        if bg:
+            cap_bytes = len(shot.jpeg)
+            has_orig = 0
+        else:
+            cap_p = self._capture_path(item["identifier"], number)
+            cap_bytes = cap_p.stat().st_size if cap_p.exists() else len(shot.jpeg)
+            has_orig = 1 if (self.item_dir(item["identifier"]) / "originals" / f"{number:04d}.jpg").exists() else 0
         added = self.store.add_leaf(
             item["id"], leaf_number=number, side=side, page_type=page_type,
             rotate_degree=rotation, camera_time=shot.camera_time,
@@ -1022,9 +1052,12 @@ class Station:
             self._queue_metadata_extract(item["identifier"])
         if bg:
             added["processing"] = True
+            added["has_raw"] = True
+            added["has_original"] = False
+            added["blurry"] = False
             self._queue_capture_proc(item["identifier"], number, side, page_type, rotation, shot.jpeg, actor=actor)
-        else:
-            self._queue_pagination_check(item["identifier"], number, rotation, page_type)
+            return added
+        self._queue_pagination_check(item["identifier"], number, rotation, page_type)
         return self._attach_raw_info(item["identifier"], added)
 
     # ---- background JP2 conversion ----------------------------------------
@@ -1929,9 +1962,9 @@ class Station:
         self._begin_scribing(item, actor)
         types = {"left": "Color Card", "right": "Cover"} if first else {}
         if self.s.background_process and not inserting:
-            # Write raw JPEGs + quick thumbs for Left and Right in parallel, then queue CV processing in background
+            # Write raw JPEGs + quick thumbs on the dedicated capture pool (never behind JP2/OCR)
             futs = [
-                self._pool.submit(self._add_leaf, item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
+                self._capture_pool.submit(self._add_leaf, item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
                 for i, role in enumerate(SPREAD_SIDES)
             ]
             added = [f.result() for f in futs]
@@ -2778,10 +2811,10 @@ class Station:
         """Detect page skew angle (degrees CCW needed to straighten) via Canny + Hough lines."""
         import numpy as np
         cv2 = processor.cv2
-        gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
-        h, w = gray.shape[:2]
+        h, w = work.shape[:2]
         scale = min(1.0, 1000.0 / max(1, h, w))
-        small = cv2.resize(gray, (max(1, int(w * scale)), max(1, int(h * scale)))) if scale < 1 else gray
+        small_bgr = cv2.resize(work, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else work
+        small = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2GRAY)
         edges = cv2.Canny(cv2.GaussianBlur(small, (5, 5), 0), 50, 150)
         min_len = max(30, int(min(small.shape[:2]) * 0.12))
         lines = cv2.HoughLinesP(edges, 1, math.pi / 1800, threshold=60, minLineLength=min_len, maxLineGap=20)

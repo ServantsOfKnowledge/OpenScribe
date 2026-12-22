@@ -2325,6 +2325,49 @@ def test_book_size_detected_from_laser_border(tmp_path):
     assert abs(bsize2["width_in"] - 5.5) <= 0.05 and abs(bsize2["height_in"] - 8.5) <= 0.05
 
 
+def test_locked_laser_skips_re_detect_and_uses_dedicated_pools(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book")
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert svc._capture_pool is not svc._pool
+    assert svc._proc_pool is not svc._pool
+
+    assert client.post("/api/items", json={"identifier": "fast.scan.book", "title": "Fast Scan"}).status_code == 201
+    assert client.post("/api/items/fast.scan.book/shoot").status_code == 200  # Spread 0
+    assert client.post("/api/items/fast.scan.book/shoot").status_code == 200  # Spread 1
+    svc._wait_processing("fast.scan.book")
+
+    # Lock laser outline
+    assert client.post("/api/items/fast.scan.book/laser-crop", json={
+        "boxes": {"left": [0.1, 0.1, 0.9, 0.9], "right": [0.1, 0.1, 0.9, 0.9]},
+        "locked": True,
+        "apply": False,
+    }).status_code == 200
+
+    calls = {"detect_crop": 0, "detect_laser": 0}
+    orig_dc = svc._detect_crop
+    orig_dl = svc._detect_laser_box
+    monkeypatch.setattr(svc, "_detect_crop", lambda *a, **kw: (calls.__setitem__("detect_crop", calls["detect_crop"] + 1) or orig_dc(*a, **kw)))
+    monkeypatch.setattr(svc, "_detect_laser_box", lambda *a, **kw: (calls.__setitem__("detect_laser", calls["detect_laser"] + 1) or orig_dl(*a, **kw)))
+
+    # Spread 2 & Spread 3 with locked laser -> should never re-run _detect_crop or _detect_laser_box
+    r2 = client.post("/api/items/fast.scan.book/shoot")
+    assert r2.status_code == 200
+    assert all(l["processing"] is True for l in r2.json())
+    r3 = client.post("/api/items/fast.scan.book/shoot")
+    assert r3.status_code == 200
+    svc._wait_processing("fast.scan.book")
+    assert calls["detect_crop"] == 0
+    assert calls["detect_laser"] == 0
+
+
+
 
 
 

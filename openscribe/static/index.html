@@ -513,6 +513,7 @@ const BACKEND = {simulated:'Simulated (no hardware)', gphoto2:'gphoto2 over USB'
 const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:port for PTP/IP', http:'http://camera/snapshot.jpg', v4l2:'/dev/video0 or 0 on Mac', mobile:'left, right, or insert'};
 const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];
 let cfg = null, me = null, item = null, busy = false, message = {text:'', err:false};
+let captureInFlight = false, captureStartedAt = 0, queuedCapture = null;
 let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, procTimer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
 let selectedLeaves = new Set();
 let mag = localStorage.mag || '0.25';
@@ -1179,14 +1180,14 @@ function watchJp2() {
         const nowPending = (fresh.proc && fresh.proc.pending) || 0;
         const jobState = (fresh.package_job && fresh.package_job.state) || '';
         const jobDone = jobState === 'done' || jobState === 'error' || (pkgRunning && fresh.state !== 'packaging');
-        if (!busy) {
+        if (!busy && !captureInFlight && !queuedCapture) {
           mergeProgressSnapshot(fresh);
           const el = $('#jp2');
           if (el) el.innerHTML = jp2Text();
           if (jobDone || (lastPending > 0 && nowPending === 0)) {
             clearInterval(procTimer);
             const full = await api('GET', base());
-            if (!item || item.identifier !== curId) return;
+            if (!item || item.identifier !== curId || captureInFlight || queuedCapture) return;
             item = full;
             const curMax = shown.length ? Math.max(...shown) : -1;
             const latestMax = item.leaves.length ? item.leaves[item.leaves.length - 1].leaf_number : -1;
@@ -1198,7 +1199,6 @@ function watchJp2() {
             watchJp2();
           } else if (nowPending !== lastPending) {
             lastPending = nowPending;
-            render();
           }
         }
       } catch (e) { clearInterval(procTimer); }
@@ -2557,7 +2557,8 @@ async function executeDelete(leafNum, asSpread, onDone) {
     const res = await api('DELETE', `${base()}/leaves/${leafNum}?spread=${asSpread ? 'true' : 'false'}`);
     applyDeletedState(res, res.deleted || pair, onDone);
     say(`Deleted ${label}. Remaining leaves renumbered.`);
-  } catch (err) { say(err.message, true); }
+  } catch (err) { queuedCapture = null; say(err.message, true); }
+  captureInFlight = false;
   busy = false; render(); watchJp2();
 }
 
@@ -2650,7 +2651,8 @@ async function runProcess(action, extra = {}, leafOverride = null, onDone = null
     if (action === 'skew' || action === 'reset') skewDraft = 0;
     if (action === 'crop' || action === 'auto_crop' || action === 'auto_all' || action === 'reset') cropDraft = null;
     say(res.detail || 'Updated.');
-  } catch (err) { say(err.message, true); }
+  } catch (err) { queuedCapture = null; say(err.message, true); }
+  captureInFlight = false;
   busy = false; onDone?.(); render(); watchJp2();
 }
 
@@ -2680,7 +2682,14 @@ const shotQaAlert = rows => {
   return issues;
 };
 function handleCaptureTrigger(kind) {
-  if (busy || !item || !isOpen()) return;
+  if (!item || !isOpen()) return;
+  if (busy) {
+    if (captureInFlight && !queuedCapture && (Date.now() - captureStartedAt) >= 350) {
+      queuedCapture = kind;
+      say('Next shot queued — will fire as soon as current capture saves (Esc to cancel).');
+    }
+    return;
+  }
   const leaves = shown.map(leafBy).filter(Boolean);
   const lastNum = item.leaves.length ? item.leaves[item.leaves.length - 1].leaf_number : -1;
   const curTail = leaves.length ? Math.max(...leaves.map(x => x.leaf_number)) : (sel !== null ? sel : -1);
@@ -2826,7 +2835,8 @@ async function runUndo() {
       if (sel !== null && !leafBy(sel)) sel = shown[0] ?? item.leaves[item.leaves.length - 1].leaf_number;
     }
     say(`Undid: ${res.undone}.`);
-  } catch (err) { say(err.message, true); }
+  } catch (err) { queuedCapture = null; say(err.message, true); }
+  captureInFlight = false;
   busy = false; render(); watchJp2();
 }
 function openSpreadCaptureConfirm(kind, leaves, curTail, lastNum) {
@@ -3178,6 +3188,8 @@ async function handlePackageTrigger(inBackground = false) {
 async function run(kind, path, working, body = undefined) {
   if (busy) return;
   const forwardShot = (kind === 'shoot' || kind === 'insert') && !(body && body.after_leaf !== undefined && body.after_leaf !== null);
+  captureInFlight = forwardShot;
+  captureStartedAt = forwardShot ? Date.now() : 0;
   const pipeWork = forwardShot && cfg && cfg.background_process
     ? working
     : (['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && cfg && cfg.auto_crop_on_capture
@@ -3228,7 +3240,8 @@ async function run(kind, path, working, body = undefined) {
     else if (kind === 'repubStatus') say(res.repub_state ? `Repub status: ${res.repub_state}` : 'Repub status checked.');
     else if (kind === 'submitCorrections') say(res.detail || 'Corrections submitted to Repub.');
     stepOk = true;
-  } catch (err) { say(err.message, true); }
+  } catch (err) { queuedCapture = null; say(err.message, true); }
+  captureInFlight = false;
   busy = false;
   if (kind === 'finish' && stepOk) { activeStep = 2; if (tab !== 'pages') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; return; } }
   if (kind === 'reopen') { activeStep = 1; if (tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; } }
@@ -3256,6 +3269,12 @@ async function run(kind, path, working, body = undefined) {
     render();
     watchJp2();
     const curId = item.identifier;
+    if (queuedCapture) {
+      const nextKind = queuedCapture;
+      queuedCapture = null;
+      handleCaptureTrigger(nextKind);
+      return;
+    }
     if (procPend === 0) {
       api('GET', base()).then(fresh => {
         if (!item || item.identifier !== curId || busy) return;
@@ -4900,7 +4919,15 @@ document.addEventListener('keydown', e => {
     }
     return;
   }
-  if (!item || busy || !location.hash.startsWith('#/book/') || (e.target.matches('button') && key === ' ')) return;
+  if (e.key === 'Escape' && queuedCapture) {
+    e.preventDefault();
+    queuedCapture = null;
+    say('Cancelled queued shot.');
+    return;
+  }
+  if (!item || !location.hash.startsWith('#/book/') || (e.target.matches('button') && key === ' ')) return;
+  if ((key === ' ' || key === 'F13') && isOpen() && tab === 'capture') { e.preventDefault(); handleCaptureTrigger(bookMode() === 'folio' ? 'folio' : 'shoot'); return; }
+  if (busy) return;
   if (e.shiftKey && key === 'Enter') {
     const stageBtn = $('#finish') || $('.stage button.primary') || $('.stage button');
     if (stageBtn && !stageBtn.disabled) { e.preventDefault(); stageBtn.click(); }
