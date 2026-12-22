@@ -10,6 +10,9 @@
 
 > *"Digitization software should never dictate which camera you can afford, let a blurry or unevenly lit page slip past unnoticed, discard your raw masters, or stall an entire center when the internet drops."*
 
+![SOK OpenScribe V-Cradle Digitization Station](../openscribe/static/assets/handbook/10-scribe-vcradle-setup.png)
+*Isometric V-cradle workstation: crossed Left/Right mirrorless cameras beneath Front & Rear 45° linear LED bars, glass platen, laser crop guides, and 24-patch ColorChecker card.*
+
 ---
 
 ## Why Institutions Choose SOK OpenScribe

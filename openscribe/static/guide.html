@@ -67,7 +67,7 @@
     <div class="hero">
       <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
       <div>
-        <span class="pill">Live Documentation · Station v0.2 · 105 Station + 22 Portal Tests Verified</span>
+        <span class="pill">Live Documentation · v0.3.0 · Nalanda · 121 Station + 26 Portal Tests Verified</span>
         <h1>SOK OpenScribe — Product &amp; System Architecture</h1>
         <p>Open-source archival digitization station (<code>openscribe</code>) paired with central fleet governance (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener"><code>OpenScribe-Portal · servantsofknowledge.in</code></a>), engineered for offline resilience, zero-loss image pipelines, and automated Self-QA.</p>
       </div>
@@ -255,8 +255,11 @@
           <tr><td><b>Open Preservation Formats &amp; Fixity</b></td><td>Self-describing deliverables with cryptographic checksums and searchable OCR derivatives.</td><td>Full-size JPEG 2000 ZIP + Dublin Core XML + MD5/SHA1/SHA256/CRC32 digests, plus optional station-built <code>.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code>.</td></tr>
         </tbody>
       </table>
-      <h3>V-Cradle Camera &amp; Lighting Top Plan View</h3>
-      <div class="diagram" style="margin:8px 0 12px"><img src="/assets/handbook/09-cradle-lighting.png" alt="Scribe V-Cradle Camera and Front/Back Lighting Geometry" style="max-width:100%;height:auto;border-radius:6px;display:block"></div>
+      <h3>V-Cradle Hardware Isometric View &amp; Top Plan Lighting Geometry</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin:8px 0 12px">
+        <div class="diagram" style="margin:0"><img src="/assets/handbook/10-scribe-vcradle-setup.png" alt="SOK OpenScribe V-Cradle Hardware Isometric Setup" style="max-width:100%;height:auto;border-radius:6px;display:block"></div>
+        <div class="diagram" style="margin:0"><img src="/assets/handbook/09-cradle-lighting.png" alt="Scribe V-Cradle Camera and Front/Back Lighting Geometry" style="max-width:100%;height:auto;border-radius:6px;display:block"></div>
+      </div>
       <h3>Optical PPI Calibration Formula</h3>
       <p>Calculated cleanly from camera sensor width <code>S_mm</code>, focal length <code>f</code>, working distance <code>D</code>, and long-edge resolution <code>W_px</code>:</p>
       <pre>FOV_long (mm) = S_mm * ((D - f) / f)

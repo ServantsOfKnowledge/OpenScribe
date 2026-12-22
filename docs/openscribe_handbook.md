@@ -14,7 +14,7 @@
 | Attribute | Details |
 | :--- | :--- |
 | **Title** | *The SOK OpenScribe Handbook* — Archival Book & Manuscript Digitization Operations Manual |
-| **Software Edition** | OpenScribe Station v0.2 · OpenScribe-Portal v0.2 |
+| **Software Edition** | OpenScribe Station `v0.3.0 · Nalanda` · OpenScribe-Portal `v0.3.0 · Nalanda` |
 | **Publication Date** | December 2026 |
 | **Print & Digital Formats** | 5.5 × 8.5 in (139.7 × 215.9 mm) Digest Handbook (PDF); Reflowable EPUB 3 (MathML, TOC depth 2); Station Web Edition (`/handbook`) |
 | **Publisher & Developed By** | [Servants of Knowledge](https://servantsofknowledge.in) (`servantsofknowledge.in`) |
@@ -342,6 +342,9 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
 ---
 
 ## Chapter 6: Camera Recommendations, Backends & Rig Modes
+
+![SOK OpenScribe V-Cradle Digitization Station Illustration](../openscribe/static/assets/handbook/10-scribe-vcradle-setup.png)
+*Figure 2B: Isometric hardware view of an OpenScribe V-Cradle Station — upright glass V-cradle, paired Left/Right mirrorless cameras aiming across opposite pages, Front/Rear 45° linear diffused LED bars perpendicular to the camera axis, laser crop rectangle guides, and 24-patch ColorChecker card.*
 
 ### 6.1 Choosing a Scanning Mode
 Configure your default rig topology on **Station -> Cameras** or **Station -> Settings -> Default scanning type** (saved immediately across the station, with optional per-book override under **New book** or **Book Details -> Scanning type**):

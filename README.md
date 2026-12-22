@@ -56,6 +56,8 @@ pytest                        # 114 passing automated tests (after: pip install 
 
 Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscribe_handbook.md](docs/openscribe_handbook.md) · Feature Handout (PDF): [docs/SOK_OpenScribe_Handout.pdf](docs/SOK_OpenScribe_Handout.pdf)
 
+![SOK OpenScribe V-Cradle Station Setup](openscribe/static/assets/handbook/10-scribe-vcradle-setup.png)
+
 ## Hardware & Procurement Guides (India & Archival Standards)
 
 - **[Archival LED Lighting Procurement Guide](docs/led_procurement_guide.md)** ([PDF](docs/SOK_OpenScribe_LED_Procurement_Guide.pdf)) — CRI ≥ 95 (`R9 ≥ 85`), 5000K–5600K flicker-free DC bar / studio panel specs, upright V-cradle `45°` diagram, and Indian BOM.

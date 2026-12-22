@@ -22,6 +22,9 @@
 
 OpenScribe separates **high-bandwidth capture & image processing** (kept strictly local on the station), **central governance** (`OpenScribe-Portal`), and **optional downstream ingest** (`Repub` / Internet Archive).
 
+![SOK OpenScribe V-Cradle Digitization Station](../openscribe/static/assets/handbook/10-scribe-vcradle-setup.png)
+*V-Cradle hardware layout: Left & Right APS-C mirrorless cameras aiming diagonally across the book spine beneath an inverted-V glass platen, Front & Rear 45° linear diffused LED bars perpendicular to the camera axis, cyan laser border projection, and 24-patch ColorChecker card.*
+
 ```mermaid
 flowchart LR
     subgraph Hardware["Capture Hardware (USB / LAN / Mobile)"]
