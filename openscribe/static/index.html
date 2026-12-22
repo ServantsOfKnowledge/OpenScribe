@@ -73,6 +73,7 @@ button.icon.sm{padding:4px 6px;min-width:28px}
 svg.ic,button.icon svg,button.ico svg{width:15px;height:15px;flex:0 0 auto}
 kbd{font:inherit;font-size:12px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:8px;opacity:.7}
 input,select,textarea{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink);min-width:0}
+input[readonly]{background:var(--soft);color:var(--text);cursor:default}
 input[type=checkbox]{width:16px;height:16px;accent-color:var(--ink)}
 label.f{display:grid;gap:4px;font-size:13px}
 label.f .hint{color:var(--text);font-size:12px}
@@ -538,6 +539,7 @@ const agoShort = ts => {
   return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago';
 };
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
+let focusDetailIdentOnRender = false;
 let scribeFullscreen = localStorage.scribeFullscreen !== '0';
 const scribeFsActive = () => !!(scribeFullscreen && item && location.hash.startsWith('#/book/') && ['capture', 'pages'].includes(tab));
 function syncScribeFullscreen(forceOff = false) {
@@ -856,11 +858,11 @@ function openNewBookModal() {
   el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book" style="max-width:580px">
     <div class="modal-head"><h2>New book</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <form class="grid" id="new">
-      <div class="two"><label class="f">Title<input name="title" required placeholder="Any language or Unicode script" autocomplete="off"></label>
+      <div class="two"><label class="f">Title<input name="title" required autofocus placeholder="Any language or Unicode script" autocomplete="off"></label>
         <label class="f">Creator<input name="creator"></label></div>
       <div class="two" style="grid-template-columns:165px 1fr">
         <label class="f">Identifier prefix<input name="id_prefix" value="${esc(savedPrefix)}" maxlength="40" placeholder="e.g. sok. or rkas.1265." autocomplete="off"><span class="hint">Remembered per station</span></label>
-        <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · max 100 chars.</span></label>
+        <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required readonly tabindex="-1" minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm" id="editNewIdentBtn" title="Unlock and edit identifier manually">Edit</button><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · click Edit to customize.</span></label>
       </div>
       <div class="two"><label class="f">Publisher<input name="publisher" placeholder="Optional"></label>
         <label class="f">Date<input name="date" placeholder="e.g. 1921"></label></div>
@@ -881,6 +883,16 @@ function openNewBookModal() {
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+  if ($('#metaEditIdentBtn', el)) $('#metaEditIdentBtn', el).onclick = () => {
+    const inp = $('[data-mdirect="identifier"]', el), btn = $('#metaEditIdentBtn', el);
+    if (!inp) return;
+    inp.readOnly = false;
+    inp.tabIndex = 0;
+    if (btn) btn.hidden = true;
+    inp.focus();
+    inp.select?.();
+  };
+  requestAnimationFrame(() => ($('[data-mdirect="title"]', el) || $('.meta-val[data-mval="title"]', el) || $('#metaIsbnInput', el))?.focus());
   const titleInp = $('input[name="title"]', el);
   const prefixInp = $('input[name="id_prefix"]', el);
   const identInp = $('input[name="identifier"]', el);
@@ -931,8 +943,22 @@ function openNewBookModal() {
     updateIdentHint();
   };
   identInp.oninput = () => { identManual = Boolean(String(identInp.value || '').trim()); updateIdentHint(); };
-  $('#regenIdentBtn', el).onclick = () => { identManual = false; refreshGeneratedId(true); };
+  $('#editNewIdentBtn', el).onclick = () => {
+    identManual = true;
+    identInp.readOnly = false;
+    identInp.tabIndex = 0;
+    identInp.focus();
+    identInp.select?.();
+    updateIdentHint('Manual edit unlocked');
+  };
+  $('#regenIdentBtn', el).onclick = () => {
+    identManual = false;
+    identInp.readOnly = true;
+    identInp.tabIndex = -1;
+    refreshGeneratedId(true);
+  };
   titleInp?.focus();
+  requestAnimationFrame(() => titleInp?.focus());
   $('#new', el).onsubmit = async e => {
     e.preventDefault();
     const rawBody = Object.fromEntries(new FormData(e.target));
@@ -1137,6 +1163,16 @@ function openRemoveBookModal(b, {onRemoved} = {}) {
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+  if ($('#metaEditIdentBtn', el)) $('#metaEditIdentBtn', el).onclick = () => {
+    const inp = $('[data-mdirect="identifier"]', el), btn = $('#metaEditIdentBtn', el);
+    if (!inp) return;
+    inp.readOnly = false;
+    inp.tabIndex = 0;
+    if (btn) btn.hidden = true;
+    inp.focus();
+    inp.select?.();
+  };
+  requestAnimationFrame(() => ($('[data-mdirect="title"]', el) || $('.meta-val[data-mval="title"]', el) || $('#metaIsbnInput', el))?.focus());
   $('#m-rm-confirm', el).onclick = async () => {
     const btn = $('#m-rm-confirm', el), m = $('#m-rm-msg', el);
     btn.disabled = true; m.textContent = '';
@@ -2023,7 +2059,7 @@ function detailsTab() {
     <form class="panel grid" id="book">
       <h2>Book details</h2>
       ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
-      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}>${can ? `<button type="button" class="sm ico" id="detailGenIdentBtn" title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 100 chars · Internet Archive limit: 5–100 characters (5–80 recommended). Renaming updates the folder, URL, and deliverable filenames.</span></label>
+      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" readonly tabindex="-1" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}>${can ? `<button type="button" class="sm" id="detailEditIdentBtn" title="Unlock to edit book identifier">Edit</button><button type="button" class="sm ico" id="detailGenIdentBtn" hidden title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 100 chars · Locked until <b>Edit</b> is clicked. Renaming updates the folder, URL, and deliverable filenames.</span></label>
       ${f('title', 'Title', 'required')}
       ${f('creator', 'Creator')}
       <div class="two">${f('language', 'Language')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
@@ -2259,10 +2295,29 @@ function shotBy() {
 }
 function bindBook() {
   const bind = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
+  const unlockDetailIdent = () => {
+    const inp = $('#book input[name="identifier"]'), editBtn = $('#detailEditIdentBtn'), genBtn = $('#detailGenIdentBtn');
+    if (!inp) return;
+    inp.readOnly = false;
+    inp.tabIndex = 0;
+    if (editBtn) editBtn.hidden = true;
+    if (genBtn) genBtn.hidden = false;
+    inp.focus();
+    inp.select?.();
+  };
   bind('editIdentBtn', () => {
-    if (tab !== 'details') location.hash = `#/book/${encodeURIComponent(item.identifier)}/details`;
-    requestAnimationFrame(() => { const inp = $('#book input[name="identifier"]'); inp?.focus(); inp?.select?.(); });
+    if (tab !== 'details') {
+      focusDetailIdentOnRender = true;
+      location.hash = `#/book/${encodeURIComponent(item.identifier)}/details`;
+      return;
+    }
+    requestAnimationFrame(unlockDetailIdent);
   });
+  bind('detailEditIdentBtn', unlockDetailIdent);
+  if (tab === 'details' && focusDetailIdentOnRender) {
+    focusDetailIdentOnRender = false;
+    requestAnimationFrame(unlockDetailIdent);
+  }
   bind('removeBookBtn', () => {
     if (item) openRemoveBookModal(item, {onRemoved: () => { location.hash = '#/'; }});
   });
@@ -2771,6 +2826,16 @@ function openDeleteModal(leafNum, presetSpread = false, onDone = null) {
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+  if ($('#metaEditIdentBtn', el)) $('#metaEditIdentBtn', el).onclick = () => {
+    const inp = $('[data-mdirect="identifier"]', el), btn = $('#metaEditIdentBtn', el);
+    if (!inp) return;
+    inp.readOnly = false;
+    inp.tabIndex = 0;
+    if (btn) btn.hidden = true;
+    inp.focus();
+    inp.select?.();
+  };
+  requestAnimationFrame(() => ($('[data-mdirect="title"]', el) || $('.meta-val[data-mval="title"]', el) || $('#metaIsbnInput', el))?.focus());
   $$('[data-del-go]', el).forEach(b => {
     b.onmouseenter = () => {
       const hl = b.dataset.hl.split(',').map(Number);
@@ -2801,6 +2866,16 @@ function openBatchDeleteModal(nums) {
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+  if ($('#metaEditIdentBtn', el)) $('#metaEditIdentBtn', el).onclick = () => {
+    const inp = $('[data-mdirect="identifier"]', el), btn = $('#metaEditIdentBtn', el);
+    if (!inp) return;
+    inp.readOnly = false;
+    inp.tabIndex = 0;
+    if (btn) btn.hidden = true;
+    inp.focus();
+    inp.select?.();
+  };
+  requestAnimationFrame(() => ($('[data-mdirect="title"]', el) || $('.meta-val[data-mval="title"]', el) || $('#metaIsbnInput', el))?.focus());
   const go = $('#m-del-batch', el);
   go.onclick = async () => {
     closeModal();
@@ -3060,6 +3135,16 @@ function openSpreadCaptureConfirm(kind, leaves, curTail, lastNum) {
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+  if ($('#metaEditIdentBtn', el)) $('#metaEditIdentBtn', el).onclick = () => {
+    const inp = $('[data-mdirect="identifier"]', el), btn = $('#metaEditIdentBtn', el);
+    if (!inp) return;
+    inp.readOnly = false;
+    inp.tabIndex = 0;
+    if (btn) btn.hidden = true;
+    inp.focus();
+    inp.select?.();
+  };
+  requestAnimationFrame(() => ($('[data-mdirect="title"]', el) || $('.meta-val[data-mval="title"]', el) || $('#metaIsbnInput', el))?.focus());
   $('#capRecapture', el).onclick = () => {
     closeModal();
     if (isSpread) run('retakeSpread', `leaves/${m.pair[0]}/retake-spread`, `Recapturing Spread ${m.spread}`);
@@ -3164,16 +3249,18 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
     ${(() => {
       const propSet = new Set(rows.map(r => r.field));
       const directSpecs = [
-        ['identifier', 'Identifier'], ['title', 'Title'], ['creator', 'Creator'], ['publisher', 'Publisher'], ['date', 'Date / Year'],
-        ['language', 'Language'], ['volume', 'Volume'], ['isbn', 'ISBN / ISSN'], ['notes', 'Notes'],
+        ['title', 'Title'], ['creator', 'Creator'], ['publisher', 'Publisher'], ['date', 'Date / Year'],
+        ['language', 'Language'], ['volume', 'Volume'], ['isbn', 'ISBN / ISSN'], ['identifier', 'Identifier'], ['notes', 'Notes'],
       ].filter(([f]) => !propSet.has(f));
       if (!directSpecs.length) return '';
       const gridHtml = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
-        ${directSpecs.map(([f, lbl]) => `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}" ${f === 'identifier' ? 'minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}"' : ''}></label>`).join('')}
+        ${directSpecs.map(([f, lbl]) => f === 'identifier'
+          ? `<label class="f">${esc(lbl)}<div style="display:flex;gap:6px"><input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || '')}" value="${esc(item.identifier || '')}" readonly tabindex="-1" minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" style="flex:1"><button type="button" class="sm" id="metaEditIdentBtn" title="Unlock to edit book identifier">Edit</button></div></label>`
+          : `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}"></label>`).join('')}
         <label class="f">Page progression<select data-mdirect="page_progression" data-orig="${esc(item.page_progression || 'lr')}">${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
       </div>`;
       return rows.length
-        ? `<details class="more" style="margin:8px 0"><summary class="small"><b>Edit other book metadata fields directly</b> (Creator, Publisher, Language, Notes…)</summary>${gridHtml}</details>`
+        ? `<details class="more" style="margin:8px 0"><summary class="small"><b>Edit other book metadata fields directly</b> (Title, Creator, Publisher, Language, Notes…)</summary>${gridHtml}</details>`
         : `<div style="margin:6px 0"><div style="font-size:13px;font-weight:600;color:var(--ink)">Step 2 · Book Metadata (Direct Edit)</div>${gridHtml}</div>`;
     })()}
 
@@ -3222,6 +3309,16 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+  if ($('#metaEditIdentBtn', el)) $('#metaEditIdentBtn', el).onclick = () => {
+    const inp = $('[data-mdirect="identifier"]', el), btn = $('#metaEditIdentBtn', el);
+    if (!inp) return;
+    inp.readOnly = false;
+    inp.tabIndex = 0;
+    if (btn) btn.hidden = true;
+    inp.focus();
+    inp.select?.();
+  };
+  requestAnimationFrame(() => ($('[data-mdirect="title"]', el) || $('.meta-val[data-mval="title"]', el) || $('#metaIsbnInput', el))?.focus());
 
   $$('[data-fv-tech]', el).forEach(b => b.onclick = () => { closeModal(); openFullView(+b.dataset.fvTech); });
   $$('input[name="mrights"]', el).forEach(r => r.onchange = () => {
