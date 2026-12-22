@@ -180,7 +180,19 @@ def test_reopen_discards_the_package_and_allows_more_pages(client):
     events = [e["event"] for e in client.get(f"{base}/history").json()]
     assert "capture_resumed" in events and events.count("packaging_completed") == 2
     client.post(f"{base}/push")
-    assert client.post(f"{base}/reopen").status_code == 409  # queued for Repub: no reopening
+    # Locally-queued books (no remote Repub job_id) can be reopened to fix/delete pages
+    reopened_local = client.post(f"{base}/reopen")
+    assert reopened_local.status_code == 200
+    assert reopened_local.json()["state"] == "scribing"
+    assert not pkg_dir.exists()
+    assert not (client.app.state.station.local_books_dir() / BOOK["identifier"]).exists()
+    assert client.post(f"{base}/finish").status_code == 200
+    assert client.post(f"{base}/package").status_code == 200
+    assert client.post(f"{base}/push").status_code == 200
+    # Once submitted to a remote Repub job_id, reopen is blocked
+    uid = client.app.state.station.store.get_item(BOOK["identifier"])["id"]
+    client.app.state.station.store.set_repub_status(uid, repub_job_id="job-remote-1", repub_state="pending")
+    assert client.post(f"{base}/reopen").status_code == 409  # submitted to Repub: no reopening
 
 
 def test_no_free_form_state_changes(client):

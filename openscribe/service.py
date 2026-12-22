@@ -49,7 +49,7 @@ from .store import BOOK_FIELDS, Store
 CAPTURING = ("identifier_assigned", "scribing")                 # shooting allowed
 REVIEWING = CAPTURING + ("ready_for_packaging",)                # leaf and book edits allowed
 LEAF_EDITABLE = REVIEWING + ("under_correction",)               # retake/retype allowed during corrections too
-REOPENABLE = ("ready_for_packaging", "packaging_completed")     # back to scribing
+REOPENABLE = ("ready_for_packaging", "packaging_completed", "upload_queued")  # back to scribing (upload_queued only while local / no repub_job_id)
 SPREAD_SIDES = ("left", "right")
 THUMB_SIZE = 900
 SMALL_SIZE = 240
@@ -4237,18 +4237,40 @@ class Station:
         return report
 
     def reopen(self, identifier: str, actor: dict | None = None) -> dict:
-        """Back to scribing, to shoot more pages, retake, or edit book details.
-        A package built earlier is discarded because it no longer matches the book."""
+        """Back to scribing, to shoot more pages, retake, delete, or edit book details.
+        Allows reopening from ready_for_packaging, packaging_completed, locally-queued
+        upload_queued (no remote repub_job_id), or an interrupted packaging state.
+        Any package/staged copy built earlier is discarded because it no longer matches the book."""
         item = self._item(identifier)
-        self._require_state(item, REOPENABLE, "reopen")
-        self._wait_processing(identifier)
-        shutil.rmtree(self.item_dir(identifier) / "package", ignore_errors=True)
-        self.store.set_state(item["id"], "scribing")
+        uid = item["id"]
+        ident = item["identifier"]
+        if item["state"] == "packaging":
+            with self._jobs_lock:
+                pkg_running = ((self._pkg_jobs.get(uid) or self._pkg_jobs.get(ident) or {}).get("state") == "running")
+            if pkg_running:
+                raise WorkflowError("Cannot reopen while packaging is running")
+        else:
+            self._require_state(item, REOPENABLE, "reopen")
+            if item["state"] == "upload_queued" and item.get("repub_job_id"):
+                raise WorkflowError(f"Cannot reopen once submitted to Repub (job {item['repub_job_id']})")
+        self._wait_processing(uid)
+        shutil.rmtree(self.item_dir(uid) / "package", ignore_errors=True)
+        shutil.rmtree(self.root / "items" / ident / "package", ignore_errors=True)
+        shutil.rmtree(self.local_books_dir() / ident, ignore_errors=True)
+        shutil.rmtree(self.root / "scribe_books" / ident, ignore_errors=True)
+        outbox = getattr(self.repub, "outbox", None)
+        if outbox:
+            shutil.rmtree(Path(outbox) / ident, ignore_errors=True)
+        if item.get("repub_state") or item.get("repub_job_id"):
+            self.store.set_repub_status(uid, repub_job_id="", repub_state="")
+        self._clear_pending_online(item, "repub_upload")
+        self._clear_pending_online(item, "repub_corrections")
+        self.store.set_state(uid, "scribing")
         self._event(item, "capture_resumed", actor)
-        for leaf in self.store.list_leaves(item["id"]):  # JP2s were cleaned after packaging
-            if not self._jp2_path(identifier, leaf["leaf_number"]).exists():
-                self._queue_jp2(identifier, leaf["leaf_number"])
-        return self.get_item(identifier)
+        for leaf in self.store.list_leaves(uid):  # JP2s were cleaned after packaging
+            if not self._jp2_path(uid, leaf["leaf_number"]).exists():
+                self._queue_jp2(uid, leaf["leaf_number"])
+        return self.get_item(uid)
 
     # ---- package and queue -----------------------------------------------
     def package(self, identifier: str, actor: dict | None = None) -> dict:

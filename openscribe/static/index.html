@@ -1651,7 +1651,7 @@ function stageActionHtml() {
   if (item.state === 'ready_for_packaging') return `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book now (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button><button class="ico" id="pkgBgBtn" ${busy ? 'disabled' : ''} title="Queue packaging + Repub upload in the background and immediately start the next book">${ico('upload')}<span>Package &amp; Next book</span></button>`;
   if (item.state === 'packaging') return `<span class="chip">${esc((item.package_job && item.package_job.detail) || 'Packaging in background…')}</span> <a class="sm button" href="#/" style="text-decoration:none;border:1px solid var(--line2);padding:4px 9px;border-radius:7px;font-size:12.5px;color:var(--ink)">Start next book →</a>`;
   if (item.state === 'packaging_completed') return `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
-  if (item.state === 'upload_queued') return `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
+  if (item.state === 'upload_queued') return `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture to fix or delete pages (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
   if (item.state === 'under_correction') return `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
   return '';
 }
@@ -2607,7 +2607,14 @@ function bindBook() {
       }
     }
   });
-  bind('reopen', () => { if (item.state !== 'packaging_completed' || confirm('Reopen capture? The package built for this book will be discarded and built again later.')) run('reopen', 'reopen', 'Reopening'); });
+  bind('reopen', () => {
+    const warnMsg = item.state === 'upload_queued'
+      ? 'Reopen capture from local queue? The staged package will be discarded so you can fix or delete pages and re-package.'
+      : item.state === 'packaging_completed'
+        ? 'Reopen capture? The package built for this book will be discarded and built again later.'
+        : '';
+    if (!warnMsg || confirm(warnMsg)) run('reopen', 'reopen', 'Reopening');
+  });
   bind('package', () => handlePackageTrigger(false));
   bind('pkgBgBtn', () => handlePackageTrigger(true));
   bind('reviewMetaBtn', () => openMetadataConfirmModal());
