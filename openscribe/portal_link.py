@@ -47,6 +47,7 @@ class PortalLink:
         self._http = http  # anything with .post(url, json=..., headers=...) returning a response; tests pass the portal's TestClient
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self.state = self._read(STATE_FILE) or {}
         cached = self._read(CACHE_FILE)
@@ -204,15 +205,49 @@ class PortalLink:
             "updated_at": b["updated_at"],
         }
 
+    def record_deleted_book(self, item_uuid: str, identifier: str) -> None:
+        """Queue a deleted-book tombstone so Portal removes deleted/test items on next sync."""
+        if not self.enrolled:
+            return
+        uid = str(item_uuid or "").strip()
+        ident = str(identifier or "").strip()
+        if not (uid or ident):
+            return
+        with self._lock:
+            pending = [
+                d for d in (self.state.get("deleted_books") or [])
+                if isinstance(d, dict) and not ((uid and d.get("item_uuid") == uid) or (ident and d.get("identifier") == ident))
+            ]
+            pending.append({"item_uuid": uid, "identifier": ident, "ts": time.time()})
+            self.state["deleted_books"] = pending[-200:]
+            self._save_state()
+
+    def request_sync(self) -> None:
+        """Wake the background sync thread immediately when live syncing is active."""
+        if self.enrolled and self._thread and self._thread.is_alive():
+            self._wake.set()
+
     def _payload(self) -> dict:
         st, store = self.station, self.station.store
         by_id: dict[str, dict] = {}
+        all_items = store.list_items()
         for b in store.items_updated_since(self.state.get("books_through", 0)):
             by_id[b["identifier"]] = b
         for b in store.items_with_pending_online():
             by_id.setdefault(b["identifier"], b)
+        resync_set = {str(x) for x in (self.state.get("resync_uuids") or []) if x}
+        if resync_set:
+            for b in all_items:
+                if b["id"] in resync_set or b["identifier"] in resync_set:
+                    by_id.setdefault(b["identifier"], b)
         books = [self._serialize_book(b) for b in sorted(by_id.values(), key=lambda x: x["updated_at"])]
         events = store.events_since(self.state.get("events_through", 0))
+        book_index = [
+            {"item_uuid": str(b.get("id") or ""), "identifier": str(b["identifier"]), "updated_at": float(b.get("updated_at") or 0)}
+            for b in all_items
+        ]
+        renames = store.rename_events()
+        deleted_books = [dict(d) for d in (self.state.get("deleted_books") or []) if isinstance(d, dict)]
         try:
             cameras = st.rig.status()
         except Exception as exc:  # a camera check must never stop the sync
@@ -225,20 +260,27 @@ class PortalLink:
             diagnostics = {"error": str(exc)}
         offline_summary = {
             "kept_open_count": len(store.items_with_pending_online()),
-            "local_staged_count": sum(1 for b in store.list_items() if st._is_local_staged(b["identifier"])),
+            "local_staged_count": sum(1 for b in all_items if st._is_local_staged(b["identifier"])),
             "unsynced_events_count": len(events),
         }
         return {"version": st.s.software, "station_time": time.time(), "cameras": cameras,
                 "queue": {"jp2_pending": queued}, "books": books, "events": events,
+                "book_index": book_index, "renames": renames, "deleted_books": deleted_books,
                 "books_through": self.state.get("books_through", 0), "diagnostics": diagnostics,
                 "offline_summary": offline_summary}
 
-    def sync_now(self, _run_commands: bool = True) -> dict:
+    def sync_now(self, _run_commands: bool = True, _allow_resync: bool = True) -> dict:
         if not self.enrolled:
             raise PortalError("This station is not connected to a portal", 409)
         commands = []
+        resync_needed = []
         with self._lock:
             payload = self._payload()
+            sent_resync = {str(x) for x in (self.state.get("resync_uuids") or []) if x}
+            sent_deleted = {
+                (str(d.get("item_uuid") or ""), str(d.get("identifier") or ""))
+                for d in (payload.get("deleted_books") or [])
+            }
             try:
                 answer = self._post("/api/station/sync", payload, token=self.state["token"])
             except PortalError as exc:
@@ -250,6 +292,13 @@ class PortalLink:
             acks = answer.get("acks", {})
             self.state["events_through"] = max(self.state.get("events_through", 0), int(acks.get("events_through") or 0))
             self.state["books_through"] = max(self.state.get("books_through", 0), float(acks.get("books_through") or 0))
+            if sent_deleted:
+                self.state["deleted_books"] = [
+                    d for d in (self.state.get("deleted_books") or [])
+                    if (str(d.get("item_uuid") or ""), str(d.get("identifier") or "")) not in sent_deleted
+                ]
+            resync_needed = [str(x) for x in (acks.get("resync_uuids") or []) if x and str(x) not in sent_resync]
+            self.state["resync_uuids"] = resync_needed[:200]
             self.state.update(last_sync=time.time(), last_error=None, revoked=False,
                               station_name=answer["station"]["name"], center=answer["station"].get("center"))
             self._write(CACHE_FILE, answer)
@@ -257,6 +306,11 @@ class PortalLink:
             self._save_state()
             if _run_commands:
                 commands = list(answer.get("commands") or [])
+        if resync_needed and _allow_resync:
+            try:
+                self.sync_now(_run_commands=False, _allow_resync=False)
+            except Exception as exc:
+                log.info("Follow-up portal resync failed: %s", exc)
         if _run_commands:
             ran = False
             cameras_update = answer.get("cameras_update")
@@ -423,9 +477,14 @@ class PortalLink:
         if every <= 0 or (self._thread and self._thread.is_alive()):
             return
         self._stop.clear()
+        self._wake.clear()
 
         def loop():
-            while not self._stop.wait(every):
+            while not self._stop.is_set():
+                self._wake.wait(every)
+                if self._stop.is_set():
+                    break
+                self._wake.clear()
                 if self.enrolled:
                     try:
                         self.sync_now()
@@ -445,3 +504,4 @@ class PortalLink:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()

@@ -1755,6 +1755,8 @@ class Station:
         updated = self.store.get_item_by_id(item["id"])
         if updated:
             self._write_item_manifest(updated)
+        if getattr(self, "portal", None):
+            self.portal.request_sync()
         return self.get_item(new_id)
 
     def delete_item(self, identifier: str, actor: dict | None = None) -> dict:
@@ -1783,6 +1785,9 @@ class Station:
             item["state"],
             actor["username"] if actor else "system",
         )
+        if getattr(self, "portal", None):
+            self.portal.record_deleted_book(uid, identifier)
+            self.portal.request_sync()
         return {"deleted": identifier, "title": item.get("title") or ""}
 
     # ---- undo stack per book (bounded last 10 actions) --------------------
@@ -4676,6 +4681,8 @@ class Station:
         updated = self.store.get_item_by_id(item["id"])
         if updated:
             self._write_item_manifest(updated)
+        if getattr(self, "portal", None):
+            self.portal.request_sync()
         return self.get_item(new_id)
 
     def _camera_model(self) -> str:

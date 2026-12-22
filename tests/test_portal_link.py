@@ -441,3 +441,54 @@ def test_portal_remote_service_restart_and_boot_reconciliation(portal, tmp_path,
     assert local_r.status_code == 200 and local_r.json()["ok"] is True
     assert updater.load_update_state(st.root)["state"] == "restarting"
 
+
+def test_station_identifier_rename_and_delete_propagate_to_portal(portal, tmp_path):
+    import threading
+
+    client, st, ps = connect(portal, tmp_path)
+    assert client.post("/api/items", json={"identifier": "sok.before.name", "title": "Rename Test"}).status_code == 201
+    assert client.post("/api/items/sok.before.name/shoot").status_code == 200
+    assert client.post("/api/portal/sync").status_code == 200
+    assert [b["identifier"] for b in portal.get("/api/books").json()] == ["sok.before.name"]
+
+    # Rename via PATCH /api/items/{id} and sync -> old identifier must disappear from Portal
+    res = client.patch("/api/items/sok.before.name", json={"identifier": "sok.after.name", "title": "Renamed Title"})
+    assert res.status_code == 200 and res.json()["identifier"] == "sok.after.name"
+    assert client.post("/api/portal/sync").status_code == 200
+    books = portal.get("/api/books").json()
+    assert [(b["identifier"], b["title"]) for b in books] == [("sok.after.name", "Renamed Title")]
+    assert portal.get(f"/api/stations/{ps['id']}/books/sok.before.name").status_code == 404
+
+    # Simulate legacy Portal row + already-advanced cursors on station: next single sync must heal Portal
+    portal.app.state.portal.db.run(
+        "UPDATE books SET item_uuid = '', identifier = 'sok.before.name', title = 'Stale Old' WHERE station_id = ?",
+        (ps["id"],),
+    )
+    assert client.post("/api/portal/sync").status_code == 200
+    healed = portal.get("/api/books").json()
+    assert [(b["identifier"], b["title"]) for b in healed] == [("sok.after.name", "Renamed Title")]
+
+    # Test request_sync() wakes background loop immediately rather than waiting full interval
+    woke = threading.Event()
+    orig_sync = st.portal.sync_now
+    def _spy_sync(*a, **k):
+        out = orig_sync(*a, **k)
+        if any(b["identifier"] == "sok.after.live" for b in portal.get("/api/books").json()):
+            woke.set()
+        return out
+    st.portal.sync_now = _spy_sync
+    st.portal.start(every=60)
+    try:
+        assert client.patch("/api/items/sok.after.name", json={"identifier": "sok.after.live"}).status_code == 200
+        assert woke.wait(timeout=3.0)
+        assert [b["identifier"] for b in portal.get("/api/books").json()] == ["sok.after.live"]
+    finally:
+        st.portal.stop()
+        st.portal.sync_now = orig_sync
+
+    # Removing book from queue removes it from Portal as well
+    assert client.delete("/api/items/sok.after.live").status_code == 200
+    assert client.post("/api/portal/sync").status_code == 200
+    assert portal.get("/api/books").json() == []
+
+

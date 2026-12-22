@@ -265,7 +265,10 @@ class Store:
             raise ValueError(f"Not a book field: {', '.join(sorted(bad))}")
         sets = ", ".join(f"{k} = ?" for k in fields)
         with self.conn() as c:
-            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
+            c.execute(
+                f"UPDATE items SET {sets}, updated_at = MAX(?, COALESCE(updated_at, 0) + 0.001) WHERE id = ?",
+                [*fields.values(), time.time(), item_id],
+            )
 
     def delete_item(self, item_id: str) -> None:
         """Delete an item and its leaf/status rows atomically."""
@@ -276,7 +279,10 @@ class Store:
 
     def set_state(self, item_id: str, state: str) -> None:
         with self.conn() as c:
-            c.execute("UPDATE items SET state = ?, updated_at = ? WHERE id = ?", (state, time.time(), item_id))
+            c.execute(
+                "UPDATE items SET state = ?, updated_at = MAX(?, COALESCE(updated_at, 0) + 0.001) WHERE id = ?",
+                (state, time.time(), item_id),
+            )
 
     def set_repub_status(self, item_id: str, *, repub_job_id: str | None = None, repub_state: str | None = None,
                          correction_notes: str | None = None, corrected_leaves: str | None = None) -> None:
@@ -293,7 +299,10 @@ class Store:
             return
         sets = ", ".join(f"{k} = ?" for k in fields)
         with self.conn() as c:
-            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
+            c.execute(
+                f"UPDATE items SET {sets}, updated_at = MAX(?, COALESCE(updated_at, 0) + 0.001) WHERE id = ?",
+                [*fields.values(), time.time(), item_id],
+            )
 
     def set_scale(self, item_id: str, *, scale_ppi: float | None = None, scale_unit: str | None = None,
                   scale_source: str | None = None) -> None:
@@ -308,7 +317,10 @@ class Store:
             return
         sets = ", ".join(f"{k} = ?" for k in fields)
         with self.conn() as c:
-            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
+            c.execute(
+                f"UPDATE items SET {sets}, updated_at = MAX(?, COALESCE(updated_at, 0) + 0.001) WHERE id = ?",
+                [*fields.values(), time.time(), item_id],
+            )
 
     def set_book_size(self, item_id: str, width_mm: float, height_mm: float, source: str = "detected") -> None:
         with self.conn() as c:
@@ -347,7 +359,10 @@ class Store:
             return
         sets = ", ".join(f"{k} = ?" for k in fields)
         with self.conn() as c:
-            c.execute(f"UPDATE items SET {sets}, updated_at = ? WHERE id = ?", [*fields.values(), time.time(), item_id])
+            c.execute(
+                f"UPDATE items SET {sets}, updated_at = MAX(?, COALESCE(updated_at, 0) + 0.001) WHERE id = ?",
+                [*fields.values(), time.time(), item_id],
+            )
 
     def set_laser_crops(self, item_id: str, laser_crops_json: str) -> None:
         with self.conn() as c:
@@ -484,6 +499,33 @@ class Store:
             rows = c.execute("SELECT h.id AS local_id, i.identifier, h.ts, h.event, h.operator FROM status_history h "
                              "JOIN items i ON i.id = h.item_id WHERE h.id > ? ORDER BY h.id LIMIT ?", (after_id, limit)).fetchall()
         return [dict(r) for r in rows]
+
+    def rename_events(self, limit: int = 500) -> list[dict]:
+        """All recorded identifier_renamed transitions for active items, in chronological order."""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT i.id AS item_uuid, i.identifier AS current_identifier, h.ts, h.event "
+                "FROM status_history h JOIN items i ON i.id = h.item_id "
+                "WHERE h.event LIKE 'identifier_renamed (% -> %)' "
+                "ORDER BY h.ts ASC, h.id ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            ev = str(r["event"] or "")
+            if not (ev.startswith("identifier_renamed (") and " -> " in ev and ev.endswith(")")):
+                continue
+            inner = ev[len("identifier_renamed ("):-1]
+            old_ident, new_ident = [part.strip() for part in inner.split(" -> ", 1)]
+            if old_ident and new_ident and old_ident != new_ident:
+                out.append({
+                    "item_uuid": str(r["item_uuid"] or ""),
+                    "old_identifier": old_ident,
+                    "new_identifier": new_ident,
+                    "current_identifier": str(r["current_identifier"] or ""),
+                    "ts": float(r["ts"] or 0),
+                })
+        return out
 
     def items_updated_since(self, after: float, limit: int = 500) -> list[dict]:
         with self.conn() as c:
