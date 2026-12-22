@@ -2462,8 +2462,193 @@ def test_books_page_exposes_created_and_modified_timestamps_and_ui_controls(tmp_
     for marker in (
         "Date created", "Last modified", 'id="booksSort"', 'id="booksDateField"', 'id="booksDateFrom"',
         'id="editNewIdentBtn"', 'id="detailEditIdentBtn"', 'id="metaEditIdentBtn"', 'const openBanner =',
+        'data-copy-id=', 'id="copyHeaderIdentBtn"', 'id="detailCopyIdentBtn"', 'id="metaCopyIdentBtn"',
+        'async function copyText(', '⇧R', '<kbd>U</kbd>', "key === 'Delete' || key === 'Backspace') && reviewing()",
     ):
         assert marker in html
+
+    # Metadata field grouping: Identifier stays at top; Title/Creator/Publisher/Date/Language/ISBN together before Volume/Collection set
+    new_form = html.split('<form class="grid" id="new">', 1)[1].split('</form>', 1)[0]
+    for prev_label, next_label in [
+        ('name="identifier"', 'name="title"'),
+        ('name="title"', 'name="creator"'),
+        ('name="creator"', 'name="publisher"'),
+        ('name="publisher"', 'name="date"'),
+        ('name="date"', 'name="language"'),
+        ('name="language"', 'name="isbn"'),
+        ('name="isbn"', 'name="collection_set"'),
+    ]:
+        assert new_form.index(prev_label) < new_form.index(next_label)
+
+    details_form = html.split("function detailsTab()", 1)[1].split("/* output tab */", 1)[0]
+    for prev_f, next_f in [
+        ('name="identifier"', "'title'"),
+        ("'title'", "'creator'"),
+        ("'creator'", "'publisher'"),
+        ("'publisher'", "'date'"),
+        ("'date'", "'language'"),
+        ("'language'", 'name="isbn"'),
+        ('name="isbn"', "'volume'"),
+    ]:
+        assert details_form.index(prev_f) < details_form.index(next_f)
+
+
+def test_auto_detect_locks_equal_spread_crops_and_persists_to_subsequent_spreads(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book", sim_size=(1800, 1400), auto_crop_on_capture=False, background_process=False)
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert client.post("/api/items", json={"identifier": "equal.laser.book", "title": "Equal Laser"}).status_code == 201
+    assert client.post("/api/items/equal.laser.book/shoot").status_code == 200  # Spread 0: Color Card + Cover
+    assert client.post("/api/items/equal.laser.book/shoot").status_code == 200  # Spread 1: Leaves 2 & 3
+
+    detect_calls = []
+    boxes_seq = [[0.10, 0.10, 0.70, 0.80], [0.20, 0.15, 0.70, 0.90]]
+
+    def fake_detect(img, mode=None):
+        h, w = img.shape[:2]
+        detect_calls.append((w, h))
+        b = boxes_seq[min(len(detect_calls) - 1, 1)]
+        return [round(b[0] * w), round(b[1] * h), round(b[2] * w), round(b[3] * h)]
+
+    monkeypatch.setattr(svc, "_detect_crop", fake_detect)
+
+    # Auto-detect edges directly from Spread 1 -> must lock equal-sized Left & Right outlines
+    res = client.post("/api/items/equal.laser.book/laser-crop", json={
+        "auto_detect": True,
+        "locked": True,
+        "apply": True,
+        "equalize": True,
+        "detect_leaves": [2, 3],
+        "apply_leaves": [2, 3],
+    })
+    assert res.status_code == 200
+    item = res.json()["item"]
+    lc = item["laser_crops"]
+    assert lc["locked"] is True
+    lw = lc["left"][2] - lc["left"][0]
+    lh = lc["left"][3] - lc["left"][1]
+    rw = lc["right"][2] - lc["right"][0]
+    rh = lc["right"][3] - lc["right"][1]
+    assert abs(lw - rw) < 1e-4 and abs(lh - rh) < 1e-4
+    assert abs(lw - 0.60) < 1e-2 and abs(lh - 0.75) < 1e-2
+
+    leaves_by_n = {l["leaf_number"]: l for l in item["leaves"]}
+    assert abs(leaves_by_n[2]["width"] - leaves_by_n[3]["width"]) <= 2
+    assert abs(leaves_by_n[2]["height"] - leaves_by_n[3]["height"]) <= 2
+
+    # Turn auto-crop on capture ON and shoot Spread 2 (Leaves 4 & 5): must NOT re-detect edges and must keep equal sizes!
+    assert client.post("/api/station/capture-pipeline", json={"auto_crop_on_capture": True}).status_code == 200
+    detect_calls.clear()
+    assert client.post("/api/items/equal.laser.book/shoot").status_code == 200
+    assert detect_calls == []
+    book2 = client.get("/api/items/equal.laser.book").json()
+    b2_by_n = {l["leaf_number"]: l for l in book2["leaves"]}
+    assert b2_by_n[4]["width"] == b2_by_n[5]["width"] == leaves_by_n[2]["width"]
+    assert b2_by_n[4]["height"] == b2_by_n[5]["height"] == leaves_by_n[2]["height"]
+
+
+def test_batch_auto_crop_spread_locks_equal_outline_for_next_spread(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book", sim_size=(1800, 1400), auto_crop_on_capture=False, background_process=False)
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    assert client.post("/api/items", json={"identifier": "batch.lock.book", "title": "Batch Lock"}).status_code == 201
+    assert client.post("/api/items/batch.lock.book/shoot").status_code == 200
+    assert client.post("/api/items/batch.lock.book/shoot").status_code == 200  # Leaves 2 & 3
+
+    calls = []
+    boxes_seq = [[0.12, 0.08, 0.72, 0.88], [0.18, 0.14, 0.68, 0.86]]
+
+    def fake_detect(img, mode=None):
+        h, w = img.shape[:2]
+        calls.append((w, h))
+        b = boxes_seq[min(len(calls) - 1, 1)]
+        return [round(b[0] * w), round(b[1] * h), round(b[2] * w), round(b[3] * h)]
+
+    monkeypatch.setattr(svc, "_detect_crop", fake_detect)
+
+    res = client.post("/api/items/batch.lock.book/leaves/process", json={"leaves": [2, 3], "action": "auto_crop"})
+    assert res.status_code == 200
+    item = res.json()["item"]
+    assert item["laser_crops"]["locked"] is True
+    by_n = {l["leaf_number"]: l for l in item["leaves"]}
+    assert abs(by_n[2]["width"] - by_n[3]["width"]) <= 2
+    assert abs(by_n[2]["height"] - by_n[3]["height"]) <= 2
+
+    # Next spread inherits locked equal crop when auto_crop_on_capture is enabled
+    assert client.post("/api/station/capture-pipeline", json={"auto_crop_on_capture": True}).status_code == 200
+    calls.clear()
+    assert client.post("/api/items/batch.lock.book/shoot").status_code == 200
+    assert calls == []
+    book2 = client.get("/api/items/batch.lock.book").json()
+    b2_by_n = {l["leaf_number"]: l for l in book2["leaves"]}
+    assert b2_by_n[4]["width"] == by_n[2]["width"] == b2_by_n[5]["width"]
+    assert b2_by_n[4]["height"] == by_n[2]["height"] == b2_by_n[5]["height"]
+
+
+def test_assemble_book_ocr_pdf_normalizes_facing_page_sizes(tmp_path, monkeypatch):
+    import importlib.util
+    if importlib.util.find_spec("fitz") is None:
+        return
+    import fitz
+    from openscribe import ocr_pdf
+
+    item_dir = tmp_path / "book"
+    cap_dir = item_dir / "capture"
+    cap_dir.mkdir(parents=True)
+    for n in (1, 2, 3):
+        (cap_dir / f"{n:04d}.jpg").write_bytes(b"fake")
+
+    sizes = {1: (400.0, 600.0), 2: (420.0, 618.0), 3: (395.0, 592.0)}
+
+    def fake_leaf_ocr(src, rot_deg, work_dir, leaf_num, lang="eng", dpi=300):
+        work_dir.mkdir(parents=True, exist_ok=True)
+        stem = work_dir / f"leaf_{leaf_num:04d}"
+        w, h = sizes[leaf_num]
+        doc = fitz.open()
+        doc.new_page(width=w, height=h)
+        doc.save(str(stem) + ".pdf")
+        doc.close()
+        Path_h = stem.with_suffix(".hocr")
+        Path_t = stem.with_suffix(".txt")
+        Path_h.write_text("<html><body><div class='ocr_page'>ok</div></body></html>", encoding="utf-8")
+        Path_t.write_text(f"page {leaf_num}\n", encoding="utf-8")
+        return {"pdf": stem.with_suffix(".pdf"), "hocr": Path_h, "txt": Path_t, "cached": False}
+
+    monkeypatch.setattr(ocr_pdf, "ocr_capabilities", lambda: {"ready": True, "tesseract_available": True, "pymupdf_available": True})
+    monkeypatch.setattr(ocr_pdf, "build_leaf_ocr", fake_leaf_ocr)
+    out_dir = tmp_path / "dest"
+    out_dir.mkdir()
+    out = ocr_pdf.assemble_book_ocr_pdf(
+        identifier="norm.pdf.test",
+        item={"title": "Norm PDF", "creator": "Tester", "collection_set": "Test", "ppi": 300},
+        leaves=[
+            {"leaf_number": 1, "side": "right", "page_type": "Cover"},
+            {"leaf_number": 2, "side": "left", "page_type": "Normal"},
+            {"leaf_number": 3, "side": "right", "page_type": "Normal"},
+        ],
+        item_dir=item_dir,
+        dest_dirs=[out_dir],
+        qr_enabled=False,
+    )
+    with fitz.open(out_dir / "norm.pdf.test.pdf") as doc:
+        assert len(doc) == 3
+        rects = [(round(p.rect.width, 1), round(p.rect.height, 1)) for p in doc]
+        assert len(set(rects)) == 1
+        assert rects[0] == (400.0, 600.0)
+
+
 
 
 

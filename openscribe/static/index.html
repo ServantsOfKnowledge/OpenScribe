@@ -596,9 +596,41 @@ const ICONS = {
   close:'<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   plus:'<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   grid:'<line x1="3" y1="8" x2="21" y2="8"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="16" x2="21" y2="16"/><line x1="12" y1="3" x2="12" y2="21"/>',
-  note:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>'
+  note:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>',
+  copy:'<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'
 };
 const ico = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+async function copyText(text, btn = null, label = 'identifier') {
+  const s = String(text ?? '');
+  if (!s) return false;
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(s); ok = true; }
+  } catch {}
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = s;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      ta.remove();
+    } catch {}
+  }
+  if (ok) {
+    say(`Copied ${label}: ${s}`);
+    if (btn) {
+      const prev = btn.innerHTML;
+      btn.innerHTML = `${ico('check')}${btn.querySelector('span') ? '<span>Copied</span>' : ''}`;
+      setTimeout(() => { if (document.body.contains(btn)) btn.innerHTML = prev; }, 1200);
+    }
+  } else {
+    say(`Select ${label} to copy: ${s}`, true);
+  }
+  return ok;
+}
 
 async function api(method, url, body) {
   const headers = {'X-OpenScribe': '1'};
@@ -805,13 +837,13 @@ function openShortcuts() {
     <dl class="kbd-list">
       <dt><kbd>Space</kbd> / <kbd>F13</kbd></dt><dd>Shoot spread (or USB foot pedal)</dd>
       <dt><kbd>I</kbd></dt><dd>Shoot insert</dd>
-      <dt><kbd>R</kbd></dt><dd>Retake selected leaf</dd>
+      <dt><kbd>R</kbd> / <kbd>⇧R</kbd></dt><dd>Retake selected leaf (<kbd>R</kbd>) or entire spread (<kbd>⇧R</kbd>)</dd>
       <dt><kbd>V</kbd></dt><dd>Rotate selected leaf +90°</dd>
-      <dt><kbd>Del</kbd> / <kbd>Backspace</kbd></dt><dd>Delete selected page / insert (with spread options)</dd>
+      <dt><kbd>Del</kbd> / <kbd>Backspace</kbd></dt><dd>Delete selected leaf / insert, or current spread (in Capture &amp; Review)</dd>
       <dt><kbd>Shift+Del</kbd></dt><dd>Delete entire spread (both sides)</dd>
       <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Set page type (3=Title, 4=Technical, 5=Index, 6=Color Card)</dd>
       <dt><kbd>M</kbd></dt><dd>Extract &amp; confirm book metadata (OCR + ISBN)</dd>
-      <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move selected leaf</dd>
+      <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>←/→ move by spread · ↑/↓ move by leaf</dd>
       <dt><kbd>S</kbd></dt><dd>Show / hide latest capture preview</dd>
       <dt><kbd>Z</kbd></dt><dd>Cycle magnifier zoom (10%–200% / Off)</dd>
       <dt><kbd>F</kbd></dt><dd>Open full-resolution single-leaf view</dd>
@@ -821,7 +853,7 @@ function openShortcuts() {
       <dt><kbd>T</kbd></dt><dd>Flag torn page &amp; log note to Scan Log</dd>
       <dt><kbd>X</kbd></dt><dd>Toggle crop box on Pages</dd>
       <dt><kbd>L</kbd></dt><dd>Toggle laser book-edge beams</dd>
-      <dt><kbd>Ctrl/⌘+Z</kbd></dt><dd>Undo last capture, retake, crop/skew, delete, or edit</dd>
+      <dt><kbd>U</kbd> / <kbd>Ctrl/⌘+Z</kbd></dt><dd>Undo last capture, retake, crop/skew, delete, or edit</dd>
     </dl>
     <div class="kbd-group">Workflow, Details &amp; Station</div>
     <dl class="kbd-list">
@@ -858,16 +890,16 @@ function openNewBookModal() {
   el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book" style="max-width:580px">
     <div class="modal-head"><h2>New book</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <form class="grid" id="new">
-      <div class="two"><label class="f">Title<input name="title" required autofocus placeholder="Any language or Unicode script" autocomplete="off"></label>
-        <label class="f">Creator<input name="creator"></label></div>
       <div class="two" style="grid-template-columns:165px 1fr">
         <label class="f">Identifier prefix<input name="id_prefix" value="${esc(savedPrefix)}" maxlength="40" placeholder="e.g. sok. or rkas.1265." autocomplete="off"><span class="hint">Remembered per station</span></label>
         <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required readonly tabindex="-1" minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm" id="editNewIdentBtn" title="Unlock and edit identifier manually">Edit</button><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · click Edit to customize.</span></label>
       </div>
+      <div class="two"><label class="f">Title<input name="title" required autofocus placeholder="Any language or Unicode script" autocomplete="off"></label>
+        <label class="f">Creator<input name="creator"></label></div>
       <div class="two"><label class="f">Publisher<input name="publisher" placeholder="Optional"></label>
         <label class="f">Date<input name="date" placeholder="e.g. 1921"></label></div>
-      <div class="two"><label class="f">ISBN or ISSN<input name="isbn" placeholder="Optional"></label>
-        <label class="f">Language<input name="language" value="${esc(d.language)}"></label></div>
+      <div class="two"><label class="f">Language<input name="language" value="${esc(d.language)}"></label>
+        <label class="f">ISBN or ISSN<input name="isbn" placeholder="Optional"></label></div>
       <div class="two"><label class="f">Collection set<select name="collection_set">${options(sets, d.collection_set)}</select></label>
         <label class="f">Page progression<select name="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
       <label class="f">Scanning type<select name="scan_mode"><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
@@ -1053,11 +1085,15 @@ async function showBooks() {
     if (tb) {
       tb.innerHTML = filtered.map(i => {
         const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
-        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident">${esc(i.identifier)} ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td class="small">${esc(i.operator || '—')}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small">${esc(i.collection_set)}</td><td class="small">${esc(i.operator || '—')}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
         const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
         r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
+      });
+      $$('[data-copy-id]', tb).forEach(btn => btn.onclick = e => {
+        e.stopPropagation();
+        copyText(btn.dataset.copyId, btn);
       });
       $$('[data-remove-book]', tb).forEach(btn => btn.onclick = e => {
         e.stopPropagation();
@@ -1560,7 +1596,7 @@ function render() {
         : 'Metadata &amp; Rights';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}</div>
+      <div class="book-top"><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
@@ -1832,12 +1868,12 @@ function captureTab() {
   const activeSpread = displayLeaves.length ? (smap.get(displayLeaves[0].leaf_number)?.spread || null) : null;
   const viewingInsertedFolio = mode === 'book_folio' && displayLeaves.length === 1 && displayLeaves[0].side === 'insert';
   const retakeSpreadBtn = (canEditLeaves() && displayLeaves.length === 2 && isOpen() === false && activeSpread)
-    ? `<button class="ico" data-retake-spread="${displayLeaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture Spread ${activeSpread}">${ico('retake')}<span>Retake spread</span></button>` : '';
+    ? `<button class="ico" data-retake-spread="${displayLeaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture Spread ${activeSpread} (Shift+R)">${ico('retake')}<span>Retake spread</span><kbd>⇧R</kbd></button>` : '';
   const controls = isOpen()
     ? (mode === 'folio'
         ? `<button class="primary ico" id="shoot" ${busy ? 'disabled' : ''} title="Shoot folio leaf (Space)">${ico('insert')}<span>${isMid ? 'Capture at folio…' : 'Shoot folio'}<kbd>Space</kbd></span></button>
            <button class="ico" id="insert" ${busy ? 'disabled' : ''} title="Insert page or Color Card (I)">${ico('plus')}<span>Insert…<kbd>I</kbd></span></button>`
-        : `<button class="primary ico" id="shoot" ${busy ? 'disabled' : ''}>${ico('camera')}<span>${isMid ? `Capture at ${viewingInsertedFolio ? `Leaf ${curTail}` : `Spread ${activeSpread || ''}`}…` : (viewingInsertedFolio ? 'Next normal spread' : 'Shoot spread')}<kbd>Space</kbd></span></button>${displayLeaves.length === 2 ? `<button class="ico" data-retake-spread="${displayLeaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture current spread (${displayLeaves.map(x => x.leaf_number).join(' & ')})">${ico('retake')}<span>Retake spread</span></button>` : ''}
+        : `<button class="primary ico" id="shoot" ${busy ? 'disabled' : ''}>${ico('camera')}<span>${isMid ? `Capture at ${viewingInsertedFolio ? `Leaf ${curTail}` : `Spread ${activeSpread || ''}`}…` : (viewingInsertedFolio ? 'Next normal spread' : 'Shoot spread')}<kbd>Space</kbd></span></button>${displayLeaves.length === 2 ? `<button class="ico" data-retake-spread="${displayLeaves[0].leaf_number}" ${busy ? 'disabled' : ''} title="Recapture current spread (${displayLeaves.map(x => x.leaf_number).join(' & ')}) (Shift+R)">${ico('retake')}<span>Retake spread</span><kbd>⇧R</kbd></button>` : ''}
            ${mode === 'book_folio' ? `<button class="ico" id="insert" ${busy ? 'disabled' : ''} title="Insert folio, page, spread, or Color Card (I)">${ico('plus')}<span>Insert folio…<kbd>I</kbd></span></button>` : `<button class="ico" id="insert" ${busy ? 'disabled' : ''} title="Insert page, spread, or Color Card (I)">${ico('plus')}<span>Insert…<kbd>I</kbd></span></button>`}`)
     : reviewing() ? `${retakeSpreadBtn}<span class="small">Capture finished. Retake, retype or delete leaves, or reopen capture.</span>`
     : item.state === 'under_correction' ? `<span class="small">Corrections mode: select a flagged leaf to retake, then submit to Repub.</span>`
@@ -1883,11 +1919,11 @@ function captureTab() {
     ${laserWorkflowBannerHtml()}
     ${actHtml}
     ${viewers}
-    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}${l ? inspector(l) : (displayLeaves.length ? inspector(displayLeaves[0], {quick: true, spreadLeaves: displayLeaves}) : '')}${isOpen() ? finishBtnHtml() : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
+    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (U or Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span><kbd>U</kbd></button>` : ''}${l ? inspector(l) : (displayLeaves.length ? inspector(displayLeaves[0], {quick: true, spreadLeaves: displayLeaves}) : '')}${isOpen() ? finishBtnHtml() : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
     ${item.leaves.length ? conditionPillsHtml(l || leaves[leaves.length - 1] || item.leaves[item.leaves.length - 1], {showLogBtn: true}) : ''}
     ${scanLogOpen ? `<div id="scanLogDrawer" class="scan-log-drawer"><h4>Scan Log &amp; Condition Notes</h4>${scanLogRows === null ? '<span class="small muted">Loading log…</span>' : scanLogRows.length ? `<ol>${scanLogRows.slice().reverse().slice(0, 40).map(ev => `<li class="num"><span class="muted">${new Date(ev.ts * 1000).toLocaleTimeString()}</span> <span style="${String(ev.event || '').startsWith('scan_note') ? 'color:#7d2219;font-weight:600' : 'color:var(--ink)'}">${esc(String(ev.event || '').replace(/_/g, ' '))}</span>${ev.operator ? ` <span class="muted">by ${esc(ev.operator)}</span>` : ''}</li>`).join('')}</ol>` : '<span class="small muted">No events logged yet.</span>'}</div>` : ''}
     <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted small" style="padding:10px">No leaves yet.</span>'}</div>
-    <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small muted">←/→ spreads · ↑/↓ leaf · R retake · V rotate · T torn note · Del delete</span></div>
+    <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small muted">←/→ spreads · ↑/↓ leaf · R/⇧R retake · V rotate · T torn note · U undo · Del/⇧Del delete</span></div>
   </div>`;
 }
 function inspector(l, opts = {}) {
@@ -1981,7 +2017,7 @@ function pagesTab() {
       <div class="pages-list">
         <div class="pages-bar">
           <span class="num"><b style="color:var(--ink)">${bookPageCount()}</b> page${bookPageCount() === 1 ? '' : 's'} (<b style="color:var(--ink)">${item.leaves.length}</b> leaves · <b style="color:var(--ink)">${sc}</b> spread${sc === 1 ? '' : 's'})</span>
-          ${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span></button>` : ''}
+          ${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (U or Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span><kbd>U</kbd></button>` : ''}
           ${delOk && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
           ${delOk && selectedLeaves.size ? `<button type="button" class="sm danger ico" id="delSelected" ${busy ? 'disabled' : ''}>${ico('trash')}<span>Delete selected (${selectedLeaves.size})</span></button><button type="button" class="sm" id="clearSelLeaves">Clear</button>` : ''}
           <span class="gap"></span>
@@ -2067,14 +2103,13 @@ function detailsTab() {
     <form class="panel grid" id="book">
       <h2>Book details</h2>
       ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
-      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" readonly tabindex="-1" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}>${can ? `<button type="button" class="sm" id="detailEditIdentBtn" title="Unlock to edit book identifier">Edit</button><button type="button" class="sm ico" id="detailGenIdentBtn" hidden title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 100 chars · Locked until <b>Edit</b> is clicked. Renaming updates the folder, URL, and deliverable filenames.</span></label>
-      ${f('title', 'Title', 'required')}
-      ${f('creator', 'Creator')}
-      <div class="two">${f('language', 'Language')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
+      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" readonly tabindex="-1" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}><button type="button" class="sm ico" id="detailCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button>${can ? `<button type="button" class="sm" id="detailEditIdentBtn" title="Unlock to edit book identifier">Edit</button><button type="button" class="sm ico" id="detailGenIdentBtn" hidden title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 100 chars · Locked until <b>Edit</b> is clicked. Renaming updates the folder, URL, and deliverable filenames.</span></label>
+      <div class="two">${f('title', 'Title', 'required')}${f('creator', 'Creator')}</div>
+      <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
+      <div class="two">${f('language', 'Language')}<label class="f">ISBN or ISSN<div style="display:flex;gap:6px"><input name="isbn" value="${esc(item.isbn)}" ${can ? '' : 'disabled'} style="flex:1">${can ? `<button type="button" class="sm" id="pullIsbnBtn" ${busy ? 'disabled' : ''} title="Pull book metadata from Open Library &amp; Google Books using this ISBN">Pull ISBN</button>` : ''}</div></label></div>
+      <div class="two">${f('volume', 'Volume')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
       <div class="two"><label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options((cfg.collection_sets.some(c => c.name === item.collection_set) ? cfg.collection_sets.map(c => c.name) : [item.collection_set, ...cfg.collection_sets.map(c => c.name)]).filter(Boolean), item.collection_set)}</select></label>
         <label class="f">Scanning type<select name="scan_mode" ${can ? '' : 'disabled'}><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${item.scan_mode === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
-      <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
-      <div class="two">${f('volume', 'Volume')}<label class="f">ISBN or ISSN<div style="display:flex;gap:6px"><input name="isbn" value="${esc(item.isbn)}" ${can ? '' : 'disabled'} style="flex:1">${can ? `<button type="button" class="sm" id="pullIsbnBtn" ${busy ? 'disabled' : ''} title="Pull book metadata from Open Library &amp; Google Books using this ISBN">Pull ISBN</button>` : ''}</div></label></div>
       <div class="two">${me.role === 'admin' ? f('operator', 'Operator') : `<label class="f">Operator<input value="${esc(item.operator)}" disabled><span class="hint">Set to the agent who created the book</span></label>`}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
       <div class="two">
         <label class="f">Copyright / Publishing Rights<select name="rights_status" ${can ? '' : 'disabled'}>
@@ -2321,6 +2356,8 @@ function bindBook() {
     }
     requestAnimationFrame(unlockDetailIdent);
   });
+  bind('copyHeaderIdentBtn', () => copyText(item.identifier, $('#copyHeaderIdentBtn')));
+  bind('detailCopyIdentBtn', () => copyText(item.identifier, $('#detailCopyIdentBtn')));
   bind('detailEditIdentBtn', unlockDetailIdent);
   if (tab === 'details' && focusDetailIdentOnRender) {
     focusDetailIdentOnRender = false;
@@ -2678,13 +2715,14 @@ function bindBook() {
   };
   if ($('#autoEdgeLaserBtn')) $('#autoEdgeLaserBtn').onclick = async () => {
     if (!item || busy) return;
-    const applyLeaves = adjustLaserOpen
-      ? shown.filter(n => { const lf = leafBy(n); return lf && lf.page_type !== 'Color Card'; })
-      : undefined;
-    busy = true; say('Detecting page edges & updating laser outline…'); render();
+    const visLeaves = shown.filter(n => { const lf = leafBy(n); return lf && lf.page_type !== 'Color Card'; });
+    busy = true; say('Detecting page edges & locking equal spread outline…'); render();
     try {
-      const payload = {auto_detect: true, locked: true, apply: true};
-      if (applyLeaves && applyLeaves.length) payload.apply_leaves = applyLeaves;
+      const payload = {auto_detect: true, locked: true, apply: true, equalize: true};
+      if (visLeaves.length) {
+        payload.detect_leaves = visLeaves;
+        payload.apply_leaves = visLeaves;
+      }
       const res = await api('POST', `${base()}/laser-crop`, payload);
       adjustLaserOpen = false; laserDraft = {}; item = res.item;
       const sides = (res.detected_sides || []).map(s => SIDE[s] || s).join(', ');
@@ -2757,8 +2795,7 @@ function bindBook() {
   };
   if ($('#copyOutDoc')) $('#copyOutDoc').onclick = async () => {
     const pre = $('.out-code'); if (!pre) return;
-    try { await navigator.clipboard.writeText(pre.textContent || ''); say('Copied output document.'); }
-    catch { say('Select text in viewer to copy.', true); }
+    await copyText(pre.textContent || '', $('#copyOutDoc'), 'output document');
   };
   if ($('#scribeFsBtn')) $('#scribeFsBtn').onclick = () => {
     scribeFullscreen = !scribeFullscreen;
@@ -3257,18 +3294,20 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
     ${(() => {
       const propSet = new Set(rows.map(r => r.field));
       const directSpecs = [
+        ['identifier', 'Identifier'],
         ['title', 'Title'], ['creator', 'Creator'], ['publisher', 'Publisher'], ['date', 'Date / Year'],
-        ['language', 'Language'], ['volume', 'Volume'], ['isbn', 'ISBN / ISSN'], ['identifier', 'Identifier'], ['notes', 'Notes'],
+        ['language', 'Language'], ['isbn', 'ISBN / ISSN'], ['volume', 'Volume'], ['notes', 'Notes'],
       ].filter(([f]) => !propSet.has(f));
       if (!directSpecs.length) return '';
-      const gridHtml = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
-        ${directSpecs.map(([f, lbl]) => f === 'identifier'
-          ? `<label class="f">${esc(lbl)}<div style="display:flex;gap:6px"><input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || '')}" value="${esc(item.identifier || '')}" readonly tabindex="-1" minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" style="flex:1"><button type="button" class="sm" id="metaEditIdentBtn" title="Unlock to edit book identifier">Edit</button></div></label>`
-          : `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}"></label>`).join('')}
+      const hasIdent = directSpecs.some(([f]) => f === 'identifier');
+      const otherSpecs = directSpecs.filter(([f]) => f !== 'identifier');
+      const gridHtml = `${hasIdent ? `<label class="f" style="margin-top:6px">Identifier<div style="display:flex;gap:6px"><input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || '')}" value="${esc(item.identifier || '')}" readonly tabindex="-1" minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" style="flex:1"><button type="button" class="sm ico" id="metaCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button><button type="button" class="sm" id="metaEditIdentBtn" title="Unlock to edit book identifier">Edit</button></div></label>` : ''}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+        ${otherSpecs.map(([f, lbl]) => `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}"></label>`).join('')}
         <label class="f">Page progression<select data-mdirect="page_progression" data-orig="${esc(item.page_progression || 'lr')}">${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
       </div>`;
       return rows.length
-        ? `<details class="more" style="margin:8px 0"><summary class="small"><b>Edit other book metadata fields directly</b> (Title, Creator, Publisher, Language, Notes…)</summary>${gridHtml}</details>`
+        ? `<details class="more" style="margin:8px 0"><summary class="small"><b>Edit other book metadata fields directly</b> (Title, Creator, Publisher, Date, Language, ISBN…)</summary>${gridHtml}</details>`
         : `<div style="margin:6px 0"><div style="font-size:13px;font-weight:600;color:var(--ink)">Step 2 · Book Metadata (Direct Edit)</div>${gridHtml}</div>`;
     })()}
 
@@ -3317,6 +3356,7 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
+  if ($('#metaCopyIdentBtn', el)) $('#metaCopyIdentBtn', el).onclick = () => copyText(item.identifier, $('#metaCopyIdentBtn', el));
   if ($('#metaEditIdentBtn', el)) $('#metaEditIdentBtn', el).onclick = () => {
     const inp = $('[data-mdirect="identifier"]', el), btn = $('#metaEditIdentBtn', el);
     if (!inp) return;
@@ -5260,9 +5300,16 @@ document.addEventListener('keydown', e => {
     render();
   }
   else if ((key === 'r' || key === 'R') && canEditLeaves()) {
-    if (sel !== null) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
+    if (e.shiftKey) {
+      const target = shown[0] ?? sel;
+      if (target != null && shown.length === 2) run('retakeSpread', `leaves/${shown[0]}/retake-spread`, 'Recapturing spread');
+      else if (target != null) run('retake', `leaves/${target}/retake`, 'Retaking leaf ' + target);
+    } else if (sel !== null) run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel);
     else if (shown.length === 2) run('retakeSpread', `leaves/${shown[0]}/retake-spread`, 'Recapturing spread');
     else if (shown.length === 1) { sel = shown[0]; run('retake', `leaves/${sel}/retake`, 'Retaking leaf ' + sel); }
+  }
+  else if ((key === 'u' || key === 'U') && !e.ctrlKey && !e.metaKey && !e.altKey && canEditLeaves() && item.undo_label) {
+    e.preventDefault(); runUndo();
   }
   else if ((key === 'v' || key === 'V') && sel !== null && canEditLeaves()) {
     const curLeaf = leafBy(sel);
@@ -5271,10 +5318,22 @@ document.addEventListener('keydown', e => {
       const nextRot = cfg.rotations[(idx + 1) % cfg.rotations.length];
       api('PATCH', `${base()}/leaves/${sel}`, {rotate_degree: nextRot}).then(reload).catch(err => say(err.message, true));
     }
-  } else if ((key === 'Delete' || key === 'Backspace') && sel !== null && reviewing()) {
+  } else if ((key === 'Delete' || key === 'Backspace') && reviewing()) {
     e.preventDefault();
-    if (e.shiftKey) ($('#delSpread') || $('.pv-actions [data-del-spread]') || $('#delLeaf') || $('.pv-actions [data-del-one]'))?.click();
-    else ($('#delLeaf') || $('.pv-actions [data-del-one]'))?.click();
+    if (e.shiftKey) {
+      const btn = $('#delSpread') || $('.pv-actions [data-del-spread]');
+      if (btn) btn.click();
+      else {
+        const target = sel !== null ? sel : shown[0];
+        if (target != null) openDeleteModal(target, shown.length === 2);
+      }
+    } else if (sel !== null) {
+      const btn = $('#delLeaf') || $('.pv-actions [data-del-one]');
+      if (btn) btn.click();
+      else openDeleteModal(sel, false);
+    } else if (shown.length) {
+      openDeleteModal(shown[0], shown.length === 2);
+    }
   }
   else if (key === '[' || key === ']') {
     const order = ['capture', 'pages', 'details', 'output'], i = order.indexOf(tab);
@@ -6152,9 +6211,9 @@ async function showGuide(section) {
               <tr data-gsearch><td><kbd>T</kbd></td><td>Capture / Pages</td><td>Log <b>Torn page</b> condition note directly to active leaf &amp; Scan Log</td></tr>
               <tr data-gsearch><td><kbd>1</kbd>–<kbd>9</kbd></td><td>Capture / Pages</td><td>Assign page type (<kbd>3</kbd> Title, <kbd>4</kbd> Technical, <kbd>5</kbd> Index, <kbd>6</kbd> Color Card)</td></tr>
               <tr data-gsearch><td><kbd>W</kbd> / <kbd>K</kbd> / <kbd>X</kbd></td><td>Capture / Pages</td><td>Auto-deskew (<kbd>W</kbd>) / Auto-crop (<kbd>K</kbd>) whole spread in 1 click (or selected leaf) / Crop box (<kbd>X</kbd>)</td></tr>
-              <tr data-gsearch><td><kbd>R</kbd> / <kbd>V</kbd> / <kbd>Del</kbd></td><td>Capture / Pages</td><td>Retake leaf (<kbd>R</kbd>) / Rotate +90° (<kbd>V</kbd>) / Delete single or <kbd>⇧Del</kbd> spread</td></tr>
+              <tr data-gsearch><td><kbd>R</kbd> / <kbd>⇧R</kbd> / <kbd>V</kbd> / <kbd>Del</kbd></td><td>Capture / Pages</td><td>Retake leaf (<kbd>R</kbd>) or spread (<kbd>⇧R</kbd>) / Rotate +90° (<kbd>V</kbd>) / Delete single or <kbd>⇧Del</kbd> spread</td></tr>
               <tr data-gsearch><td><kbd>Z</kbd> / <kbd>F</kbd> / <kbd>E</kbd> / <kbd>L</kbd></td><td>Capture / Pages</td><td>Cycle magnifier zoom 10%–200% (<kbd>Z</kbd>) / Leaf Full View (<kbd>F</kbd>) / Full-screen scribing (<kbd>E</kbd>) / Laser guides (<kbd>L</kbd>)</td></tr>
-              <tr data-gsearch><td><kbd>M</kbd> / <kbd>Ctrl/⌘+Z</kbd></td><td>Book</td><td>Extract &amp; confirm metadata &amp; rights (<kbd>M</kbd>) / 10-step per-book Undo (<kbd>Ctrl/⌘+Z</kbd>)</td></tr>
+              <tr data-gsearch><td><kbd>M</kbd> / <kbd>U</kbd> / <kbd>Ctrl/⌘+Z</kbd></td><td>Book</td><td>Extract &amp; confirm metadata &amp; rights (<kbd>M</kbd>) / 10-step per-book Undo (<kbd>U</kbd> or <kbd>Ctrl/⌘+Z</kbd>)</td></tr>
               <tr data-gsearch><td><kbd>⇧Enter</kbd> / <kbd>H</kbd> / <kbd>?</kbd></td><td>Global / Book</td><td>Next workflow stage (Finish → Package → Send) / Scribe Guide (<kbd>H</kbd>) / Shortcuts pop-up (<kbd>?</kbd>)</td></tr>
             </tbody>
           </table>

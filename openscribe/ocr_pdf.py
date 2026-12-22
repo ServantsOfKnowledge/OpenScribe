@@ -209,7 +209,7 @@ def assemble_book_ocr_pdf(
             results[n] = info
 
     fitz = _import_pymupdf()
-    merged = fitz.open()
+    raw_merged = fitz.open()
     hocr_parts: list[str] = []
     txt_parts: list[str] = []
     reused = 0
@@ -219,10 +219,34 @@ def assemble_book_ocr_pdf(
         if info.get("cached"):
             reused += 1
         with fitz.open(info["pdf"]) as pg_doc:
-            merged.insert_pdf(pg_doc)
+            raw_merged.insert_pdf(pg_doc)
         raw_hocr = info["hocr"].read_text(encoding="utf-8", errors="replace")
         hocr_parts.append(_extract_hocr_pages(raw_hocr, n))
         txt_parts.append(info["txt"].read_text(encoding="utf-8", errors="replace").rstrip())
+
+    # Normalize standard facing book page dimensions so Left and Right pages match cleanly in PDF readers
+    merged = raw_merged
+    if len(raw_merged) > 1:
+        widths = sorted(float(p.rect.width) for p in raw_merged)
+        heights = sorted(float(p.rect.height) for p in raw_merged)
+        ref_w = round(widths[len(widths) // 2], 1)
+        ref_h = round(heights[len(heights) // 2], 1)
+        if ref_w > 0 and ref_h > 0 and any(abs(float(p.rect.width) - ref_w) > 1.5 or abs(float(p.rect.height) - ref_h) > 1.5 for p in raw_merged):
+            norm_doc = fitz.open()
+            for idx, pg in enumerate(raw_merged):
+                pw, ph = float(pg.rect.width), float(pg.rect.height)
+                # Preserve oversized landscape/foldout inserts at native proportions; equalize standard pages
+                is_foldout = (pw > ref_w * 1.35 or ph > ref_h * 1.35)
+                if is_foldout or (abs(pw - ref_w) <= 1.5 and abs(ph - ref_h) <= 1.5):
+                    norm_doc.insert_pdf(raw_merged, from_page=idx, to_page=idx)
+                else:
+                    np = norm_doc.new_page(width=ref_w, height=ref_h)
+                    scale = min(ref_w / max(1.0, pw), ref_h / max(1.0, ph))
+                    dw, dh = pw * scale, ph * scale
+                    dx, dy = (ref_w - dw) * 0.5, (ref_h - dh) * 0.5
+                    np.show_pdf_page(fitz.Rect(dx, dy, dx + dw, dy + dh), raw_merged, idx, keep_proportion=True)
+            raw_merged.close()
+            merged = norm_doc
 
     merged.set_metadata({
         "title": str(item.get("title") or identifier),
