@@ -389,3 +389,55 @@ def test_offline_remote_station_keeps_internet_items_open_and_auto_catches_up_to
     assert detail_final["repub_job_id"] == "job-0001" and detail_final["repub_state"] == "pending"
     assert portal.get("/api/books?open_only=true").json() == []
     assert portal.get("/api/overview").json()["kept_open_books"] == 0
+
+
+def test_portal_remote_service_restart_and_boot_reconciliation(portal, tmp_path, monkeypatch):
+    from openscribe import updater
+
+    client, st, ps = connect(portal, tmp_path)
+
+    # Queue remote restart from Portal (both dedicated endpoint and diagnose endpoint deduplicate cleanly)
+    r_q = portal.post(f"/api/stations/{ps['id']}/restart")
+    assert r_q.status_code == 200
+    st_info = r_q.json()
+    assert "restart_service" in st_info["pending_commands"]
+    assert st_info["release_status"] == "restarting"
+
+    calls = []
+    orig_sched = updater.schedule_service_restart
+
+    def spy_sched(data_dir, **kw):
+        # By the time restart is scheduled, Portal must already have consumed restart_service and seen restarting state
+        after = portal.get(f"/api/stations/{ps['id']}").json()
+        assert after["pending_commands"] == []
+        assert after["update_state"]["state"] == "restarting"
+        calls.append({"data_dir": str(data_dir), **kw})
+        return {"ok": True, "mode": "test_hook", "delay_s": kw.get("delay_s", 0.6)}
+
+    monkeypatch.setattr(updater, "schedule_service_restart", spy_sched)
+    assert client.post("/api/portal/sync").status_code == 200
+    assert len(calls) == 1 and calls[0]["trigger"] == "restart_service"
+
+    # Simulate updated_restart_required from same process vs after a new process boot
+    updater.save_update_state(st.root, {
+        "state": "updated_restart_required",
+        "latest_commit": "abc1234",
+        "process_boot_id": updater._PROCESS_BOOT_ID,
+    })
+    assert updater.load_update_state(st.root)["state"] == "updated_restart_required"
+
+    updater.save_update_state(st.root, {
+        "state": "restarting",
+        "latest_commit": "abc1234",
+        "process_boot_id": "previousboot1",
+    })
+    reconciled = updater.load_update_state(st.root)
+    assert reconciled["state"] == "up_to_date"
+    assert "restarted cleanly" in reconciled["message"].lower()
+
+    # Local admin POST /api/station/restart calls schedule_service_restart safely
+    monkeypatch.setattr(updater, "schedule_service_restart", lambda d, **kw: orig_sched(d, **{**kw, "_exit_fn": lambda: None, "delay_s": 0.0}))
+    local_r = client.post("/api/station/restart")
+    assert local_r.status_code == 200 and local_r.json()["ok"] is True
+    assert updater.load_update_state(st.root)["state"] == "restarting"
+

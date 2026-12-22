@@ -258,6 +258,7 @@ class PortalLink:
                     ran = True
                 except Exception as exc:
                     log.warning("Could not apply portal camera update: %s", exc)
+            pending_restart: tuple[str, str] | None = None
             for cmd in commands:
                 cmd_name = cmd.get("command") if isinstance(cmd, dict) else str(cmd)
                 if cmd_name == "release_usb":
@@ -273,11 +274,18 @@ class PortalLink:
                     from . import updater
                     repo_dir = Path(__file__).resolve().parent.parent
                     t_commit = str(cmd.get("target_commit") or "") if isinstance(cmd, dict) else ""
-                    updater.apply_update(
+                    res = updater.apply_update(
                         repo_dir, self.station.root, trigger="portal",
                         requested_by="portal", target_commit=t_commit,
-                        fallback_version=self.station.s.software, restart=True,
+                        fallback_version=self.station.s.software, restart=False,
                     )
+                    if res.get("ok") and res.get("changed") and not res.get("queued_for_host"):
+                        pending_restart = ("self_update", "portal")
+                    ran = True
+                elif cmd_name == "restart_service":
+                    from . import updater
+                    updater.mark_restarting(self.station.root, requested_by="portal", trigger="portal")
+                    pending_restart = ("restart_service", "portal")
                     ran = True
             # Auto-update when Portal advertises a newer target_release and auto_update is enabled
             target_rel = answer.get("target_release")
@@ -289,14 +297,25 @@ class PortalLink:
                 tgt_sha = str(target_rel.get("full_commit") or target_rel.get("commit") or "")
                 ust = updater.load_update_state(self.station.root)
                 if cur_sha and tgt_sha and not updater._commits_match(cur_sha, tgt_sha) and not ust.get("pending_request"):
-                    updater.apply_update(
+                    res = updater.apply_update(
                         repo_dir, self.station.root, trigger="auto",
                         requested_by="portal-auto", target_commit=tgt_sha,
-                        fallback_version=self.station.s.software, restart=True,
+                        fallback_version=self.station.s.software, restart=False,
                     )
+                    if res.get("ok") and res.get("changed") and not res.get("queued_for_host"):
+                        pending_restart = pending_restart or ("auto_update", "portal-auto")
                     ran = True
             if ran:
-                return self.sync_now(_run_commands=False)
+                out = self.sync_now(_run_commands=False)
+                if pending_restart:
+                    from . import updater
+                    repo_dir = Path(__file__).resolve().parent.parent
+                    updater.schedule_service_restart(
+                        self.station.root, repo_dir=repo_dir,
+                        trigger=pending_restart[0], requested_by=pending_restart[1],
+                        delay_s=0.6,
+                    )
+                return out
             # Connection to portal is live: retry any open internet-dependent book tasks (ISBN lookup, Repub push/corrections)
             if self.station.store.items_with_pending_online():
                 try:

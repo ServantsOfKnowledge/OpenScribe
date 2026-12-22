@@ -5341,13 +5341,14 @@ async function loadSystemInfo() {
     const [s, upd] = await Promise.all([api('GET', '/api/station/system-info'), api('GET', '/api/station/updates')]);
     const h = s.host || {};
     const bld = upd.build || {}, ust = upd.update_state || {};
-    const updPill = ust.state === 'up_to_date' ? pill('ok') : ust.update_available ? '<span class="qa-pill warn">Update available</span>' : ust.pending_request ? '<span class="qa-pill">Updating…</span>' : pill('info');
+    const updPill = ust.state === 'restarting' ? '<span class="qa-pill warn">Restarting…</span>' : ust.state === 'updated_restart_required' ? '<span class="qa-pill warn">Restart required</span>' : ust.state === 'up_to_date' ? pill('ok') : ust.update_available ? '<span class="qa-pill warn">Update available</span>' : ust.pending_request ? '<span class="qa-pill">Updating…</span>' : pill('info');
     box.innerHTML = `<div style="border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--soft);margin-bottom:16px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
           <div><h3 style="margin:0">Software Release &amp; Auto-Updater ${updPill}</h3><p class="small" style="margin:2px 0 0">${esc(ust.message || 'Check upstream git/Docker release or let the Central Portal sync updates.')}</p></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="sm" id="stUpdCheckBtn">Check for updates</button>
             <button type="button" class="sm ${ust.update_available ? 'primary' : ''}" id="stUpdApplyBtn">${ust.pending_request ? 'Update requested…' : (ust.update_available ? 'Update now' : 'Pull / rebuild now')}</button>
+            <button type="button" class="sm ${ust.state === 'updated_restart_required' ? 'primary' : ''}" id="stRestartBtn">Restart service</button>
           </div>
         </div>
         <dl class="facts" style="max-width:860px">
@@ -5387,6 +5388,19 @@ async function loadSystemInfo() {
       const m2 = $('#stUpdMsg');
       if (m2) { m2.textContent = (r.update_state || {}).message || 'Update triggered.'; m2.style.color = 'var(--ok)'; }
     } catch (err) { if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; } }
+  };
+  if ($('#stRestartBtn')) $('#stRestartBtn').onclick = async () => {
+    const btn = $('#stRestartBtn'), m = $('#stUpdMsg');
+    if (btn) btn.disabled = true;
+    if (m) { m.textContent = 'Restarting station service…'; m.style.color = ''; }
+    try {
+      const r = await api('POST', '/api/station/restart', {});
+      if (m) { m.textContent = (r.update_state || {}).message || 'Service restart initiated… reloading shortly.'; m.style.color = 'var(--ok)'; }
+      setTimeout(() => location.reload(), 4000);
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; }
+    }
   };
 }
 async function loadDiagnostics() {

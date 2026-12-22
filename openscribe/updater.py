@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 DEFAULT_GITHUB_REPO = "ServantsOfKnowledge/OpenScribe"
 DEFAULT_BRANCH = "main"
+_PROCESS_BOOT_ID = uuid.uuid4().hex[:12]
 
 
 def _run_git(repo_dir: Path, args: list[str], timeout: float = 15.0) -> str | None:
@@ -199,6 +203,7 @@ def current_build_info(
 def load_update_state(data_dir: Path) -> dict:
     p = Path(data_dir) / "update_state.json"
     req_p = Path(data_dir) / "update-request.json"
+    restart_req_p = Path(data_dir) / "restart-request.json"
     res_p = Path(data_dir) / "update-result.json"
     base = {
         "state": "idle",
@@ -209,7 +214,7 @@ def load_update_state(data_dir: Path) -> dict:
         "last_updated": None,
         "update_available": False,
         "message": "",
-        "pending_request": req_p.exists(),
+        "pending_request": req_p.exists() or restart_req_p.exists(),
     }
     if p.exists():
         try:
@@ -218,7 +223,22 @@ def load_update_state(data_dir: Path) -> dict:
                 base.update(loaded)
         except Exception:
             pass
-    base["pending_request"] = req_p.exists()
+    base["pending_request"] = req_p.exists() or restart_req_p.exists()
+    if (
+        base.get("state") in ("updated_restart_required", "restarting")
+        and base.get("process_boot_id")
+        and base.get("process_boot_id") != _PROCESS_BOOT_ID
+        and not base["pending_request"]
+    ):
+        commit = str(base.get("latest_commit") or "").strip()
+        base["state"] = "up_to_date"
+        base["update_available"] = False
+        base["process_boot_id"] = _PROCESS_BOOT_ID
+        base["message"] = f"Service restarted cleanly{f' at {commit}' if commit else ''}."
+        try:
+            save_update_state(data_dir, base)
+        except Exception:
+            pass
     if res_p.exists():
         try:
             res = json.loads(res_p.read_text(encoding="utf-8"))
@@ -443,6 +463,7 @@ def apply_update(
         "last_checked": now,
         "last_updated": now if changed else st.get("last_updated"),
         "update_available": False,
+        "process_boot_id": _PROCESS_BOOT_ID if changed else None,
         "message": (
             f"Updated {prev_commit or 'local'} → {new_build.get('commit')}. Restart process to load new code."
             if changed else f"Already up to date at {new_build.get('commit')}"
@@ -451,7 +472,70 @@ def apply_update(
     save_update_state(data_dir, st)
 
     if changed and restart:
-        restart_cmd = os.environ.get(f"{env_prefix}_RESTART_CMD", "").strip()
+        schedule_service_restart(
+            data_dir,
+            repo_dir=repo_dir,
+            env_prefix=env_prefix,
+            requested_by=requested_by,
+            trigger=trigger,
+            delay_s=1.0,
+        )
+        st = load_update_state(data_dir)
+    return {"ok": True, "changed": changed, "previous_commit": prev_commit, "build": new_build, "update_state": st}
+
+
+def mark_restarting(data_dir: Path, *, requested_by: str = "", trigger: str = "manual") -> dict:
+    """Persist 'restarting' state before syncing or shutting down the process."""
+    st = {
+        **load_update_state(data_dir),
+        "state": "restarting",
+        "restart_requested_at": time.time(),
+        "restart_requested_by": requested_by,
+        "restart_trigger": trigger,
+        "process_boot_id": _PROCESS_BOOT_ID,
+        "message": "Service restart initiated…",
+    }
+    return save_update_state(data_dir, st)
+
+
+def schedule_service_restart(
+    data_dir: Path,
+    *,
+    repo_dir: Path | None = None,
+    env_prefix: str = "OPENSCRIBE",
+    requested_by: str = "",
+    trigger: str = "manual",
+    delay_s: float = 1.0,
+    _exit_fn=None,
+) -> dict:
+    """Schedule a graceful non-blocking service restart after returning HTTP/sync responses."""
+    data_dir = Path(data_dir)
+    repo_dir = Path(repo_dir) if repo_dir else data_dir.parent
+    st = mark_restarting(data_dir, requested_by=requested_by, trigger=trigger)
+    restart_cmd = os.environ.get(f"{env_prefix}_RESTART_CMD", "").strip()
+    disabled = os.environ.get(f"{env_prefix}_DISABLE_SELF_EXIT", "") == "1" or (
+        _exit_fn is None and "pytest" in sys.modules
+    )
+
+    def _do_restart() -> None:
         if restart_cmd:
             subprocess.Popen(restart_cmd, shell=True)
-    return {"ok": True, "changed": changed, "previous_commit": prev_commit, "build": new_build, "update_state": st}
+            return
+        if _exit_fn is not None:
+            _exit_fn()
+            return
+        if disabled:
+            return
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+        except Exception:
+            os._exit(0)
+
+    mode = "command" if restart_cmd else ("test_hook" if _exit_fn is not None else "signal")
+    if delay_s <= 0:
+        _do_restart()
+    else:
+        t = threading.Timer(float(delay_s), _do_restart)
+        t.daemon = True
+        t.start()
+    return {"ok": True, "mode": mode, "delay_s": delay_s, "update_state": st}

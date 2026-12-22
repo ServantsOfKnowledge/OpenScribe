@@ -453,6 +453,18 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             raise WorkflowError(res.get("error") or "Update failed", 500)
         return res
 
+    @app.post("/api/station/restart")
+    def station_service_restart(op: dict = Depends(admin)):
+        from . import updater
+        repo_dir = Path(__file__).resolve().parent.parent
+        return updater.schedule_service_restart(
+            station.root,
+            repo_dir=repo_dir,
+            trigger="manual",
+            requested_by=op.get("username", ""),
+            delay_s=0.8,
+        )
+
     @app.get("/api/station/scribe-check")
     def scribe_check(op: dict = Depends(current_agent)):
         """Operator-safe live readiness, camera diagnosis, and tool status for the inbuilt Scribe Guide."""
