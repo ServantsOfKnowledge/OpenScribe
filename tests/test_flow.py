@@ -2795,6 +2795,63 @@ def test_update_indication_and_portal_target_notice(tmp_path, monkeypatch):
         assert marker in html
 
 
+def test_identifier_rename_across_book_details_metadata_and_filesystem(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), local_books_dir=str(tmp_path / "scribe_books"), scan_mode="book", background_process=False)
+    app = create_app(s)
+    svc = app.state.station
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    made = client.post("/api/items", json={"identifier": "sok.orig.book1", "title": "Original Book"}).json()
+    assert made["identifier"] == "sok.orig.book1"
+    assert client.post("/api/items/sok.orig.book1/shoot").status_code == 200
+    svc._wait_jp2("sok.orig.book1")
+
+    # Seed staged local folder & local outbox copy under old_id to verify filesystem migration on rename
+    (svc.local_books_dir() / "sok.orig.book1").mkdir(parents=True, exist_ok=True)
+    (svc.local_books_dir() / "sok.orig.book1" / "marker.txt").write_text("x", encoding="utf-8")
+    (svc.repub.outbox / "sok.orig.book1").mkdir(parents=True, exist_ok=True)
+    (svc.repub.outbox / "sok.orig.book1" / "marker.txt").write_text("x", encoding="utf-8")
+
+    # 1. Rename via Book/Details PATCH endpoint
+    r1 = client.patch("/api/items/sok.orig.book1", json={"identifier": "sok.details.book2"})
+    assert r1.status_code == 200
+    assert r1.json()["identifier"] == "sok.details.book2"
+    assert client.get("/api/items/sok.orig.book1").status_code == 404
+    assert [b["identifier"] for b in client.get("/api/items").json()] == ["sok.details.book2"]
+    assert not svc.item_dir("sok.orig.book1").exists() and svc.item_dir("sok.details.book2").exists()
+    assert not (svc.local_books_dir() / "sok.orig.book1").exists() and (svc.local_books_dir() / "sok.details.book2" / "marker.txt").exists()
+    assert not (svc.repub.outbox / "sok.orig.book1").exists() and (svc.repub.outbox / "sok.details.book2" / "marker.txt").exists()
+
+    # 2. Rename via Metadata modal confirm endpoint
+    r2 = client.post("/api/items/sok.details.book2/confirm-metadata", json={"fields": {"identifier": "sok.meta.book3"}})
+    assert r2.status_code == 200
+    assert r2.json()["identifier"] == "sok.meta.book3"
+    assert client.get("/api/items/sok.details.book2").status_code == 404
+    assert [b["identifier"] for b in client.get("/api/items").json()] == ["sok.meta.book3"]
+
+    out = client.get("/api/items/sok.meta.book3/output").json()
+    assert out["identifier"] == "sok.meta.book3"
+    assert "<identifier>sok.meta.book3</identifier>" in out["meta_xml"]
+
+    # 3. UI: identifier inputs on New Book, Details, Metadata, and Book header are directly editable & wired to rename helpers
+    html = client.get("/").text
+    for marker in (
+        'async function saveBookIdentifier(',
+        'function openRenameIdentifierModal()',
+        'id="detailSaveIdentBtn"',
+        'id="metaGenIdentBtn"',
+        '<input name="identifier" required minlength="5" maxlength="80"',
+        '<input name="identifier" value="${esc(item.identifier)}" required minlength="5" maxlength="80"',
+        '<input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || \'\')}" value="${esc(item.identifier || \'\')}" minlength="5" maxlength="80"',
+    ):
+        assert marker in html
+
+
 
 
 

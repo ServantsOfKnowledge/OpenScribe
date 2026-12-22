@@ -1475,9 +1475,10 @@ class Station:
                 raise WorkflowError("Cannot rename identifier while packaging is running")
 
     def _apply_rename_identifier_fs(self, old_id: str, new_id: str) -> None:
-        """Drain background jobs and move book directory from old_id to new_id before updating DB."""
+        """Drain background jobs and move book directories from old_id to new_id before updating DB."""
         if new_id == old_id:
             return
+        self._wait_processing(old_id)
         self._wait_jp2(old_id)
         self._wait_ocr(old_id)
         self._wait_meta(old_id)
@@ -1489,8 +1490,28 @@ class Station:
             shutil.rmtree(new_dir / "package", ignore_errors=True)
         else:
             new_dir.mkdir(parents=True, exist_ok=True)
+        old_local = self.local_books_dir() / old_id
+        new_local = self.local_books_dir() / new_id
+        if old_local.exists():
+            if new_local.exists():
+                shutil.rmtree(new_local, ignore_errors=True)
+            new_local.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_local), str(new_local))
+        outbox = getattr(self.repub, "outbox", None)
+        if outbox:
+            old_out = Path(outbox) / old_id
+            new_out = Path(outbox) / new_id
+            if old_out.exists():
+                if new_out.exists():
+                    shutil.rmtree(new_out, ignore_errors=True)
+                new_out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(old_out), str(new_out))
         with self._jobs_lock:
             self._pkg_jobs.pop(old_id, None)
+            self._meta_jobs.pop(old_id, None)
+            for job_map in (self._jobs, self._proc_jobs, self._ocr_jobs, self._page_jobs):
+                for k in [k for k in job_map if k[0] == old_id]:
+                    job_map.pop(k, None)
         presets_path = self._laser_presets_path()
         if presets_path.exists():
             try:
