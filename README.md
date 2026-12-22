@@ -19,8 +19,16 @@ Archival book capture station — developed by [Servants of Knowledge (servantso
 # Install desktop launcher + system tray applet (HTTPS camera status & quick launch):
 python3 -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:8443
 
-# Convert an existing Docker station to a native Python + systemd install (preserves data/, books, Portal & config):
-sudo ./scripts/install-station.sh --to-native
+# Convert an existing Docker station to a native Python + systemd install for desktop user `scribe`:
+sudo ./scripts/install-station.sh --to-native --user scribe
+
+# Install/repair desktop launcher + system tray autostart for a specific user when running as root:
+/opt/OpenScribe/.venv/bin/python -m openscribe install-desktop --user scribe --autostart --url http://127.0.0.1:8001
+/opt/OpenScribe/.venv/bin/python -m openscribe install-desktop --user scribe --tray --autostart --url http://127.0.0.1:8001
+
+# Manage native systemd service (auto-starts on machine boot):
+sudo systemctl status openscribe     # or start / stop / restart
+sudo journalctl -u openscribe -f     # live logs
 
 # Enable host auto-updater watcher (processes Portal & UI "Update now" triggers for Docker or systemd):
 ./scripts/update-station.sh --install-cron
@@ -37,7 +45,7 @@ Manual run:
 pip install -r requirements.txt
 python -m openscribe          # http://127.0.0.1:8000 (or set OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443)
 python -m openscribe update   # check/pull fast-forward updates on native git checkouts
-pytest                        # 102 passing automated tests (after: pip install -r requirements-dev.txt)
+pytest                        # 105 passing automated tests (after: pip install -r requirements-dev.txt)
 ```
 
 ## Docker Bottlenecks & Notes

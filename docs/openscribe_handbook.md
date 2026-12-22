@@ -20,7 +20,7 @@
 | **Publisher & Developed By** | [Servants of Knowledge](https://servantsofknowledge.in) (`servantsofknowledge.in`) |
 | **Architecture & Author** | Omshivaprakash (Lead Architect & Maintainer) |
 | **Source Repositories** | `github.com/ServantsOfKnowledge/OpenScribe` · `github.com/ServantsOfKnowledge/OpenScribe-Portal` |
-| **Automated Verification** | 124 passing automated tests (102 OpenScribe Station + 22 OpenScribe-Portal) |
+| **Automated Verification** | 127 passing automated tests (105 OpenScribe Station + 22 OpenScribe-Portal) |
 | **Target Audience** | Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers, and System Administrators |
 
 ### Intellectual Property & Licensing
@@ -182,7 +182,7 @@ $$\text{FOV}_{\text{long}} = S_{\text{mm}} \times \frac{D_{\text{mm}} - f_{\text
 
 | Component | Module | Architecture & Responsibility |
 | :--- | :--- | :--- |
-| **CLI, App & Launchers** | `openscribe/__main__.py` | HTTP/HTTPS Uvicorn startup, Chromium/WebView `app` window, desktop launcher & tray applet (`install-desktop --tray --autostart`), CLI `update [--check]`, `add-admin` / `reset-password` |
+| **CLI, App & Launchers** | `openscribe/__main__.py` | HTTP/HTTPS Uvicorn startup, Chromium/WebView `app` window, desktop launcher & tray applet (`install-desktop --tray --autostart --user <user>`), CLI `update [--check]`, `add-admin` / `reset-password` |
 | **Station Web & API** | `openscribe/app.py` | FastAPI routes, cookie auth, `X-OpenScribe: 1` CSRF middleware, mobile pairing, mid-book insert/recapture, undo, OCR/PDF & metadata extraction, `/api/station/updates*`, `/guide` & `/handbook` |
 | **Workflow Engine** | `openscribe/service.py` | Book lifecycle state machine, Book/Folio calibration baselines, 0-based book page count (Cover = 0), Prep → Spread 1 Laser Lock (plus saved preset reuse) → single-decode in-memory CV pipeline + 1/4 DCT previews + hardlinks, `/progress` delta polling, `O(1)` append + 10-step undo, background `package_async` & JP2/OCR pools |
 | **Image Processing** | `openscribe/processor.py` | Lossless 1:1 pixel slicing (`crop_image`), grayscale contour & dark-edge border detection, `minAreaRect` skew measurement, affine deskew, optional `page_dewarp` |
@@ -304,9 +304,13 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
 
 - **Convert Existing Docker Station to Native + `systemd` (Ubuntu/Debian)**:
   ```bash
-  sudo ./scripts/install-station.sh --to-native
+  sudo ./scripts/install-station.sh --to-native --user scribe
   ```
-  Preserves your existing `.env`, `./data`, `./scribe_books`, agents, and Portal enrollment, stops Docker Compose safely, fixes host ownership on `./data` & `./scribe_books`, installs `udev` USB power-on rules + `libopenjp2-tools`, configures `gvfs-gphoto2` masking, and launches a native `openscribe.service` (`systemctl status openscribe`).
+  Preserves your existing `.env`, `./data`, `./scribe_books`, agents, and Portal enrollment, stops Docker Compose safely, fixes host ownership on `./data` & `./scribe_books`, installs `udev` USB power-on rules + `libopenjp2-tools`, configures `gvfs-gphoto2` masking, writes desktop & tray autostart entries into the target user's home (even when installed as `root`), and launches a native `openscribe.service` (`sudo systemctl status openscribe` / `restart` / `journalctl -u openscribe -f`). To create launchers separately for another user later, run:
+  ```bash
+  /opt/OpenScribe/.venv/bin/python -m openscribe install-desktop --user scribe --autostart --url http://127.0.0.1:8001
+  /opt/OpenScribe/.venv/bin/python -m openscribe install-desktop --user scribe --tray --autostart --url http://127.0.0.1:8001
+  ```
 
 ### 5.4 Docker Architecture Bottlenecks & Where Each Component Must Run
 | Component | Where It Runs | Real Bottleneck / Constraint & Mitigation |
@@ -453,7 +457,7 @@ Light quality governs tonal accuracy before a single pixel hits the sensor. Poor
    - **Torn-Page & Physical Condition Notes to Scan Log (`T`)**: Press **`T`** (or click **`+ Torn page`**, **`+ Tight gutter`**, **`+ Ink/Stain`**, **`+ Damaged`**, or **`+ Scan note…`**) to flag physical damage without blocking packaging. Notes append directly to the book's **Scan Log** drawer (`status_history`), leaf `qa_notes`, and `scandata.json` (`bookData.conditionNotes` and per-leaf `qaNotes`).
    - **Continuous Page-Number & Missing-Page Guard**: Top/bottom margin OCR continuously observes printed page numbers (`p. N` chips on leaves and tiles), smooths single-leaf OCR noise, alerts immediately on **missing in-between pages**, duplicate numbers, or out-of-order turns, and offers 1-click **Insert spread after Leaf X**.
    - **Mid-Book Capture & 10-Step Undo**: Pressing **`Space`** while viewing an earlier spread opens a confirmation prompt: **Recapture in place**, **Insert new spread after Spread X**, or **Append at end**. Press **`I`** to insert a standalone **Page**, **Spread**, or **Color Card** anywhere.
-   - In **Pages** (or Capture), use **`10%–200%` zoom** / Full View (`F`), Auto-Deskew (`W`), Auto-Crop (`K`), Manual Crop (`X`), **Restore Raw**, single/spread/batch Delete (`Del`), or **`Ctrl/⌘+Z`** (10-step per-book Undo).
+   - In **Pages** (or Capture), use the **embedded hands-free scroll-zoom corner magnifier** (`10%–400%`, stays visible without holding the mouse; click any word to lock 📌 `pin` and scroll to inspect sharp serif text — also embedded directly on **Rig Calibration** previews with live rotation!), Full View (`F`), Auto-Deskew (`W`), Auto-Crop (`K`), Manual Crop (`X`), **Restore Raw**, single/spread/batch Delete (`Del`), or **`Ctrl/⌘+Z`** (10-step per-book Undo).
 
 ![Pages Review Workspace](../openscribe/static/assets/handbook/05-pages-review.png)
 *Figure 7: Pages Review tab displaying Color Card, Cover, Title, Technical, and Index tags, quick-tag pills, manual/auto crop & deskew actions, Resolution & Quality verification (`360 PPI vs 360 target ✓`), and 10-step Undo (`Ctrl/⌘+Z`).*

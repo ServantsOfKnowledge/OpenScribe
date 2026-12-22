@@ -2112,6 +2112,8 @@ def test_usb_camera_serial_auto_rebind_and_reconnect_api(tmp_path, monkeypatch):
 
 
 def test_desktop_autostart_shortcut_creation(tmp_path, monkeypatch):
+    import types
+    import pwd
     from openscribe.__main__ import create_desktop_shortcut
 
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -2119,6 +2121,14 @@ def test_desktop_autostart_shortcut_creation(tmp_path, monkeypatch):
     assert lin.exists()
     autostart_lin = tmp_path / ".config" / "autostart" / lin.name
     assert autostart_lin.exists() and "tray --url" in autostart_lin.read_text()
+
+    # Targeted --user install writes into that user's home directory even when run as another user (e.g. root)
+    scribe_home = tmp_path / "home_scribe"
+    scribe_home.mkdir()
+    monkeypatch.setattr(pwd, "getpwnam", lambda u: types.SimpleNamespace(pw_dir=str(scribe_home), pw_uid=1000, pw_gid=1000))
+    lin_u = create_desktop_shortcut(platform_name="linux", url="http://127.0.0.1:8001", tray=True, autostart=True, user="scribe")
+    assert str(scribe_home) in str(lin_u)
+    assert (scribe_home / ".config" / "autostart" / lin_u.name).exists()
 
     mac = create_desktop_shortcut(platform_name="darwin", url="http://127.0.0.1:8001", autostart=True)
     assert mac.exists()

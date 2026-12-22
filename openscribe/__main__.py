@@ -9,7 +9,8 @@
         --url URL                                 open a running Docker station or Portal URL
         --name TITLE                              launcher name (default: SOK OpenScribe)
         --tray                                    install a SOK OpenScribe Tray launcher
-        --autostart                               also add Linux ~/.config/autostart entry (with --tray)
+        --autostart                               also add Linux ~/.config/autostart or macOS LaunchAgent entry
+        --user USERNAME                           install launcher & autostart into USERNAME's home (e.g. when running as root)
     python -m openscribe add-admin USERNAME       add an admin (asks for name and password)
     python -m openscribe reset-password USERNAME  set a new password and reactivate the agent
 """
@@ -169,6 +170,44 @@ def launch_app_mode(url: str = "", title: str = "SOK OpenScribe") -> None:
     uvicorn.run(app, host=host, port=port, **kwargs)
 
 
+def _resolve_target_user(user: str | None) -> tuple[Path, object | None]:
+    """Resolve target user's home directory and optional pwd entry for chown when run as root."""
+    u = (user or "").strip()
+    if not u:
+        return Path.home(), None
+    try:
+        import pwd
+        pw = pwd.getpwnam(u)
+        return Path(pw.pw_dir), pw
+    except KeyError:
+        sys.exit(f"Unknown user: {u!r}")
+    except ImportError:
+        return Path.home(), None
+
+
+def _chown_tree(path: Path, pw, stop_at: Path | None = None) -> None:
+    if pw is None or not hasattr(os, "chown"):
+        return
+    uid, gid = pw.pw_uid, pw.pw_gid
+    # Chown newly created parent directories down to home without changing home itself
+    cur = path.parent
+    parents: list[Path] = []
+    while cur != cur.parent and cur != stop_at:
+        parents.append(cur)
+        cur = cur.parent
+    for p in reversed(parents):
+        try:
+            os.chown(p, uid, gid)
+        except OSError:
+            pass
+    targets = [path] + (list(path.rglob("*")) if path.is_dir() else [])
+    for item in targets:
+        try:
+            os.chown(item, uid, gid)
+        except OSError:
+            pass
+
+
 def create_desktop_shortcut(
     dest: str | Path | None = None,
     platform_name: str | None = None,
@@ -177,6 +216,7 @@ def create_desktop_shortcut(
     name: str = "",
     tray: bool = False,
     autostart: bool = False,
+    user: str = "",
 ) -> Path:
     """Create a one-click desktop launcher (.app on macOS or .desktop on Linux) for Station, Portal, or Tray."""
     plat = platform_name or sys.platform
@@ -184,6 +224,7 @@ def create_desktop_shortcut(
     icon_src = Path(__file__).resolve().parent / "static" / "assets" / "sok-logo-512.png"
     py = shlex.quote(sys.executable)
     wd = shlex.quote(str(project_root))
+    home_dir, pw_info = _resolve_target_user(user)
 
     app_name = name.strip() or ("SOK OpenScribe Tray" if tray else "SOK OpenScribe")
     if tray:
@@ -195,7 +236,7 @@ def create_desktop_shortcut(
     slug = "".join(c.lower() if c.isalnum() else "-" for c in app_name).strip("-") or "sok-openscribe"
 
     if plat == "darwin":
-        base_dir = Path(dest) if dest else (Path.home() / "Applications")
+        base_dir = Path(dest) if dest else (home_dir / "Applications")
         app_dir = base_dir / f"{app_name}.app"
         macos_dir = app_dir / "Contents" / "MacOS"
         res_dir = app_dir / "Contents" / "Resources"
@@ -221,9 +262,11 @@ def create_desktop_shortcut(
         launcher = macos_dir / "OpenScribe"
         launcher.write_text(f"#!/bin/zsh\ncd {wd}\nexec {py} -m openscribe {subcmd}\n")
         launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        _chown_tree(app_dir, pw_info, stop_at=home_dir)
         if autostart and dest is None:
-            la_dir = Path.home() / "Library" / "LaunchAgents"
+            la_dir = home_dir / "Library" / "LaunchAgents"
             la_dir.mkdir(parents=True, exist_ok=True)
+            la_file = la_dir / f"org.servantsofknowledge.{slug}.plist"
             la_plist = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
@@ -236,10 +279,11 @@ def create_desktop_shortcut(
                 '  <key>RunAtLoad</key><true/>\n'
                 '</dict></plist>\n'
             )
-            (la_dir / f"org.servantsofknowledge.{slug}.plist").write_text(la_plist)
+            la_file.write_text(la_plist)
+            _chown_tree(la_file, pw_info, stop_at=home_dir)
         return app_dir
 
-    base_dir = Path(dest) if dest else (Path.home() / ".local" / "share" / "applications")
+    base_dir = Path(dest) if dest else (home_dir / ".local" / "share" / "applications")
     base_dir.mkdir(parents=True, exist_ok=True)
     desktop = base_dir / f"{slug}.desktop"
     desktop.write_text(
@@ -254,10 +298,13 @@ def create_desktop_shortcut(
         "Categories=Graphics;Utility;\n"
     )
     desktop.chmod(desktop.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    _chown_tree(desktop, pw_info, stop_at=home_dir)
     if autostart and dest is None:
-        auto_dir = Path.home() / ".config" / "autostart"
+        auto_dir = home_dir / ".config" / "autostart"
         auto_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(desktop, auto_dir / desktop.name)
+        auto_file = auto_dir / desktop.name
+        shutil.copy2(desktop, auto_file)
+        _chown_tree(auto_file, pw_info, stop_at=home_dir)
     return desktop
 
 
@@ -319,13 +366,17 @@ def main(argv: list[str]) -> None:
         rest = [a for a in rest if a not in ("--tray", "--autostart")]
         url, rest = _parse_flag(rest, "--url")
         name, rest = _parse_flag(rest, "--name")
+        target_user, rest = _parse_flag(rest, "--user")
         if len(rest) > 1:
             sys.exit(__doc__)
-        path = create_desktop_shortcut(rest[0] if rest else None, url=url, name=name, tray=tray, autostart=autostart)
+        path = create_desktop_shortcut(
+            rest[0] if rest else None, url=url, name=name, tray=tray, autostart=autostart, user=target_user,
+        )
+        home_dir, _ = _resolve_target_user(target_user)
         print(f"Created desktop launcher: {path}")
         if path.suffix == ".desktop":
             if autostart and not rest:
-                print(f"Autostart entry       : {Path.home() / '.config' / 'autostart' / path.name}")
+                print(f"Autostart entry       : {home_dir / '.config' / 'autostart' / path.name}")
             cmd_hint = f"tray --url {url}" if (tray and url) else ("tray" if tray else (f"app --url {url}" if url else "app"))
             print(f"Run from terminal     : python3 -m openscribe {cmd_hint}")
             launcher_label = name.strip() or ("SOK OpenScribe Tray" if tray else "SOK OpenScribe")
