@@ -2111,6 +2111,21 @@ def test_usb_camera_serial_auto_rebind_and_reconnect_api(tmp_path, monkeypatch):
     assert all(c["ok"] for c in body["cameras"] if c["role"] in ("left", "right"))
 
 
+def test_desktop_autostart_shortcut_creation(tmp_path, monkeypatch):
+    from openscribe.__main__ import create_desktop_shortcut
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    lin = create_desktop_shortcut(platform_name="linux", url="http://127.0.0.1:8001", tray=True, autostart=True)
+    assert lin.exists()
+    autostart_lin = tmp_path / ".config" / "autostart" / lin.name
+    assert autostart_lin.exists() and "tray --url" in autostart_lin.read_text()
+
+    mac = create_desktop_shortcut(platform_name="darwin", url="http://127.0.0.1:8001", autostart=True)
+    assert mac.exists()
+    plist = tmp_path / "Library" / "LaunchAgents" / "org.servantsofknowledge.sok-openscribe.plist"
+    assert plist.exists() and "<key>RunAtLoad</key><true/>" in plist.read_text()
+
+
 
 
 

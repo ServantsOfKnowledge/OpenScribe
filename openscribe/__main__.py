@@ -221,6 +221,22 @@ def create_desktop_shortcut(
         launcher = macos_dir / "OpenScribe"
         launcher.write_text(f"#!/bin/zsh\ncd {wd}\nexec {py} -m openscribe {subcmd}\n")
         launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if autostart and dest is None:
+            la_dir = Path.home() / "Library" / "LaunchAgents"
+            la_dir.mkdir(parents=True, exist_ok=True)
+            la_plist = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0"><dict>\n'
+                f'  <key>Label</key><string>org.servantsofknowledge.{slug}</string>\n'
+                '  <key>ProgramArguments</key><array>\n'
+                f'    <string>{launcher}</string>\n'
+                '  </array>\n'
+                '  <key>RunAtLoad</key><true/>\n'
+                '</dict></plist>\n'
+            )
+            (la_dir / f"org.servantsofknowledge.{slug}.plist").write_text(la_plist)
         return app_dir
 
     base_dir = Path(dest) if dest else (Path.home() / ".local" / "share" / "applications")

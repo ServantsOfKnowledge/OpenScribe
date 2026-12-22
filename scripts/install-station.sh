@@ -26,7 +26,7 @@ SKIP_APT=0
 SKIP_DOCKER_INSTALL=0
 NO_START=0
 CONVERT_FROM_DOCKER=0
-INSTALL_SYSTEMD=0
+INSTALL_SYSTEMD="auto" # auto | 1 | 0
 
 usage() {
   cat <<'EOF'
@@ -38,7 +38,8 @@ Options:
   --no-hosts                   Do not modify /etc/hosts
   --mode <auto|docker|native>  Deployment mode (default: auto; prefers Docker on Linux, warns on macOS USB DSLRs)
   --to-native                  Convert an existing Docker station to a native Python + systemd install (keeps all data)
-  --systemd                    Install & enable /etc/systemd/system/openscribe.service in native mode on Linux
+  --systemd                    Install & enable /etc/systemd/system/openscribe.service in native mode on Linux (default in native mode)
+  --no-systemd                 Run native mode in the foreground instead of installing a systemd boot service
   --portal <url>               Central OpenScribe-Portal URL (optional auto-enroll on first run)
   --code <enroll-code>         One-time enrollment code from Portal (requires --portal)
   --port <port>                HTTP station UI port (default: 8001)
@@ -62,6 +63,7 @@ while [[ $# -gt 0 ]]; do
     --mode) MODE="${2:-auto}"; shift 2 ;;
     --to-native|--convert-to-native) MODE="native"; CONVERT_FROM_DOCKER=1; INSTALL_SYSTEMD=1; shift ;;
     --systemd) INSTALL_SYSTEMD=1; shift ;;
+    --no-systemd) INSTALL_SYSTEMD=0; shift ;;
     --portal) PORTAL_URL="${2:-}"; shift 2 ;;
     --code) ENROLL_CODE="${2:-}"; shift 2 ;;
     --port) PORT="${2:-8001}"; shift 2 ;;
@@ -355,6 +357,14 @@ EOF
 if [[ "${MODE}" == "native" ]]; then
   TARGET_USER="${SUDO_USER:-$(id -un)}"
   TARGET_GROUP="$(id -gn "${TARGET_USER}" 2>/dev/null || id -gn)"
+  TARGET_HOME="$(python3 -c "import pwd,sys; print(pwd.getpwnam(sys.argv[1]).pw_dir)" "${TARGET_USER}" 2>/dev/null || echo "${HOME}")"
+  if [[ "${INSTALL_SYSTEMD}" == "auto" ]]; then
+    if [[ "${OS}" == "Linux" ]] && command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+      INSTALL_SYSTEMD=1
+    else
+      INSTALL_SYSTEMD=0
+    fi
+  fi
   DATA_ABS="${DATA_DIR}"
   [[ "${DATA_ABS}" = /* ]] || DATA_ABS="${REPO_DIR}/${DATA_ABS#./}"
   BOOKS_ABS="${BOOKS_DIR}"
@@ -388,11 +398,13 @@ if [[ "${MODE}" == "native" ]]; then
     sudo chown -R "${TARGET_USER}:${TARGET_GROUP}" "${DATA_ABS}" "${BOOKS_ABS}" "${VENV_DIR}" 2>/dev/null || true
   fi
 
-  echo "Installing SOK OpenScribe desktop launcher..."
+  echo "Installing SOK OpenScribe desktop & login autostart launchers (user=${TARGET_USER})..."
   if [[ "$(id -u)" -eq 0 ]] && [[ "${TARGET_USER}" != "root" ]]; then
-    sudo -u "${TARGET_USER}" "${VENV_DIR}/bin/python" -m openscribe install-desktop --url "http://${STATION_NAME}:${PORT}" || true
+    sudo -u "${TARGET_USER}" env HOME="${TARGET_HOME}" "${VENV_DIR}/bin/python" -m openscribe install-desktop --autostart --url "http://${STATION_NAME}:${PORT}" || true
+    sudo -u "${TARGET_USER}" env HOME="${TARGET_HOME}" "${VENV_DIR}/bin/python" -m openscribe install-desktop --tray --autostart --url "http://127.0.0.1:${PORT}" || true
   else
-    "${VENV_DIR}/bin/python" -m openscribe install-desktop --url "http://${STATION_NAME}:${PORT}" || true
+    "${VENV_DIR}/bin/python" -m openscribe install-desktop --autostart --url "http://${STATION_NAME}:${PORT}" || true
+    "${VENV_DIR}/bin/python" -m openscribe install-desktop --tray --autostart --url "http://127.0.0.1:${PORT}" || true
   fi
 
   if [[ "${OS}" == "Linux" ]] && [[ "${INSTALL_SYSTEMD}" -eq 1 ]] && command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
