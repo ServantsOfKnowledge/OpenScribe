@@ -2618,6 +2618,76 @@ def test_scan_duration_tracking_and_ui(tmp_path):
         assert marker in html
 
 
+def test_missed_pages_highlighting_and_zero_retake_crop_shift(tmp_path, monkeypatch):
+    import io
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Shot
+    client = signed_in_client(tmp_path, auto_crop_on_capture=True, auto_deskew_on_capture=False, background_process=False)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.shift.missed", "title": "Shift & Missed"})
+    base = "/api/items/sok.shift.missed"
+
+    def make_page(px0, py0, px1, py1, role="left"):
+        im = Image.new("RGB", (600, 900), (22, 22, 22))
+        d = ImageDraw.Draw(im)
+        d.rectangle([px0, py0, px1, py1], fill=(242, 238, 228))
+        raw = im.transpose(Image.Transpose.ROTATE_270 if role == "left" else Image.Transpose.ROTATE_90)
+        buf = io.BytesIO()
+        raw.save(buf, "JPEG", quality=95)
+        return buf.getvalue()
+
+    queues = {
+        "left": [make_page(90, 90, 510, 810, "left"), make_page(90, 90, 510, 810, "left"), make_page(114, 117, 534, 837, "left")],
+        "right": [make_page(90, 90, 510, 810, "right"), make_page(90, 90, 510, 810, "right"), make_page(114, 117, 534, 837, "right")],
+    }
+    for role in ("left", "right"):
+        cam = svc.rig.cameras[role]
+        monkeypatch.setattr(cam, "capture", lambda scene=None, r=role: Shot(r, queues[r].pop(0), 0.01, f"{r}.jpg"))
+
+    # Shoot Spread 0 (Color Card + Cover), Spread 1 (centered page [90, 90, 510, 810])
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 0, 1
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 2, 3
+
+    # Lock equal laser box [0.15, 0.10, 0.85, 0.90] (width=420, height=720)
+    lk = client.post(f"{base}/laser-crop", json={
+        "boxes": {"left": [0.15, 0.10, 0.85, 0.90], "right": [0.15, 0.10, 0.85, 0.90]},
+        "locked": True, "equalize": True, "apply": True,
+    })
+    assert lk.status_code == 200
+
+    # Spread 2 shifts slightly right & down (+24px,+27px -> [114, 117, 534, 837]): locked window tracks shift while keeping exact 420x720 size!
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 4, 5
+    after_s2 = client.get(base).json()
+    l4 = after_s2["leaves"][4]
+    assert l4["width"] == 420 and l4["height"] == 720
+    # Verify outer edges of shifted crop stay bright paper (not dark border from rigid unshifted box)
+    cap4 = Image.open(io.BytesIO(client.get(f"{base}/leaves/4/image").content))
+    assert cap4.getpixel((cap4.width - 8, cap4.height // 2))[0] > 180
+    assert cap4.getpixel((8, cap4.height // 2))[0] > 180
+
+    # Manual re-crop via action="crop" + suggest-crop operates against untouched raw/originals (no retake required!)
+    sug = client.get(f"{base}/leaves/4/suggest-crop").json()
+    assert sug["using_raw"] is True
+    # Expand crop wider around full raw frame (460x760 -> [80/600, 80/900, 540/600, 840/900])
+    rc = client.post(f"{base}/leaves/4/process", json={"action": "crop", "crop_box": [80/600, 80/900, 540/600, 840/900]})
+    assert rc.status_code == 200 and rc.json()["changed"] is True
+    l4_recrop = rc.json()["item"]["leaves"][4]
+    assert l4_recrop["width"] == 460 and l4_recrop["height"] == 760
+
+    # Missed / mismatched page numbers surface in item_progress pagination_check & UI Missed pages filter
+    client.patch(f"{base}/leaves/2", json={"printed_page": 10})
+    client.patch(f"{base}/leaves/3", json={"printed_page": 13})  # missing p. 11-12
+    prog = client.get(f"{base}/progress").json()
+    assert prog["pagination_check"]["status"] == "gap"
+    assert prog["pagination_check"]["gaps"][0]["after_leaf"] == 2
+    assert prog["pagination_check"]["gaps"][0]["before_leaf"] == 3
+
+    html = client.get("/").text
+    for marker in ('leafPaginationIssues(', "pageFilter === 'missed'", 'Missed pages', 'cropShowsRawFor', 'Apply to book &amp; Lock'):
+        assert marker in html
+
+
+
 
     # Metadata field grouping: Identifier stays at top; Title/Creator/Publisher/Date/Language/ISBN together before Volume/Collection set
     new_form = html.split('<form class="grid" id="new">', 1)[1].split('</form>', 1)[0]
@@ -3010,6 +3080,76 @@ def test_scan_duration_tracking_and_ui(tmp_path):
         assert marker in html
 
 
+def test_missed_pages_highlighting_and_zero_retake_crop_shift(tmp_path, monkeypatch):
+    import io
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Shot
+    client = signed_in_client(tmp_path, auto_crop_on_capture=True, auto_deskew_on_capture=False, background_process=False)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.shift.missed", "title": "Shift & Missed"})
+    base = "/api/items/sok.shift.missed"
+
+    def make_page(px0, py0, px1, py1, role="left"):
+        im = Image.new("RGB", (600, 900), (22, 22, 22))
+        d = ImageDraw.Draw(im)
+        d.rectangle([px0, py0, px1, py1], fill=(242, 238, 228))
+        raw = im.transpose(Image.Transpose.ROTATE_270 if role == "left" else Image.Transpose.ROTATE_90)
+        buf = io.BytesIO()
+        raw.save(buf, "JPEG", quality=95)
+        return buf.getvalue()
+
+    queues = {
+        "left": [make_page(90, 90, 510, 810, "left"), make_page(90, 90, 510, 810, "left"), make_page(114, 117, 534, 837, "left")],
+        "right": [make_page(90, 90, 510, 810, "right"), make_page(90, 90, 510, 810, "right"), make_page(114, 117, 534, 837, "right")],
+    }
+    for role in ("left", "right"):
+        cam = svc.rig.cameras[role]
+        monkeypatch.setattr(cam, "capture", lambda scene=None, r=role: Shot(r, queues[r].pop(0), 0.01, f"{r}.jpg"))
+
+    # Shoot Spread 0 (Color Card + Cover), Spread 1 (centered page [90, 90, 510, 810])
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 0, 1
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 2, 3
+
+    # Lock equal laser box [0.15, 0.10, 0.85, 0.90] (width=420, height=720)
+    lk = client.post(f"{base}/laser-crop", json={
+        "boxes": {"left": [0.15, 0.10, 0.85, 0.90], "right": [0.15, 0.10, 0.85, 0.90]},
+        "locked": True, "equalize": True, "apply": True,
+    })
+    assert lk.status_code == 200
+
+    # Spread 2 shifts slightly right & down (+24px,+27px -> [114, 117, 534, 837]): locked window tracks shift while keeping exact 420x720 size!
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 4, 5
+    after_s2 = client.get(base).json()
+    l4 = after_s2["leaves"][4]
+    assert l4["width"] == 420 and l4["height"] == 720
+    # Verify outer edges of shifted crop stay bright paper (not dark border from rigid unshifted box)
+    cap4 = Image.open(io.BytesIO(client.get(f"{base}/leaves/4/image").content))
+    assert cap4.getpixel((cap4.width - 8, cap4.height // 2))[0] > 180
+    assert cap4.getpixel((8, cap4.height // 2))[0] > 180
+
+    # Manual re-crop via action="crop" + suggest-crop operates against untouched raw/originals (no retake required!)
+    sug = client.get(f"{base}/leaves/4/suggest-crop").json()
+    assert sug["using_raw"] is True
+    # Expand crop wider around full raw frame (460x760 -> [80/600, 80/900, 540/600, 840/900])
+    rc = client.post(f"{base}/leaves/4/process", json={"action": "crop", "crop_box": [80/600, 80/900, 540/600, 840/900]})
+    assert rc.status_code == 200 and rc.json()["changed"] is True
+    l4_recrop = rc.json()["item"]["leaves"][4]
+    assert l4_recrop["width"] == 460 and l4_recrop["height"] == 760
+
+    # Missed / mismatched page numbers surface in item_progress pagination_check & UI Missed pages filter
+    client.patch(f"{base}/leaves/2", json={"printed_page": 10})
+    client.patch(f"{base}/leaves/3", json={"printed_page": 13})  # missing p. 11-12
+    prog = client.get(f"{base}/progress").json()
+    assert prog["pagination_check"]["status"] == "gap"
+    assert prog["pagination_check"]["gaps"][0]["after_leaf"] == 2
+    assert prog["pagination_check"]["gaps"][0]["before_leaf"] == 3
+
+    html = client.get("/").text
+    for marker in ('leafPaginationIssues(', "pageFilter === 'missed'", 'Missed pages', 'cropShowsRawFor', 'Apply to book &amp; Lock'):
+        assert marker in html
+
+
+
 
 
 def test_release_version_and_fullscreen_brand_ui(tmp_path):
@@ -3188,6 +3328,76 @@ def test_scan_duration_tracking_and_ui(tmp_path):
     html = client.get("/").text
     for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
         assert marker in html
+
+
+def test_missed_pages_highlighting_and_zero_retake_crop_shift(tmp_path, monkeypatch):
+    import io
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Shot
+    client = signed_in_client(tmp_path, auto_crop_on_capture=True, auto_deskew_on_capture=False, background_process=False)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.shift.missed", "title": "Shift & Missed"})
+    base = "/api/items/sok.shift.missed"
+
+    def make_page(px0, py0, px1, py1, role="left"):
+        im = Image.new("RGB", (600, 900), (22, 22, 22))
+        d = ImageDraw.Draw(im)
+        d.rectangle([px0, py0, px1, py1], fill=(242, 238, 228))
+        raw = im.transpose(Image.Transpose.ROTATE_270 if role == "left" else Image.Transpose.ROTATE_90)
+        buf = io.BytesIO()
+        raw.save(buf, "JPEG", quality=95)
+        return buf.getvalue()
+
+    queues = {
+        "left": [make_page(90, 90, 510, 810, "left"), make_page(90, 90, 510, 810, "left"), make_page(114, 117, 534, 837, "left")],
+        "right": [make_page(90, 90, 510, 810, "right"), make_page(90, 90, 510, 810, "right"), make_page(114, 117, 534, 837, "right")],
+    }
+    for role in ("left", "right"):
+        cam = svc.rig.cameras[role]
+        monkeypatch.setattr(cam, "capture", lambda scene=None, r=role: Shot(r, queues[r].pop(0), 0.01, f"{r}.jpg"))
+
+    # Shoot Spread 0 (Color Card + Cover), Spread 1 (centered page [90, 90, 510, 810])
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 0, 1
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 2, 3
+
+    # Lock equal laser box [0.15, 0.10, 0.85, 0.90] (width=420, height=720)
+    lk = client.post(f"{base}/laser-crop", json={
+        "boxes": {"left": [0.15, 0.10, 0.85, 0.90], "right": [0.15, 0.10, 0.85, 0.90]},
+        "locked": True, "equalize": True, "apply": True,
+    })
+    assert lk.status_code == 200
+
+    # Spread 2 shifts slightly right & down (+24px,+27px -> [114, 117, 534, 837]): locked window tracks shift while keeping exact 420x720 size!
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 4, 5
+    after_s2 = client.get(base).json()
+    l4 = after_s2["leaves"][4]
+    assert l4["width"] == 420 and l4["height"] == 720
+    # Verify outer edges of shifted crop stay bright paper (not dark border from rigid unshifted box)
+    cap4 = Image.open(io.BytesIO(client.get(f"{base}/leaves/4/image").content))
+    assert cap4.getpixel((cap4.width - 8, cap4.height // 2))[0] > 180
+    assert cap4.getpixel((8, cap4.height // 2))[0] > 180
+
+    # Manual re-crop via action="crop" + suggest-crop operates against untouched raw/originals (no retake required!)
+    sug = client.get(f"{base}/leaves/4/suggest-crop").json()
+    assert sug["using_raw"] is True
+    # Expand crop wider around full raw frame (460x760 -> [80/600, 80/900, 540/600, 840/900])
+    rc = client.post(f"{base}/leaves/4/process", json={"action": "crop", "crop_box": [80/600, 80/900, 540/600, 840/900]})
+    assert rc.status_code == 200 and rc.json()["changed"] is True
+    l4_recrop = rc.json()["item"]["leaves"][4]
+    assert l4_recrop["width"] == 460 and l4_recrop["height"] == 760
+
+    # Missed / mismatched page numbers surface in item_progress pagination_check & UI Missed pages filter
+    client.patch(f"{base}/leaves/2", json={"printed_page": 10})
+    client.patch(f"{base}/leaves/3", json={"printed_page": 13})  # missing p. 11-12
+    prog = client.get(f"{base}/progress").json()
+    assert prog["pagination_check"]["status"] == "gap"
+    assert prog["pagination_check"]["gaps"][0]["after_leaf"] == 2
+    assert prog["pagination_check"]["gaps"][0]["before_leaf"] == 3
+
+    html = client.get("/").text
+    for marker in ('leafPaginationIssues(', "pageFilter === 'missed'", 'Missed pages', 'cropShowsRawFor', 'Apply to book &amp; Lock'):
+        assert marker in html
+
 
 
 
@@ -3383,6 +3593,76 @@ def test_scan_duration_tracking_and_ui(tmp_path):
     html = client.get("/").text
     for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
         assert marker in html
+
+
+def test_missed_pages_highlighting_and_zero_retake_crop_shift(tmp_path, monkeypatch):
+    import io
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Shot
+    client = signed_in_client(tmp_path, auto_crop_on_capture=True, auto_deskew_on_capture=False, background_process=False)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.shift.missed", "title": "Shift & Missed"})
+    base = "/api/items/sok.shift.missed"
+
+    def make_page(px0, py0, px1, py1, role="left"):
+        im = Image.new("RGB", (600, 900), (22, 22, 22))
+        d = ImageDraw.Draw(im)
+        d.rectangle([px0, py0, px1, py1], fill=(242, 238, 228))
+        raw = im.transpose(Image.Transpose.ROTATE_270 if role == "left" else Image.Transpose.ROTATE_90)
+        buf = io.BytesIO()
+        raw.save(buf, "JPEG", quality=95)
+        return buf.getvalue()
+
+    queues = {
+        "left": [make_page(90, 90, 510, 810, "left"), make_page(90, 90, 510, 810, "left"), make_page(114, 117, 534, 837, "left")],
+        "right": [make_page(90, 90, 510, 810, "right"), make_page(90, 90, 510, 810, "right"), make_page(114, 117, 534, 837, "right")],
+    }
+    for role in ("left", "right"):
+        cam = svc.rig.cameras[role]
+        monkeypatch.setattr(cam, "capture", lambda scene=None, r=role: Shot(r, queues[r].pop(0), 0.01, f"{r}.jpg"))
+
+    # Shoot Spread 0 (Color Card + Cover), Spread 1 (centered page [90, 90, 510, 810])
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 0, 1
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 2, 3
+
+    # Lock equal laser box [0.15, 0.10, 0.85, 0.90] (width=420, height=720)
+    lk = client.post(f"{base}/laser-crop", json={
+        "boxes": {"left": [0.15, 0.10, 0.85, 0.90], "right": [0.15, 0.10, 0.85, 0.90]},
+        "locked": True, "equalize": True, "apply": True,
+    })
+    assert lk.status_code == 200
+
+    # Spread 2 shifts slightly right & down (+24px,+27px -> [114, 117, 534, 837]): locked window tracks shift while keeping exact 420x720 size!
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 4, 5
+    after_s2 = client.get(base).json()
+    l4 = after_s2["leaves"][4]
+    assert l4["width"] == 420 and l4["height"] == 720
+    # Verify outer edges of shifted crop stay bright paper (not dark border from rigid unshifted box)
+    cap4 = Image.open(io.BytesIO(client.get(f"{base}/leaves/4/image").content))
+    assert cap4.getpixel((cap4.width - 8, cap4.height // 2))[0] > 180
+    assert cap4.getpixel((8, cap4.height // 2))[0] > 180
+
+    # Manual re-crop via action="crop" + suggest-crop operates against untouched raw/originals (no retake required!)
+    sug = client.get(f"{base}/leaves/4/suggest-crop").json()
+    assert sug["using_raw"] is True
+    # Expand crop wider around full raw frame (460x760 -> [80/600, 80/900, 540/600, 840/900])
+    rc = client.post(f"{base}/leaves/4/process", json={"action": "crop", "crop_box": [80/600, 80/900, 540/600, 840/900]})
+    assert rc.status_code == 200 and rc.json()["changed"] is True
+    l4_recrop = rc.json()["item"]["leaves"][4]
+    assert l4_recrop["width"] == 460 and l4_recrop["height"] == 760
+
+    # Missed / mismatched page numbers surface in item_progress pagination_check & UI Missed pages filter
+    client.patch(f"{base}/leaves/2", json={"printed_page": 10})
+    client.patch(f"{base}/leaves/3", json={"printed_page": 13})  # missing p. 11-12
+    prog = client.get(f"{base}/progress").json()
+    assert prog["pagination_check"]["status"] == "gap"
+    assert prog["pagination_check"]["gaps"][0]["after_leaf"] == 2
+    assert prog["pagination_check"]["gaps"][0]["before_leaf"] == 3
+
+    html = client.get("/").text
+    for marker in ('leafPaginationIssues(', "pageFilter === 'missed'", 'Missed pages', 'cropShowsRawFor', 'Apply to book &amp; Lock'):
+        assert marker in html
+
 
 
 
@@ -3591,6 +3871,76 @@ def test_scan_duration_tracking_and_ui(tmp_path):
     html = client.get("/").text
     for marker in ('>Scan time</th>', '<h3>Capture timing</h3>', 'fmtScanDur(', 'scanTimeTitle('):
         assert marker in html
+
+
+def test_missed_pages_highlighting_and_zero_retake_crop_shift(tmp_path, monkeypatch):
+    import io
+    from PIL import Image, ImageDraw
+    from openscribe.cameras.base import Shot
+    client = signed_in_client(tmp_path, auto_crop_on_capture=True, auto_deskew_on_capture=False, background_process=False)
+    svc = client.app.state.station
+    client.post("/api/items", json={"identifier": "sok.shift.missed", "title": "Shift & Missed"})
+    base = "/api/items/sok.shift.missed"
+
+    def make_page(px0, py0, px1, py1, role="left"):
+        im = Image.new("RGB", (600, 900), (22, 22, 22))
+        d = ImageDraw.Draw(im)
+        d.rectangle([px0, py0, px1, py1], fill=(242, 238, 228))
+        raw = im.transpose(Image.Transpose.ROTATE_270 if role == "left" else Image.Transpose.ROTATE_90)
+        buf = io.BytesIO()
+        raw.save(buf, "JPEG", quality=95)
+        return buf.getvalue()
+
+    queues = {
+        "left": [make_page(90, 90, 510, 810, "left"), make_page(90, 90, 510, 810, "left"), make_page(114, 117, 534, 837, "left")],
+        "right": [make_page(90, 90, 510, 810, "right"), make_page(90, 90, 510, 810, "right"), make_page(114, 117, 534, 837, "right")],
+    }
+    for role in ("left", "right"):
+        cam = svc.rig.cameras[role]
+        monkeypatch.setattr(cam, "capture", lambda scene=None, r=role: Shot(r, queues[r].pop(0), 0.01, f"{r}.jpg"))
+
+    # Shoot Spread 0 (Color Card + Cover), Spread 1 (centered page [90, 90, 510, 810])
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 0, 1
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 2, 3
+
+    # Lock equal laser box [0.15, 0.10, 0.85, 0.90] (width=420, height=720)
+    lk = client.post(f"{base}/laser-crop", json={
+        "boxes": {"left": [0.15, 0.10, 0.85, 0.90], "right": [0.15, 0.10, 0.85, 0.90]},
+        "locked": True, "equalize": True, "apply": True,
+    })
+    assert lk.status_code == 200
+
+    # Spread 2 shifts slightly right & down (+24px,+27px -> [114, 117, 534, 837]): locked window tracks shift while keeping exact 420x720 size!
+    assert client.post(f"{base}/shoot").status_code == 200  # leaves 4, 5
+    after_s2 = client.get(base).json()
+    l4 = after_s2["leaves"][4]
+    assert l4["width"] == 420 and l4["height"] == 720
+    # Verify outer edges of shifted crop stay bright paper (not dark border from rigid unshifted box)
+    cap4 = Image.open(io.BytesIO(client.get(f"{base}/leaves/4/image").content))
+    assert cap4.getpixel((cap4.width - 8, cap4.height // 2))[0] > 180
+    assert cap4.getpixel((8, cap4.height // 2))[0] > 180
+
+    # Manual re-crop via action="crop" + suggest-crop operates against untouched raw/originals (no retake required!)
+    sug = client.get(f"{base}/leaves/4/suggest-crop").json()
+    assert sug["using_raw"] is True
+    # Expand crop wider around full raw frame (460x760 -> [80/600, 80/900, 540/600, 840/900])
+    rc = client.post(f"{base}/leaves/4/process", json={"action": "crop", "crop_box": [80/600, 80/900, 540/600, 840/900]})
+    assert rc.status_code == 200 and rc.json()["changed"] is True
+    l4_recrop = rc.json()["item"]["leaves"][4]
+    assert l4_recrop["width"] == 460 and l4_recrop["height"] == 760
+
+    # Missed / mismatched page numbers surface in item_progress pagination_check & UI Missed pages filter
+    client.patch(f"{base}/leaves/2", json={"printed_page": 10})
+    client.patch(f"{base}/leaves/3", json={"printed_page": 13})  # missing p. 11-12
+    prog = client.get(f"{base}/progress").json()
+    assert prog["pagination_check"]["status"] == "gap"
+    assert prog["pagination_check"]["gaps"][0]["after_leaf"] == 2
+    assert prog["pagination_check"]["gaps"][0]["before_leaf"] == 3
+
+    html = client.get("/").text
+    for marker in ('leafPaginationIssues(', "pageFilter === 'missed'", 'Missed pages', 'cropShowsRawFor', 'Apply to book &amp; Lock'):
+        assert marker in html
+
 
 
 

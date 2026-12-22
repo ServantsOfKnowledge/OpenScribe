@@ -733,6 +733,13 @@ class Station:
                         round(box[2] / before_w, 4), round(box[3] / before_h, 4),
                     ]
             if box is not None:
+                if from_locked:
+                    box = self._shift_fixed_box_for_movement(work, box)
+                    if before_w > 0 and before_h > 0:
+                        detected_norm = [
+                            round(box[0] / before_w, 4), round(box[1] / before_h, 4),
+                            round(box[2] / before_w, 4), round(box[3] / before_h, 4),
+                        ]
                 cropped = processor.crop_image(work, box)
                 if cropped.shape[:2] != work.shape[:2]:
                     work = cropped
@@ -2122,6 +2129,7 @@ class Station:
                 "total": len(leaves),
                 "background": bool(self.s.background_process),
             },
+            "pagination_check": analyze_page_sequence(leaves, item.get("page_progression") or "lr"),
             "metadata_extracting": meta_extracting,
             "package_job": pkg_job,
             "leaves": compact_leaves,
@@ -2749,7 +2757,7 @@ class Station:
             raise WorkflowError("rotate_type must be vertical, horizontal, or overall", 422)
 
         cv2 = processor.cv2
-        use_raw_source = from_raw or action in ("auto_crop", "auto_all", "auto_crop_laser")
+        use_raw_source = from_raw or action in ("crop", "auto_crop", "auto_all", "auto_crop_laser")
         work_src = (orig if orig.exists() else src) if use_raw_source else src
         img = cv2.imread(str(work_src))
         if img is None and work_src != src:
@@ -3507,15 +3515,72 @@ class Station:
             return None
         return [minx, miny, maxx, maxy]
 
+    def _shift_fixed_box_for_movement(self, work, box: list[int]) -> list[int]:
+        """Nudge locked (bw x bh) crop window up to +/-8% via fast 1D edge profiles without calling _detect_crop."""
+        import numpy as np
+        cv2 = processor.cv2
+        h, w = work.shape[:2]
+        x0, y0, x1, y1 = [int(v) for v in box]
+        bw, bh = max(1, x1 - x0), max(1, y1 - y0)
+        if w <= 32 or h <= 32 or (bw >= w - 4 and bh >= h - 4):
+            return box
+        step = max(1, min(12, min(w, h) // 120))
+        small = cv2.cvtColor(work[::step, ::step], cv2.COLOR_BGR2GRAY)
+        sh, sw = small.shape[:2]
+        sx0, sy0 = x0 // step, y0 // step
+        sx1, sy1 = max(sx0 + 1, x1 // step), max(sy0 + 1, y1 // step)
+        sbw, sbh = sx1 - sx0, sy1 - sy0
+        if sbw < 8 or sbh < 8:
+            return box
+        vy0, vy1 = sy0 + sbh // 6, sy1 - sbh // 6
+        vx0, vx1 = sx0 + sbw // 6, sx1 - sbw // 6
+        if vy1 <= vy0 or vx1 <= vx0:
+            return box
+        interior = small[vy0:vy1, vx0:vx1]
+        if interior.size == 0:
+            return box
+        page_luma = float(np.percentile(interior, 60))
+        bg_thresh = page_luma - 35.0
+        if bg_thresh < 40.0:
+            return box
+        col_prof = np.percentile(small[vy0:vy1, :], 70, axis=0)
+        row_prof = np.percentile(small[:, vx0:vx1], 70, axis=1)
+        pad_x = max(2, int(round(0.08 * sw)))
+        pad_y = max(2, int(round(0.08 * sh)))
+        wx0, wx1 = max(0, sx0 - pad_x), min(sw, sx1 + pad_x)
+        wy0, wy1 = max(0, sy0 - pad_y), min(sh, sy1 + pad_y)
+        bx_rel = np.where(col_prof[wx0:wx1] >= bg_thresh)[0]
+        by_rel = np.where(row_prof[wy0:wy1] >= bg_thresh)[0]
+        if bx_rel.size < 4 or by_rel.size < 4:
+            return box
+        dx0, dx1 = wx0 + int(bx_rel[0]), wx0 + int(bx_rel[-1]) + 1
+        dy0, dy1 = wy0 + int(by_rel[0]), wy0 + int(by_rel[-1]) + 1
+        dw, dh = max(1, dx1 - dx0), max(1, dy1 - dy0)
+        if not (0.75 * sbw <= dw <= 1.25 * sbw and 0.75 * sbh <= dh <= 1.25 * sbh):
+            return box
+        shift_x = ((dx0 + dx1) * 0.5 - (sx0 + sx1) * 0.5) * step
+        shift_y = ((dy0 + dy1) * 0.5 - (sy0 + sy1) * 0.5) * step
+        if (abs(shift_x) <= 0.008 * w and abs(shift_y) <= 0.008 * h) or abs(shift_x) > 0.08 * w or abs(shift_y) > 0.08 * h:
+            return box
+        nx0 = max(0, min(w - bw, x0 + round(shift_x)))
+        ny0 = max(0, min(h - bh, y0 + round(shift_y)))
+        return [nx0, ny0, nx0 + bw, ny0 + bh]
+
     def suggest_crop(self, identifier: str, leaf_number: int) -> dict:
         """Return normalized [x0, y0, x1, y1] page crop box trimming unwanted borders."""
         item = self._item(identifier)
         leaf = self.store.get_leaf(item["id"], leaf_number)
-        src = self._capture_path(identifier, leaf_number)
+        orig = self.item_dir(identifier) / "originals" / f"{leaf_number:04d}.jpg"
+        cap = self._capture_path(identifier, leaf_number)
+        using_raw = orig.exists()
+        src = orig if using_raw else cap
         if not leaf or not src.exists():
             raise WorkflowError("No image for that leaf", 404)
         cv2 = processor.cv2
         img = cv2.imread(str(src))
+        if img is None and using_raw and cap.exists():
+            using_raw = False
+            img = cv2.imread(str(cap))
         if img is None:
             raise WorkflowError("Could not read leaf image", 500)
         rot = leaf["rotate_degree"] % 360
@@ -3524,9 +3589,10 @@ class Station:
         h, w = work.shape[:2]
         box = self._detect_crop(work)
         if not box:
-            return {"detected": False, "crop_box": [0.04, 0.04, 0.96, 0.96]}
+            return {"detected": False, "using_raw": using_raw, "crop_box": [0.04, 0.04, 0.96, 0.96]}
         return {
             "detected": True,
+            "using_raw": using_raw,
             "crop_box": [
                 round(box[0] / w, 4),
                 round(box[1] / h, 4),
