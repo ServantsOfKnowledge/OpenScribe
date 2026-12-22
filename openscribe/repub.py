@@ -41,10 +41,16 @@ class OutboxClient:
         self.outbox = Path(outbox)
 
     def submit(self, identifier: str, package_dir: Path, **_) -> dict:
+        src = Path(package_dir)
         target = self.outbox / identifier
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(package_dir, target)
+        try:
+            same = src.resolve() == target.resolve()
+        except OSError:
+            same = src == target
+        if not same:
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(src, target)
         return {"submitted": False, "job_id": "", "repub_state": "local_queued",
                 "staged_locally": True, "local_path": str(target),
                 "detail": f"Stored locally in {target} (Repub offline/unconfigured)."}
@@ -56,10 +62,16 @@ class OutboxClient:
         return []
 
     def submit_corrections(self, identifier: str, zip_path: Path) -> dict:
+        src = Path(zip_path)
         target = self.outbox / identifier
         target.mkdir(parents=True, exist_ok=True)
-        dest = target / zip_path.name
-        shutil.copy2(zip_path, dest)
+        dest = target / src.name
+        try:
+            same = src.resolve() == dest.resolve()
+        except OSError:
+            same = src == dest
+        if not same:
+            shutil.copy2(src, dest)
         return {"submitted": False, "job_id": "", "repub_state": "local_queued",
                 "staged_locally": True, "local_path": str(dest),
                 "detail": f"Stored corrections locally at {dest}."}

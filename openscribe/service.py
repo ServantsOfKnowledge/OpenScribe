@@ -436,6 +436,21 @@ class Station:
                 "orphaned": orphaned,
             }
 
+        # Map historical identifiers from identifier_renamed events so interrupted legacy renames also recover cleanly.
+        aliases_by_item: dict[str, list[str]] = {}
+        with self.store.conn() as c:
+            ren_rows = c.execute(
+                "SELECT item_id, event FROM status_history WHERE event LIKE 'identifier_renamed (%' ORDER BY id"
+            ).fetchall()
+        for rr in ren_rows:
+            ev = str(rr["event"] or "")
+            if ev.startswith("identifier_renamed (") and " -> " in ev and ev.endswith(")"):
+                old_a = ev[len("identifier_renamed ("):-1].split(" -> ", 1)[0].strip()
+                if old_a:
+                    aliases_by_item.setdefault(str(rr["item_id"]), []).append(old_a)
+
+        orphan_root = self.root / "orphan_items"
+        dry_claimed_names: set[str] = set()
         for item in all_items:
             uid = str(item.get("id") or "")
             ident = str(item.get("identifier") or "")
@@ -444,10 +459,28 @@ class Station:
                 continue
             target_uid = uid if has_valid_uuid else "(new-uuid)"
             uuid_dir = items_root / target_uid
-            legacy_dir = items_root / ident if ident else None
+            legacy_candidates: list[Path] = []
+            if ident:
+                legacy_candidates.append(items_root / ident)
+            for alias in aliases_by_item.get(uid, []):
+                if alias and alias != ident:
+                    legacy_candidates.append(items_root / alias)
+            if orphan_root.exists() and not (uuid_dir.exists() and any(uuid_dir.iterdir())):
+                for name in ([ident] + [a for a in aliases_by_item.get(uid, []) if a != ident]):
+                    if name:
+                        legacy_candidates.extend(sorted(orphan_root.glob(f"{name}_*")))
+
             touched = False
-            if legacy_dir and legacy_dir.exists() and legacy_dir.is_dir() and legacy_dir != uuid_dir:
-                if not uuid_dir.exists():
+            seen_cand: set[Path] = set()
+            for legacy_dir in legacy_candidates:
+                if legacy_dir in seen_cand:
+                    continue
+                seen_cand.add(legacy_dir)
+                if not (legacy_dir.exists() and legacy_dir.is_dir() and legacy_dir != uuid_dir):
+                    continue
+                if legacy_dir.parent == items_root:
+                    dry_claimed_names.add(legacy_dir.name)
+                if not uuid_dir.exists() and not touched:
                     migrated.append({"identifier": ident, "uuid": uid, "action": "moved"})
                     if not dry_run:
                         shutil.move(str(legacy_dir), str(uuid_dir))
@@ -467,13 +500,12 @@ class Station:
                     self.store.bump_updated_at(uid)
 
         ts_tag = str(int(time.time()))
-        orphan_root = self.root / "orphan_items"
         for entry in sorted(items_root.iterdir(), key=lambda p: p.name):
             if not entry.is_dir():
                 continue
             if entry.name in known_uuids:
                 continue
-            if dry_run and entry.name in known_idents:
+            if dry_run and (entry.name in known_idents or entry.name in dry_claimed_names):
                 continue
             try:
                 has_contents = any(entry.iterdir())
@@ -1657,6 +1689,9 @@ class Station:
                 shutil.rmtree(new_local, ignore_errors=True)
             new_local.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(old_local), str(new_local))
+            for suf in ("_preimage.zip", "_meta.xml", "_checksums.json", "_corrections.zip",
+                        ".pdf", "_hocr.html", "_hocr.html.gz", "_djvu.txt"):
+                (new_local / f"{old_id}{suf}").unlink(missing_ok=True)
         outbox = getattr(self.repub, "outbox", None)
         if outbox:
             old_out = Path(outbox) / old_id
@@ -1732,7 +1767,9 @@ class Station:
             self._pkg_jobs.pop(uid, None)
             self._pkg_jobs.pop(identifier, None)
         shutil.rmtree(work_dir, ignore_errors=True)
+        shutil.rmtree(self.root / "items" / identifier, ignore_errors=True)
         shutil.rmtree(self.local_books_dir() / identifier, ignore_errors=True)
+        shutil.rmtree(self.root / "scribe_books" / identifier, ignore_errors=True)
         logging.getLogger("openscribe.service").info(
             "Book %s (%s) removed from queue by %s",
             identifier,
@@ -1996,8 +2033,14 @@ class Station:
         return [dict(x) for x in raw if isinstance(x, dict) and x.get("type")]
 
     def _is_local_staged(self, identifier: str) -> bool:
-        p = self.local_books_dir() / identifier
-        return p.exists() and any(p.iterdir())
+        for base in (self.local_books_dir(), self.root / "scribe_books"):
+            p = base / identifier
+            try:
+                if p.exists() and any(p.iterdir()):
+                    return True
+            except OSError:
+                pass
+        return False
 
     def _attach_online_state(self, item: dict) -> dict:
         pending = self._decode_pending_online(item)
@@ -4552,28 +4595,40 @@ class Station:
         return ", ".join(sorted(models)) or "USB PTP Class Camera"
 
     def _stage_local_book(self, identifier: str) -> Path:
-        item_dir = self.item_dir(identifier)
-        pkg_dir = item_dir / "package"
-        target = self.local_books_dir() / identifier
-        if target.exists():
-            shutil.rmtree(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(pkg_dir, target)
+        item = self._item(identifier)
+        ident = item["identifier"]
+        item_dir = self.item_dir(item["id"])
+        pkg_dir = self._resolve_package_dir(item, staged_first=False)
+        target = self.local_books_dir() / ident
+        try:
+            same = pkg_dir.resolve() == target.resolve()
+        except OSError:
+            same = pkg_dir == target
+        if not same:
+            if target.exists():
+                shutil.rmtree(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(pkg_dir, target)
         raw_dir = item_dir / "raw"
-        if raw_dir.exists() and any(raw_dir.iterdir()):
+        if not (raw_dir.exists() and any(raw_dir.iterdir())):
+            legacy_raw = self.root / "items" / ident / "raw"
+            if legacy_raw.exists() and any(legacy_raw.iterdir()):
+                raw_dir = legacy_raw
+        if raw_dir.exists() and any(raw_dir.iterdir()) and not (target / "raw").exists():
             shutil.copytree(raw_dir, target / "raw")
         return target
 
     def queue_upload(self, identifier: str, actor: dict | None = None) -> dict:
         item = self._item(identifier)
+        ident = item["identifier"]
         self._require_state(item, ("packaging_completed",), "queue the upload")
-        pkg_dir = self.item_dir(identifier) / "package"
+        pkg_dir = self._resolve_package_dir(item, staged_first=False)
         try:
-            result = self.repub.submit(identifier, pkg_dir, title=item["title"], language=item["language"])
+            result = self.repub.submit(ident, pkg_dir, title=item["title"], language=item["language"])
         except RepubError as exc:
             if exc.status < 500:
                 raise WorkflowError(str(exc), exc.status) from exc
-            target = self._stage_local_book(identifier)
+            target = self._stage_local_book(ident)
             self.store.set_repub_status(item["id"], repub_job_id="", repub_state="local_queued")
             self._upsert_pending_online(
                 item,
@@ -4586,14 +4641,14 @@ class Station:
             self._event(item, "online_task_queued (repub_upload)", actor)
             self._event(item, "upload_queued", actor)
             self.store.set_state(item["id"], "upload_queued")
-            shutil.rmtree(self.item_dir(identifier) / "upright", ignore_errors=True)
+            shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
             return {
                 "submitted": False, "job_id": "", "repub_state": "local_queued",
                 "staged_locally": True, "local_path": str(target), "kept_open": True,
                 "detail": f"Repub unreachable ({exc}) — saved locally in {target} and kept open until connection is restored.",
             }
         if result.get("staged_locally") and result.get("local_path"):
-            raw_dir = self.item_dir(identifier) / "raw"
+            raw_dir = self.item_dir(item["id"]) / "raw"
             if raw_dir.exists() and any(raw_dir.iterdir()):
                 dst_raw = Path(result["local_path"]) / "raw"
                 if dst_raw.exists():
@@ -4611,11 +4666,60 @@ class Station:
             )
         self._event(item, "upload_queued", actor)
         self.store.set_state(item["id"], "upload_queued")
-        shutil.rmtree(self.item_dir(identifier) / "upright", ignore_errors=True)
+        shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
         return result
 
+    def _package_candidate_dirs(self, item_or_ident: dict | str, *, staged_first: bool = False) -> list[Path]:
+        """Return deduplicated package/staging directories for a book in lookup priority order."""
+        item = item_or_ident if isinstance(item_or_ident, dict) else self._item(item_or_ident)
+        uid = item["id"]
+        ident = item["identifier"]
+        item_pkg = self.item_dir(uid) / "package"
+        staged_primary = self.local_books_dir() / ident
+        staged_data = self.root / "scribe_books" / ident
+        outbox = getattr(self.repub, "outbox", None)
+        outbox_dir = (Path(outbox) / ident) if outbox else None
+        legacy_pkg = self.root / "items" / ident / "package"
+        orphan_pkgs = sorted((self.root / "orphan_items").glob(f"{ident}_*/package")) if (self.root / "orphan_items").exists() else []
+        ordered = (
+            [staged_primary, staged_data, outbox_dir, item_pkg, legacy_pkg, *orphan_pkgs]
+            if staged_first
+            else [item_pkg, staged_primary, staged_data, outbox_dir, legacy_pkg, *orphan_pkgs]
+        )
+        out: list[Path] = []
+        seen: set[Path] = set()
+        for d in ordered:
+            if d is None:
+                continue
+            try:
+                key = d.resolve()
+            except OSError:
+                key = d
+            if key not in seen:
+                seen.add(key)
+                out.append(d)
+        return out
+
+    def _resolve_package_dir(self, item_or_ident: dict | str, *, filename: str | None = None, staged_first: bool = False) -> Path:
+        """Pick the package/staged directory that actually holds the deliverable zip (never an empty/stale dir)."""
+        item = item_or_ident if isinstance(item_or_ident, dict) else self._item(item_or_ident)
+        ident = item["identifier"]
+        target_name = filename or f"{ident}_preimage.zip"
+        cands = self._package_candidate_dirs(item, staged_first=staged_first)
+        for cand in cands:
+            if (cand / target_name).exists():
+                return cand
+        return self.item_dir(item["id"]) / "package"
+
     def _package_locations(self, identifier: str) -> tuple[Path, Path]:
-        return self.item_dir(identifier) / "package", self.local_books_dir() / identifier
+        item = self._item(identifier)
+        pkg_dir = self._resolve_package_dir(item, staged_first=False)
+        staged_dir = self.local_books_dir() / item["identifier"]
+        if not (staged_dir / f"{item['identifier']}_preimage.zip").exists():
+            alt = self.root / "scribe_books" / item["identifier"]
+            if (alt / f"{item['identifier']}_preimage.zip").exists():
+                staged_dir = alt
+        return pkg_dir, staged_dir
 
     def inspect_output(self, identifier: str) -> dict:
         """Inspect final packaged deliverables (or live preimage preview before packaging)."""
@@ -4624,17 +4728,23 @@ class Station:
         cset = self.collection_sets.get(item["collection_set"]) or next(iter(self.collection_sets.values()))
         ppi = int(item.get("ppi") or self.s.ppi)
         pkg_dir, staged_dir = self._package_locations(identifier)
-        active_dir = pkg_dir if (pkg_dir / f"{identifier}_preimage.zip").exists() else (
-            staged_dir if (staged_dir / f"{identifier}_preimage.zip").exists() else pkg_dir
-        )
+        cands = self._package_candidate_dirs(item, staged_first=False)
+        active_dir = pkg_dir
 
-        zip_path = active_dir / f"{identifier}_preimage.zip"
-        meta_path = active_dir / f"{identifier}_meta.xml"
-        chk_path = active_dir / f"{identifier}_checksums.json"
-        pdf_path = active_dir / f"{identifier}.pdf"
-        hocr_path = active_dir / f"{identifier}_hocr.html"
-        hocr_gz_path = active_dir / f"{identifier}_hocr.html.gz"
-        txt_path = active_dir / f"{identifier}_djvu.txt"
+        def _find_out(fname: str) -> Path:
+            for d in cands:
+                p = d / fname
+                if p.exists():
+                    return p
+            return active_dir / fname
+
+        zip_path = _find_out(f"{identifier}_preimage.zip")
+        meta_path = _find_out(f"{identifier}_meta.xml")
+        chk_path = _find_out(f"{identifier}_checksums.json")
+        pdf_path = _find_out(f"{identifier}.pdf")
+        hocr_path = _find_out(f"{identifier}_hocr.html")
+        hocr_gz_path = _find_out(f"{identifier}_hocr.html.gz")
+        txt_path = _find_out(f"{identifier}_djvu.txt")
         packaged = zip_path.exists()
 
         files: list[dict] = []
@@ -4652,7 +4762,11 @@ class Station:
             except OSError:
                 pass
 
-        raw_dir = staged_dir / "raw" if (staged_dir / "raw").exists() else (self.item_dir(identifier) / "raw")
+        raw_dir = staged_dir / "raw" if (staged_dir / "raw").exists() else (self.item_dir(item["id"]) / "raw")
+        if not raw_dir.exists():
+            alt_raw = self.root / "items" / identifier / "raw"
+            if alt_raw.exists():
+                raw_dir = alt_raw
         raw_files = sorted(raw_dir.glob("*.jpg")) if raw_dir.exists() else []
         raw_bytes = sum(f.stat().st_size for f in raw_files)
 
@@ -4708,8 +4822,7 @@ class Station:
         if kind not in ("zip", "meta", "checksums", "scandata", "pdf", "hocr", "hocr_gz", "txt"):
             raise WorkflowError(f"Unknown output kind: {kind}", 404)
         info = self.inspect_output(identifier)
-        pkg_dir, staged_dir = self._package_locations(identifier)
-        candidates = [d for d in (pkg_dir, staged_dir) if d.exists()]
+        candidates = [d for d in self._package_candidate_dirs(identifier, staged_first=False) if d.exists()]
         if kind == "zip":
             for d in candidates:
                 p = d / f"{identifier}_preimage.zip"
@@ -4756,24 +4869,37 @@ class Station:
         return json.dumps(info["scandata"], indent=1).encode("utf-8"), None, "scandata.json", "application/json"
 
     def retry_upload(self, identifier: str, actor: dict | None = None) -> dict:
-        """Retry sending a locally-staged book (in scribe_books/<identifier>) to Repub."""
+        """Retry sending a packaged/locally-staged book to Repub."""
         item = self._item(identifier)
+        ident = item["identifier"]
         self._require_state(item, ("upload_queued",), "retry upload")
         if item.get("repub_job_id"):
-            return self.sync_repub_status(identifier, actor)
-        staged = self.local_books_dir() / identifier
-        pkg_dir = staged if staged.exists() else (self.item_dir(identifier) / "package")
+            return self.sync_repub_status(ident, actor)
+        pkg_dir = self._resolve_package_dir(item, staged_first=True)
+        preimage = pkg_dir / f"{ident}_preimage.zip"
+        if not preimage.exists():
+            item_pkg = self.item_dir(item["id"]) / "package"
+            staged = self.local_books_dir() / ident
+            raise WorkflowError(
+                f"Preimage package {preimage.name} not found in {item_pkg} or {staged}. Package the book again before retrying.",
+                404,
+            )
         try:
-            result = self.repub.submit(identifier, pkg_dir, title=item["title"], language=item["language"])
+            result = self.repub.submit(ident, pkg_dir, title=item["title"], language=item["language"])
         except RepubError as exc:
             raise WorkflowError(str(exc), exc.status) from exc
         if result.get("staged_locally") and result.get("local_path"):
-            raw_dir = self.item_dir(identifier) / "raw"
+            raw_dir = self.item_dir(item["id"]) / "raw"
             if raw_dir.exists() and any(raw_dir.iterdir()):
                 dst_raw = Path(result["local_path"]) / "raw"
-                if dst_raw.exists():
-                    shutil.rmtree(dst_raw)
-                shutil.copytree(raw_dir, dst_raw)
+                try:
+                    same_raw = raw_dir.resolve() == dst_raw.resolve()
+                except OSError:
+                    same_raw = raw_dir == dst_raw
+                if not same_raw:
+                    if dst_raw.exists():
+                        shutil.rmtree(dst_raw)
+                    shutil.copytree(raw_dir, dst_raw)
         repub_job_id = str(result.get("job_id") or "")
         repub_state = str(result.get("repub_state") or ("pending" if result.get("submitted") else "local_queued"))
         self.store.set_repub_status(item["id"], repub_job_id=repub_job_id, repub_state=repub_state)
@@ -4926,9 +5052,8 @@ class Station:
                     if not isinstance(self.repub, RepubApiClient):
                         still_open.append({"identifier": ident, "task": "repub_corrections", "error": "Repub URL not configured"})
                         continue
-                    corr_zip = self.local_books_dir() / ident / f"{ident}_corrections.zip"
-                    if not corr_zip.exists():
-                        corr_zip = self.item_dir(ident) / "package" / f"{ident}_corrections.zip"
+                    corr_dir = self._resolve_package_dir(item, filename=f"{ident}_corrections.zip", staged_first=True)
+                    corr_zip = corr_dir / f"{ident}_corrections.zip"
                     if not corr_zip.exists():
                         self._clear_pending_online(item, "repub_corrections")
                         continue

@@ -239,3 +239,68 @@ def test_offline_fallback_stages_to_scribe_books_and_retry_push(tmp_path):
     after = client.get(base).json()
     assert after["repub_job_id"] == "job-0001"
     assert after["repub_state"] == "pending"
+
+
+def test_retry_upload_and_output_resolve_across_partial_staged_and_migrated_paths(tmp_path):
+    import shutil
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from openscribe.store import Store
+
+    repub_app, repub_state = fake_repub_app("tok-1")
+    client, station = make_station(
+        tmp_path,
+        repub_http=TestClient(repub_app),
+        repub_url="http://repub.local",
+        repub_token="tok-1",
+    )
+
+    # 1. Partial/stale directory in scribe_books/<id> (missing _preimage.zip) must NOT shadow items/<uuid>/package/
+    ident = "sok.partial.staged"
+    base = capture_and_package(client, ident)
+    uid = station.store.get_item(ident)["id"]
+    stale_staged = station.local_books_dir() / ident
+    (stale_staged / "raw").mkdir(parents=True, exist_ok=True)
+    (stale_staged / f"old.name_preimage.zip").write_bytes(b"stale")
+    station.store.set_state(uid, "upload_queued")
+
+    retried = client.post(f"{base}/retry-push")
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["submitted"] is True
+    assert retried.json()["job_id"] == "job-0001"
+
+    # 2. retry_upload in OutboxClient (blank repub_url) must never delete staged dir when pkg_dir == outbox/ident
+    ident2 = "sok.local.safe"
+    base2 = capture_and_package(client, ident2)
+    uid2 = station.store.get_item(ident2)["id"]
+    staged2 = station.local_books_dir() / ident2
+    staged2.mkdir(parents=True, exist_ok=True)
+    for f in (station.item_dir(uid2) / "package").iterdir():
+        shutil.copy2(f, staged2 / f.name)
+    shutil.rmtree(station.item_dir(uid2) / "package")
+    station.store.set_state(uid2, "upload_queued")
+    assert client.put("/api/station", json={"repub_url": ""}).status_code == 200
+    assert (staged2 / f"{ident2}_preimage.zip").exists()
+    out_retry = client.post(f"{base2}/retry-push")
+    assert out_retry.status_code == 200, out_retry.text
+    assert (staged2 / f"{ident2}_preimage.zip").exists()
+
+    # 3. Orphaned old-identifier folder from an interrupted legacy rename is recovered on startup migration
+    rec_root = tmp_path / "recover"
+    rec_root.mkdir(parents=True)
+    st_db = Store(rec_root / "station.db")
+    rec_uid = "22222222-3333-4444-8555-666666666666"
+    st_db.create_item(
+        id=rec_uid, identifier="sok.renamed.final", title="Recovered Book",
+        collection_set="ServantsOfKnowledge-Print", operator="op1", state="upload_queued",
+    )
+    st_db.add_event(rec_uid, "identifier_renamed (sok.old.before -> sok.renamed.final)", operator="op1")
+    orphan_pkg = rec_root / "orphan_items" / "sok.old.before_1700000000" / "package"
+    orphan_pkg.mkdir(parents=True)
+    (orphan_pkg / "sok.renamed.final_preimage.zip").write_bytes(b"ZIPDATA")
+
+    rec_station = Station(Settings(data_dir=str(rec_root), scan_mode="book"))
+    assert (rec_root / "items" / rec_uid / "package" / "sok.renamed.final_preimage.zip").read_bytes() == b"ZIPDATA"
+    assert not (rec_root / "orphan_items" / "sok.old.before_1700000000").exists()
+    assert rec_station.inspect_output("sok.renamed.final")["packaged"] is True
+
