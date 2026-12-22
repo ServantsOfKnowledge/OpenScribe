@@ -44,8 +44,14 @@ a{color:var(--ink)}
 [hidden]{display:none !important}
 /* header */
 header.bar{height:49px;display:flex;align-items:center;gap:6px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line2);position:sticky;top:0;z-index:5}
-.brand{display:inline-flex;align-items:center;gap:8px;font-size:18px;font-weight:600;color:var(--ink);text-decoration:none;margin-right:18px}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:18px;font-weight:600;color:var(--ink);text-decoration:none;margin-right:10px}
 .brand img{width:22px;height:22px;border-radius:50%;display:block}
+.rel-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--soft);color:var(--text);font-size:11.5px;font-weight:600;letter-spacing:.01em;text-decoration:none;white-space:nowrap;flex:0 0 auto;margin-right:14px}
+.rel-pill:hover{color:var(--ink);border-color:var(--ink);background:var(--mark)}
+.rel-pill::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--ok);flex:0 0 auto}
+.fs-brand{display:none;align-items:center;gap:7px;text-decoration:none;color:var(--ink);font-weight:600;font-size:14.5px;flex:0 0 auto;margin-right:4px;white-space:nowrap}
+.fs-brand img{width:22px;height:22px;border-radius:50%;display:block}
+.fs-brand .rel-pill{margin-right:0;font-size:11px;padding:1px 8px}
 .nav a{display:inline-block;padding:13px 12px 12px;font-size:14px;text-decoration:none;color:var(--ink);border-bottom:2px solid transparent}
 .nav a[aria-current=page]{border-bottom-color:var(--ink);font-weight:600}
 header .spacer{flex:1}
@@ -348,6 +354,9 @@ table.pages td select{padding:4px 7px;font-size:13px}
   body.scribe-fs .pv .frame{flex:1 1 300px;min-height:280px}
 }
 body.scribe-fs header.bar{display:none}
+body.scribe-fs .fs-brand{display:inline-flex}
+@media (max-width:1180px){body.scribe-fs .fs-brand .rel-pill{display:none}}
+@media (max-width:960px){body.scribe-fs .fs-brand-name{display:none}}
 body.scribe-fs main#view{max-width:none;width:100%;padding:6px 12px}
 body.scribe-fs .book-head{margin-bottom:4px}
 body.scribe-fs .book-top{padding-bottom:2px;gap:8px}
@@ -482,6 +491,7 @@ tr.inactive td{color:#9a9a98}
 <body>
 <header class="bar">
   <a class="brand" href="#/"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
+  <a class="rel-pill" id="releasePill" href="#/guide" hidden title="OpenScribe release"></a>
   <nav class="nav" aria-label="Main" id="mainnav" hidden>
     <a href="#/" id="nav-books">Books</a>
     <a href="#/guide" id="nav-guide">Scribe Guide</a>
@@ -541,6 +551,19 @@ const agoShort = ts => {
 };
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let focusDetailIdentOnRender = false;
+let releaseMeta = null;
+const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.3.0 · Nalanda';
+function renderReleasePill() {
+  const el = $('#releasePill');
+  if (!el) return;
+  const lbl = releaseLabel();
+  if (!lbl) { el.hidden = true; return; }
+  el.textContent = lbl;
+  const isAdmin = !!(me && me.role === 'admin');
+  el.href = isAdmin ? '#/station/system' : '#/guide';
+  el.title = isAdmin ? `OpenScribe ${lbl} — Station updates & system info` : `OpenScribe ${lbl}`;
+  el.hidden = false;
+}
 let scribeFullscreen = localStorage.scribeFullscreen !== '0';
 const scribeFsActive = () => !!(scribeFullscreen && item && location.hash.startsWith('#/book/') && ['capture', 'pages'].includes(tab));
 function syncScribeFullscreen(forceOff = false) {
@@ -1609,7 +1632,7 @@ function render() {
         : 'Metadata &amp; Rights';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
+      <div class="book-top"><a href="#/" class="fs-brand" title="Servants of Knowledge · SOK OpenScribe"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="rel-pill">${esc(releaseLabel())}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
@@ -6467,13 +6490,14 @@ function showSignIn(note = '', setup = false, station = null) {
 }
 async function enter(agent) {
   signedIn(agent);
-  cfg = await api('GET', '/api/config'); renderCams();
+  cfg = await api('GET', '/api/config'); renderCams(); renderReleasePill();
   if (location.hash.startsWith('#/station') && me.role !== 'admin') location.hash = '#/';
   route();
 }
 
 (async function start() {
   const status = await api('GET', '/api/auth/status');
+  releaseMeta = status.station || null; renderReleasePill();
   if (status.setup_needed) return showSignIn('', true, status.station);
   if (!status.agent) return showSignIn(status.portal.enrolled ? (status.portal.online ? 'Sign in with your portal account.' : 'Sign in with your portal account. The portal cannot be reached right now; agents who were synced before can still sign in.') : '', false, status.station);
   await enter(status.agent);

@@ -42,6 +42,9 @@ SCAN_MODES = ("book", "folio", "book_folio")
 CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
+APP_VERSION = "0.3.0"
+RELEASE_CODENAME = "Nalanda"
+RELEASE_LABEL = f"v{APP_VERSION} · {RELEASE_CODENAME}"
 DEFAULT_COLLECTION_SETS = Path(__file__).with_name("collection_sets.json")
 STATION_FILE = "station.json"
 # Set in the central portal when the station is connected to one; cameras stay local.
@@ -118,7 +121,7 @@ class Settings:
     # identity, written into each book's metadata
     scanner: str = "openscribe-poc.sok.archive.org"
     scanning_center: str = "tt_sok"
-    software: str = "openscribe-0.2"
+    software: str = f"openscribe-{APP_VERSION}"
     # cameras by role & scanning type
     scan_mode: str = "book_folio"       # book (2 cam), folio (1 cam), or book_folio (2 + 1 cam)
     cameras: dict = field(default_factory=_default_cameras)

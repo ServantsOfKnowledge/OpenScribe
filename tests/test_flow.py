@@ -2714,6 +2714,39 @@ def test_stage2_review_rerun_qa_autocrop_deskew_skew_and_batch(tmp_path, monkeyp
         assert marker in html
 
 
+def test_release_version_and_fullscreen_brand_ui(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import APP_VERSION, RELEASE_CODENAME, RELEASE_LABEL, Settings
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book")
+    assert s.software == f"openscribe-{APP_VERSION}"
+    app = create_app(s)
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+
+    auth_st = client.get("/api/auth/status").json()["station"]
+    assert auth_st["release"] == RELEASE_LABEL
+    assert auth_st["codename"] == RELEASE_CODENAME
+    assert "Nalanda" in RELEASE_LABEL
+
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+    cfg_st = client.get("/api/config").json()["station"]
+    assert cfg_st["release"] == RELEASE_LABEL
+    assert cfg_st["codename"] == RELEASE_CODENAME
+    assert cfg_st["software"] == f"openscribe-{APP_VERSION}"
+
+    html = client.get("/").text
+    for marker in (
+        'id="releasePill"',
+        'class="fs-brand"',
+        'class="fs-brand-name">OpenScribe<',
+        'body.scribe-fs .fs-brand{display:inline-flex}',
+        '/assets/sok-logo.png',
+        'function renderReleasePill()',
+    ):
+        assert marker in html
+
+
 
 
 
