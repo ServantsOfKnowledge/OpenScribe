@@ -42,10 +42,9 @@ from .packager import build_meta_xml, build_package, build_scandata, classify_bo
 from .pagination import analyze_page_sequence, extract_printed_page_number
 from .portal_link import PortalError, PortalLink
 from .repub import RepubApiClient, RepubClient, RepubError, build_repub_client
+from .identifier_gen import IDENTIFIER_ERR, IDENTIFIER_RE, clean_prefix, compose_identifier, random_uid, transliterate_text
 from .store import BOOK_FIELDS, Store
 
-IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$")
-IDENTIFIER_ERR = "Identifier needs 5 to 100 characters (Internet Archive limit): start with a letter or digit, using letters, digits, dots, dashes or underscores"
 CAPTURING = ("identifier_assigned", "scribing")                 # shooting allowed
 REVIEWING = CAPTURING + ("ready_for_packaging",)                # leaf and book edits allowed
 LEAF_EDITABLE = REVIEWING + ("under_correction",)               # retake/retype allowed during corrections too
@@ -1392,8 +1391,34 @@ class Station:
             clean.setdefault("rights_printdisabled", 0)
         return clean
 
-    def create_item(self, *, identifier: str, title: str, actor: dict | None = None, **fields) -> dict:
-        identifier = identifier.strip()
+    def suggest_identifier(self, title: str = "", prefix: str = "") -> dict:
+        """Generate a unique, Internet-Archive-valid identifier from title + optional prefix (transliterating Unicode)."""
+        clean_p = clean_prefix(prefix)
+        translit = transliterate_text(title)
+        cand = ""
+        for attempt in range(16):
+            uid_len = 4 if attempt < 12 else 6
+            trial = compose_identifier(title, prefix, uid=random_uid(uid_len))
+            if not self.store.get_item(trial) and not self.item_dir(trial).exists():
+                cand = trial
+                break
+        if not cand:
+            cand = compose_identifier(title, prefix, uid=f"{int(time.time()) % 100000:05d}")
+        return {
+            "identifier": cand,
+            "prefix": clean_p,
+            "transliterated_title": translit,
+            "non_ascii_input": any(ord(c) > 127 for c in f"{title}{prefix}"),
+            "length": len(cand),
+            "max_length": 100,
+        }
+
+    def create_item(self, *, identifier: str = "", title: str, identifier_prefix: str = "", actor: dict | None = None, **fields) -> dict:
+        if not str(title or "").strip():
+            raise WorkflowError("Title is required", 422)
+        identifier = str(identifier or "").strip()
+        if not identifier:
+            identifier = self.suggest_identifier(title=title, prefix=identifier_prefix)["identifier"]
         if not IDENTIFIER_RE.match(identifier):
             raise WorkflowError(IDENTIFIER_ERR, 422)
         if self.store.get_item(identifier):

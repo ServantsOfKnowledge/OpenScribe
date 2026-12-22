@@ -37,7 +37,8 @@ STATIC = Path(__file__).with_name("static")
 
 
 class NewItem(BaseModel):
-    identifier: str
+    identifier: str = ""
+    identifier_prefix: str = ""
     title: str
     creator: str = ""
     language: str = ""
@@ -692,11 +693,21 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
                 pass
         return {**res, "portal": station.portal.status()}
 
+    @app.get("/api/items/suggest-identifier")
+    def suggest_identifier(title: str = "", prefix: str = "", op: dict = Depends(current_agent)):
+        return station.suggest_identifier(title=title, prefix=prefix)
+
     @app.post("/api/items", status_code=201)
     def create_item(body: NewItem, op: dict = Depends(current_agent)):
         data = _model_dict(body)
         data.pop("operator", None)  # the signed-in agent is the operator
-        return station.create_item(identifier=data.pop("identifier"), title=data.pop("title"), actor=op, **data)
+        return station.create_item(
+            identifier=data.pop("identifier", ""),
+            title=data.pop("title"),
+            identifier_prefix=data.pop("identifier_prefix", ""),
+            actor=op,
+            **data,
+        )
 
     @app.get("/api/items/{identifier}")
     def item(identifier: str, op: dict = Depends(current_agent)):

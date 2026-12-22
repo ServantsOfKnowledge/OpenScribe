@@ -2399,6 +2399,47 @@ def test_batch_spread_process_single_click(tmp_path):
     assert leaves_by_n[2]["has_original"] is True and leaves_by_n[3]["has_original"] is False
 
 
+def test_multilingual_identifier_generation_and_prefix_limits(tmp_path):
+    from fastapi.testclient import TestClient
+    from openscribe.app import create_app
+    from openscribe.config import Settings
+    from openscribe.identifier_gen import IDENTIFIER_RE, compose_identifier
+
+    s = Settings(data_dir=str(tmp_path / "data"), scan_mode="book")
+    app = create_app(s)
+    client = TestClient(app, headers={"X-OpenScribe": "1"})
+    assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
+
+    # 1. Kannada + Devanagari + Tamil + accented Unicode transliteration with prefix
+    kn = client.get("/api/items/suggest-identifier", params={"title": "ಕನ್ನಡ ಸಾಹಿತ್ಯ ಚರಿತ್ರೆ", "prefix": "rkas.1265."})
+    assert kn.status_code == 200
+    kn_id = kn.json()["identifier"]
+    assert kn_id.startswith("rkas.1265.kannada-sahitya-charitre-")
+    assert IDENTIFIER_RE.match(kn_id) and 5 <= len(kn_id) <= 100
+    assert kn.json()["non_ascii_input"] is True
+
+    hi = client.get("/api/items/suggest-identifier", params={"title": "श्रीमद्भगवद्गीता", "prefix": "sok"})
+    assert hi.status_code == 200
+    hi_id = hi.json()["identifier"]
+    assert hi_id.startswith("sok.shrimadbhagavadgita-") and IDENTIFIER_RE.match(hi_id)
+
+    # 2. Extreme title + long prefix stays strictly within Internet Archive 5..100 limit
+    long_res = client.get("/api/items/suggest-identifier", params={"title": "ವಾಯು " * 40, "prefix": "rkas.very.long.prefix." * 3})
+    assert long_res.status_code == 200
+    lid = long_res.json()["identifier"]
+    assert IDENTIFIER_RE.match(lid) and len(lid) <= 100
+
+    # 3. Creating books without explicit identifier auto-generates unique transliterated IDs even for identical titles
+    b1 = client.post("/api/items", json={"title": "ವಾಯು", "identifier_prefix": "sok."})
+    b2 = client.post("/api/items", json={"title": "ವಾಯು", "identifier_prefix": "sok."})
+    assert b1.status_code == 201 and b2.status_code == 201
+    id1, id2 = b1.json()["identifier"], b2.json()["identifier"]
+    assert id1 != id2
+    assert id1.startswith("sok.vayu-") and id2.startswith("sok.vayu-")
+    assert IDENTIFIER_RE.match(id1) and IDENTIFIER_RE.match(id2)
+
+
+
 
 
 

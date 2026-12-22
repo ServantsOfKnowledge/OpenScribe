@@ -835,14 +835,18 @@ function openNewBookModal() {
   closeModal();
   const d = cfg.book_defaults;
   const sets = cfg.collection_sets.map(c => c.name);
+  const savedPrefix = localStorage.lastIdPrefix || '';
   const el = document.createElement('div');
   el.className = 'modal-back';
-  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book" style="max-width:560px">
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book" style="max-width:580px">
     <div class="modal-head"><h2>New book</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <form class="grid" id="new">
-      <label class="f">Identifier<input name="identifier" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" placeholder="rkas.1265.religiouslifeofi0000jnfa" autocomplete="off"><span class="hint">Internet Archive limit: 5–100 characters (5–80 recommended); start with a letter or digit, using <code>A–Z</code>, <code>0–9</code>, <code>.</code>, <code>-</code>, <code>_</code>.</span></label>
-      <div class="two"><label class="f">Title<input name="title" required></label>
+      <div class="two"><label class="f">Title<input name="title" required placeholder="Any language or Unicode script" autocomplete="off"></label>
         <label class="f">Creator<input name="creator"></label></div>
+      <div class="two" style="grid-template-columns:165px 1fr">
+        <label class="f">Identifier prefix<input name="id_prefix" value="${esc(savedPrefix)}" maxlength="40" placeholder="e.g. sok. or rkas.1265." autocomplete="off"><span class="hint">Remembered per station</span></label>
+        <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · max 100 chars.</span></label>
+      </div>
       <div class="two"><label class="f">Publisher<input name="publisher" placeholder="Optional"></label>
         <label class="f">Date<input name="date" placeholder="e.g. 1921"></label></div>
       <div class="two"><label class="f">ISBN or ISSN<input name="isbn" placeholder="Optional"></label>
@@ -862,11 +866,66 @@ function openNewBookModal() {
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#m-close', el).onclick = closeModal;
   $('#m-cancel', el).onclick = closeModal;
-  $('input[name="identifier"]', el)?.focus();
+  const titleInp = $('input[name="title"]', el);
+  const prefixInp = $('input[name="id_prefix"]', el);
+  const identInp = $('input[name="identifier"]', el);
+  const hintEl = $('#newIdentHint', el);
+  let identManual = false, lastAutoPrefix = cleanPrefPreview(prefixInp.value), reqSeq = 0, timer = null;
+  function cleanPrefPreview(p) { return String(p || '').trim().replace(/\s+/g, '-').replace(/^[._-]+/, ''); }
+  function updateIdentHint(extra = '') {
+    const val = String(identInp.value || '');
+    const ok = /^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$/.test(val);
+    const lenTxt = `${val.length} / 100 chars`;
+    if (!val) { hintEl.textContent = 'Enter Title to generate a unique IA identifier (Unicode transliterated automatically).'; return; }
+    hintEl.innerHTML = ok
+      ? `<span style="color:var(--ok)">${lenTxt} · IA valid ✓</span>${extra ? ` · ${esc(extra)}` : ''}`
+      : `<span style="color:var(--bad)">${lenTxt} — needs 5–100 chars starting with a letter/digit (<code>A–Z</code>, <code>0–9</code>, <code>.</code>, <code>-</code>, <code>_</code>)</span>`;
+  }
+  async function refreshGeneratedId(force = false) {
+    const t = String(titleInp.value || '').trim();
+    const p = String(prefixInp.value || '').trim();
+    localStorage.lastIdPrefix = p;
+    if (!t && !force) { updateIdentHint(); return; }
+    const seq = ++reqSeq;
+    try {
+      const res = await api('GET', `/api/items/suggest-identifier?title=${encodeURIComponent(t || 'book')}&prefix=${encodeURIComponent(p)}`);
+      if (seq !== reqSeq || !document.body.contains(el)) return;
+      identInp.value = res.identifier;
+      identManual = false;
+      lastAutoPrefix = res.prefix || '';
+      updateIdentHint(res.non_ascii_input ? 'Transliterated from Unicode' : 'Unique ID ready');
+    } catch { updateIdentHint(); }
+  }
+  const scheduleGen = (delay = 160) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => refreshGeneratedId(false), delay);
+  };
+  titleInp.oninput = () => { if (!identManual) scheduleGen(160); };
+  prefixInp.oninput = () => {
+    localStorage.lastIdPrefix = prefixInp.value;
+    if (!identManual) { scheduleGen(120); return; }
+    // Apply updated prefix directly to custom identifier while preserving 100-char IA limit
+    let cur = String(identInp.value || '').trim();
+    if (lastAutoPrefix && cur.startsWith(lastAutoPrefix)) cur = cur.slice(lastAutoPrefix.length).replace(/^[._-]+/, '');
+    const pClean = cleanPrefPreview(prefixInp.value);
+    const sep = (pClean && cur && !/[._-]$/.test(pClean)) ? '.' : '';
+    let combined = `${pClean}${sep}${cur}`.slice(0, 100);
+    combined = combined.replace(/^[._-]+/, '');
+    identInp.value = combined;
+    lastAutoPrefix = pClean;
+    updateIdentHint();
+  };
+  identInp.oninput = () => { identManual = Boolean(String(identInp.value || '').trim()); updateIdentHint(); };
+  $('#regenIdentBtn', el).onclick = () => { identManual = false; refreshGeneratedId(true); };
+  titleInp?.focus();
   $('#new', el).onsubmit = async e => {
     e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.target));
-    try { const made = await api('POST', '/api/items', body); closeModal(); location.hash = '#/book/' + encodeURIComponent(made.identifier); }
+    const rawBody = Object.fromEntries(new FormData(e.target));
+    const pref = String(rawBody.id_prefix || '').trim();
+    localStorage.lastIdPrefix = pref;
+    delete rawBody.id_prefix;
+    if (pref) rawBody.identifier_prefix = pref;
+    try { const made = await api('POST', '/api/items', rawBody); closeModal(); location.hash = '#/book/' + encodeURIComponent(made.identifier); }
     catch (err) { const m = $('#newmsg', el); if (m) { m.textContent = err.message; m.className = 'msg err'; } }
   };
 }
@@ -1885,7 +1944,7 @@ function detailsTab() {
     <form class="panel grid" id="book">
       <h2>Book details</h2>
       ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
-      <label class="f">Identifier<input name="identifier" value="${esc(item.identifier)}" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" ${can ? '' : 'disabled'}><span class="hint">Internet Archive limit: 5–100 characters (5–80 recommended), starting with a letter or digit using letters, digits, dots (.), dashes (-), or underscores (_). Renaming updates the folder, URL, and deliverable filenames.</span></label>
+      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}>${can ? `<button type="button" class="sm ico" id="detailGenIdentBtn" title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 100 chars · Internet Archive limit: 5–100 characters (5–80 recommended). Renaming updates the folder, URL, and deliverable filenames.</span></label>
       ${f('title', 'Title', 'required')}
       ${f('creator', 'Creator')}
       <div class="two">${f('language', 'Language')}<label class="f">Page progression<select name="page_progression" ${can ? '' : 'disabled'}>${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
@@ -2378,6 +2437,20 @@ function bindBook() {
       else { $('#licCustomWrap').hidden = true; $('#licUrlInput').value = v; }
     };
   }
+  if ($('#book input[name="identifier"]')) {
+    const dInp = $('#book input[name="identifier"]'), dLen = $('#detailIdentLen');
+    dInp.oninput = () => { if (dLen) dLen.textContent = String((dInp.value || '').length); };
+  }
+  if ($('#detailGenIdentBtn')) $('#detailGenIdentBtn').onclick = async () => {
+    const t = ($('#book input[name="title"]')?.value || item.title || '').trim();
+    const p = localStorage.lastIdPrefix || '';
+    try {
+      const res = await api('GET', `/api/items/suggest-identifier?title=${encodeURIComponent(t || 'book')}&prefix=${encodeURIComponent(p)}`);
+      const dInp = $('#book input[name="identifier"]'), dLen = $('#detailIdentLen');
+      if (dInp) { dInp.value = res.identifier; if (dLen) dLen.textContent = String(res.identifier.length); }
+      say(`Suggested identifier (${res.identifier.length}/100 chars) — click Save book details to rename.`);
+    } catch (err) { say(err.message, true); }
+  };
   if (form) form.onsubmit = async e => {
     e.preventDefault();
     const prevId = item.identifier;
