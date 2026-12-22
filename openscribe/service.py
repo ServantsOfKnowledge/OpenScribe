@@ -42,7 +42,7 @@ from .packager import build_meta_xml, build_package, build_scandata, classify_bo
 from .pagination import analyze_page_sequence, extract_printed_page_number
 from .portal_link import PortalError, PortalLink
 from .repub import RepubApiClient, RepubClient, RepubError, build_repub_client
-from .identifier_gen import IDENTIFIER_ERR, IDENTIFIER_RE, clean_prefix, compose_identifier, random_uid, transliterate_text
+from .identifier_gen import IDENTIFIER_ERR, IDENTIFIER_MAX, IDENTIFIER_RE, clean_prefix, compose_identifier, random_uid, transliterate_text
 from .store import BOOK_FIELDS, Store
 
 CAPTURING = ("identifier_assigned", "scribing")                 # shooting allowed
@@ -1410,7 +1410,7 @@ class Station:
             "transliterated_title": translit,
             "non_ascii_input": any(ord(c) > 127 for c in f"{title}{prefix}"),
             "length": len(cand),
-            "max_length": 100,
+            "max_length": IDENTIFIER_MAX,
         }
 
     def create_item(self, *, identifier: str = "", title: str, identifier_prefix: str = "", actor: dict | None = None, **fields) -> dict:

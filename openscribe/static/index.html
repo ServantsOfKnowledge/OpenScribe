@@ -893,7 +893,7 @@ function openNewBookModal() {
     <form class="grid" id="new">
       <div class="two" style="grid-template-columns:165px 1fr">
         <label class="f">Identifier prefix<input name="id_prefix" value="${esc(savedPrefix)}" maxlength="40" placeholder="e.g. sok. or rkas.1265." autocomplete="off"><span class="hint">Remembered per station</span></label>
-        <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required readonly tabindex="-1" minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm" id="editNewIdentBtn" title="Unlock and edit identifier manually">Edit</button><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · click Edit to customize.</span></label>
+        <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required readonly tabindex="-1" minlength="5" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,79}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm" id="editNewIdentBtn" title="Unlock and edit identifier manually">Edit</button><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · click Edit to customize.</span></label>
       </div>
       <div class="two"><label class="f">Title<input name="title" required autofocus placeholder="Any language or Unicode script" autocomplete="off"></label>
         <label class="f">Creator<input name="creator"></label></div>
@@ -934,12 +934,12 @@ function openNewBookModal() {
   function cleanPrefPreview(p) { return String(p || '').trim().replace(/\s+/g, '-').replace(/^[._-]+/, ''); }
   function updateIdentHint(extra = '') {
     const val = String(identInp.value || '');
-    const ok = /^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$/.test(val);
-    const lenTxt = `${val.length} / 100 chars`;
+    const ok = /^[A-Za-z0-9][A-Za-z0-9._-]{4,79}$/.test(val);
+    const lenTxt = `${val.length} / 80 chars`;
     if (!val) { hintEl.textContent = 'Enter Title to generate a unique IA identifier (Unicode transliterated automatically).'; return; }
     hintEl.innerHTML = ok
       ? `<span style="color:var(--ok)">${lenTxt} · IA valid ✓</span>${extra ? ` · ${esc(extra)}` : ''}`
-      : `<span style="color:var(--bad)">${lenTxt} — needs 5–100 chars starting with a letter/digit (<code>A–Z</code>, <code>0–9</code>, <code>.</code>, <code>-</code>, <code>_</code>)</span>`;
+      : `<span style="color:var(--bad)">${lenTxt} — needs 5–80 chars starting with a letter/digit (<code>A–Z</code>, <code>0–9</code>, <code>.</code>, <code>-</code>, <code>_</code>)</span>`;
   }
   async function refreshGeneratedId(force = false) {
     const t = String(titleInp.value || '').trim();
@@ -964,12 +964,12 @@ function openNewBookModal() {
   prefixInp.oninput = () => {
     localStorage.lastIdPrefix = prefixInp.value;
     if (!identManual) { scheduleGen(120); return; }
-    // Apply updated prefix directly to custom identifier while preserving 100-char IA limit
+    // Apply updated prefix directly to custom identifier while preserving 80-char IA limit
     let cur = String(identInp.value || '').trim();
     if (lastAutoPrefix && cur.startsWith(lastAutoPrefix)) cur = cur.slice(lastAutoPrefix.length).replace(/^[._-]+/, '');
     const pClean = cleanPrefPreview(prefixInp.value);
     const sep = (pClean && cur && !/[._-]$/.test(pClean)) ? '.' : '';
-    let combined = `${pClean}${sep}${cur}`.slice(0, 100);
+    let combined = `${pClean}${sep}${cur}`.slice(0, 80);
     combined = combined.replace(/^[._-]+/, '');
     identInp.value = combined;
     lastAutoPrefix = pClean;
@@ -2118,7 +2118,7 @@ function detailsTab() {
     <form class="panel grid" id="book">
       <h2>Book details</h2>
       ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
-      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" readonly tabindex="-1" required minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}><button type="button" class="sm ico" id="detailCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button>${can ? `<button type="button" class="sm" id="detailEditIdentBtn" title="Unlock to edit book identifier">Edit</button><button type="button" class="sm ico" id="detailGenIdentBtn" hidden title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 100 chars · Locked until <b>Edit</b> is clicked. Renaming updates the folder, URL, and deliverable filenames.</span></label>
+      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" readonly tabindex="-1" required minlength="5" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,79}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}><button type="button" class="sm ico" id="detailCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button>${can ? `<button type="button" class="sm" id="detailEditIdentBtn" title="Unlock to edit book identifier">Edit</button><button type="button" class="sm ico" id="detailGenIdentBtn" hidden title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 80 chars · Locked until <b>Edit</b> is clicked. Renaming updates the folder, URL, and deliverable filenames.</span></label>
       <div class="two">${f('title', 'Title', 'required')}${f('creator', 'Creator')}</div>
       <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
       <div class="two">${f('language', 'Language')}<label class="f">ISBN or ISSN<div style="display:flex;gap:6px"><input name="isbn" value="${esc(item.isbn)}" ${can ? '' : 'disabled'} style="flex:1">${can ? `<button type="button" class="sm" id="pullIsbnBtn" ${busy ? 'disabled' : ''} title="Pull book metadata from Open Library &amp; Google Books using this ISBN">Pull ISBN</button>` : ''}</div></label></div>
@@ -2642,7 +2642,7 @@ function bindBook() {
       const res = await api('GET', `/api/items/suggest-identifier?title=${encodeURIComponent(t || 'book')}&prefix=${encodeURIComponent(p)}`);
       const dInp = $('#book input[name="identifier"]'), dLen = $('#detailIdentLen');
       if (dInp) { dInp.value = res.identifier; if (dLen) dLen.textContent = String(res.identifier.length); }
-      say(`Suggested identifier (${res.identifier.length}/100 chars) — click Save book details to rename.`);
+      say(`Suggested identifier (${res.identifier.length}/80 chars) — click Save book details to rename.`);
     } catch (err) { say(err.message, true); }
   };
   if (form) form.onsubmit = async e => {
@@ -3316,7 +3316,7 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
       if (!directSpecs.length) return '';
       const hasIdent = directSpecs.some(([f]) => f === 'identifier');
       const otherSpecs = directSpecs.filter(([f]) => f !== 'identifier');
-      const gridHtml = `${hasIdent ? `<label class="f" style="margin-top:6px">Identifier<div style="display:flex;gap:6px"><input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || '')}" value="${esc(item.identifier || '')}" readonly tabindex="-1" minlength="5" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,99}" style="flex:1"><button type="button" class="sm ico" id="metaCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button><button type="button" class="sm" id="metaEditIdentBtn" title="Unlock to edit book identifier">Edit</button></div></label>` : ''}
+      const gridHtml = `${hasIdent ? `<label class="f" style="margin-top:6px">Identifier<div style="display:flex;gap:6px"><input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || '')}" value="${esc(item.identifier || '')}" readonly tabindex="-1" minlength="5" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{4,79}" style="flex:1"><button type="button" class="sm ico" id="metaCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button><button type="button" class="sm" id="metaEditIdentBtn" title="Unlock to edit book identifier">Edit</button></div></label>` : ''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
         ${otherSpecs.map(([f, lbl]) => `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}"></label>`).join('')}
         <label class="f">Page progression<select data-mdirect="page_progression" data-orig="${esc(item.page_progression || 'lr')}">${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>

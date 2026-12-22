@@ -2211,12 +2211,12 @@ def test_edit_book_identifier(tmp_path):
     # Reject invalid / out-of-range / duplicate identifiers before modifying anything
     assert client.patch("/api/items/old.book.id", json={"identifier": "bad id!"}).status_code == 422
     assert client.patch("/api/items/old.book.id", json={"identifier": "abcd"}).status_code == 422      # < 5 chars (IA min)
-    assert client.patch("/api/items/old.book.id", json={"identifier": "a" * 101}).status_code == 422  # > 100 chars (IA max)
+    assert client.patch("/api/items/old.book.id", json={"identifier": "a" * 81}).status_code == 422   # > 80 chars (recommended IA max)
     assert client.patch("/api/items/old.book.id", json={"identifier": ".starts.dot"}).status_code == 422
     assert client.post("/api/items", json={"identifier": "ab12", "title": "Too Short"}).status_code == 422
-    assert client.post("/api/items", json={"identifier": "b" * 101, "title": "Too Long"}).status_code == 422
+    assert client.post("/api/items", json={"identifier": "b" * 81, "title": "Too Long"}).status_code == 422
     assert client.post("/api/items", json={"identifier": "a1234", "title": "Min Valid"}).status_code == 201
-    assert client.post("/api/items", json={"identifier": "a" * 100, "title": "Max Valid"}).status_code == 201
+    assert client.post("/api/items", json={"identifier": "a" * 80, "title": "Max Valid"}).status_code == 201
     assert client.patch("/api/items/old.book.id", json={"identifier": "other.book.id"}).status_code == 409
 
     # Rename via Details PATCH
@@ -2415,7 +2415,7 @@ def test_multilingual_identifier_generation_and_prefix_limits(tmp_path):
     assert kn.status_code == 200
     kn_id = kn.json()["identifier"]
     assert kn_id.startswith("rkas.1265.kannada-sahitya-charitre-")
-    assert IDENTIFIER_RE.match(kn_id) and 5 <= len(kn_id) <= 100
+    assert IDENTIFIER_RE.match(kn_id) and 5 <= len(kn_id) <= 80
     assert kn.json()["non_ascii_input"] is True
 
     hi = client.get("/api/items/suggest-identifier", params={"title": "श्रीमद्भगवद्गीता", "prefix": "sok"})
@@ -2423,11 +2423,11 @@ def test_multilingual_identifier_generation_and_prefix_limits(tmp_path):
     hi_id = hi.json()["identifier"]
     assert hi_id.startswith("sok.shrimadbhagavadgita-") and IDENTIFIER_RE.match(hi_id)
 
-    # 2. Extreme title + long prefix stays strictly within Internet Archive 5..100 limit
+    # 2. Extreme title + long prefix stays strictly within Internet Archive recommended 5..80 limit
     long_res = client.get("/api/items/suggest-identifier", params={"title": "ವಾಯು " * 40, "prefix": "rkas.very.long.prefix." * 3})
     assert long_res.status_code == 200
     lid = long_res.json()["identifier"]
-    assert IDENTIFIER_RE.match(lid) and len(lid) <= 100
+    assert IDENTIFIER_RE.match(lid) and len(lid) <= 80
 
     # 3. Creating books without explicit identifier auto-generates unique transliterated IDs even for identical titles
     b1 = client.post("/api/items", json={"title": "ವಾಯು", "identifier_prefix": "sok."})

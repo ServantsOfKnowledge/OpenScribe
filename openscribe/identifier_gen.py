@@ -5,10 +5,10 @@ import re
 import secrets
 import unicodedata
 
-IDENTIFIER_MAX = 100
+IDENTIFIER_MAX = 80
 IDENTIFIER_MIN = 5
-IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$")
-IDENTIFIER_ERR = "Identifier needs 5 to 100 characters (Internet Archive limit): start with a letter or digit, using letters, digits, dots, dashes or underscores"
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{4,79}$")
+IDENTIFIER_ERR = "Identifier needs 5 to 80 characters (recommended Internet Archive limit): start with a letter or digit, using letters, digits, dots, dashes or underscores"
 
 # Safe lowercase alphanumeric alphabet (omits visually ambiguous 0/O, 1/l)
 _UID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -179,10 +179,10 @@ def compose_identifier(
     uid: str | None = None,
     max_length: int = IDENTIFIER_MAX,
 ) -> str:
-    """Combine clean prefix + transliterated title slug + short unique suffix within 5..100 IA bounds."""
+    """Combine clean prefix + transliterated title slug + short unique suffix within 5..80 IA bounds."""
     uid_part = re.sub(r"[^a-z0-9]", "", (uid or random_uid(4)).lower()) or random_uid(4)
     p = clean_prefix(prefix)
-    # Reserve space for at least 1 slug char + '-' + uid_part (<= 93 chars for prefix)
+    # Reserve space for at least 1 slug char + '-' + uid_part (<= 73 chars for prefix)
     reserve = 2 + len(uid_part)
     if len(p) > max_length - reserve:
         p = p[: max(0, max_length - reserve)]
