@@ -105,8 +105,11 @@
 
     <div style="margin:10px 0 12px"><svg viewBox="0 0 820 420" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
   <defs>
-    <marker id="camArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <marker id="camArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#1b4d3e"/>
+    </marker>
+    <marker id="ledArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
     </marker>
     <marker id="folioArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e40af"/>
@@ -115,21 +118,13 @@
       <stop offset="0%" stop-color="#f8f7f2"/>
       <stop offset="100%" stop-color="#efeee7"/>
     </linearGradient>
-    <linearGradient id="crossCone" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1b4d3e" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#1b4d3e" stop-opacity="0.03"/>
-    </linearGradient>
-    <linearGradient id="folioCone" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#2563eb" stop-opacity="0.03"/>
-    </linearGradient>
     <linearGradient id="lampRayDown" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#d97706" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#d97706" stop-opacity="0.0"/>
+      <stop offset="0%" stop-color="#d97706" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#d97706" stop-opacity="0.02"/>
     </linearGradient>
     <linearGradient id="lampRayUp" x1="0" y1="1" x2="0" y2="0">
       <stop offset="0%" stop-color="#d97706" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#d97706" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#d97706" stop-opacity="0.02"/>
     </linearGradient>
     <pattern id="grid20" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#e4e2d9" stroke-width="0.7"/>
@@ -140,148 +135,144 @@
   <rect x="1" y="1" width="818" height="418" rx="14" fill="url(#grid20)" opacity="0.7"/>
 
   <!-- Zone Headers -->
-  <text x="20" y="21" font-size="9.2" font-weight="700" letter-spacing="0.06em" fill="#1b4d3e">BOOK V-CRADLE (LEFT/RIGHT CROSSED CAMERAS · FRONT &amp; BACK LEDs)</text>
-  <text x="588" y="21" font-size="9.2" font-weight="700" letter-spacing="0.06em" fill="#1e40af">FOLIO / INSERT (FLAT SURFACE)</text>
+  <text x="22" y="24" font-size="9.2" font-weight="700" letter-spacing="0.05em" fill="#1b4d3e">BOOK V-CRADLE (TOP PLAN VIEW — L/R CROSSED CAMERAS · FRONT &amp; BACK LEDs)</text>
+  <text x="588" y="24" font-size="9.2" font-weight="700" letter-spacing="0.05em" fill="#1e40af">FOLIO / INSERT (FLAT SURFACE)</text>
   <line x1="572" y1="14" x2="572" y2="404" stroke="#d1cfc5" stroke-width="1.3" stroke-dasharray="5 4"/>
 
-  <!-- REAR LED BAR (Behind Camera Crossbar, illuminating Front<-Back axis) -->
-  <polygon points="186,52 394,52 496,248 84,248" fill="url(#lampRayDown)"/>
-  <g transform="translate(164,28)">
-    <rect x="0" y="0" width="252" height="22" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
-    <circle cx="11" cy="11" r="2.8" fill="#f59e0b"/><circle cx="20" cy="11" r="2.8" fill="#f59e0b"/>
-    <text x="126" y="14.2" text-anchor="middle" font-size="8.1" font-weight="700" fill="#92400e">BACK LED BAR · 5000K CRI 95+ (Behind Rail)</text>
-    <circle cx="232" cy="11" r="2.8" fill="#f59e0b"/><circle cx="241" cy="11" r="2.8" fill="#f59e0b"/>
+  <!-- REAR LED BAR (Top / Behind Scanner in Plan View) -->
+  <polygon points="150,72 434,72 446,162 138,162" fill="url(#lampRayDown)"/>
+  <g transform="translate(148,46)">
+    <rect x="0" y="0" width="288" height="24" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+    <circle cx="14" cy="12" r="3" fill="#f59e0b"/><circle cx="25" cy="12" r="3" fill="#f59e0b"/>
+    <text x="144" y="15.4" text-anchor="middle" font-size="8.6" font-weight="700" fill="#92400e">REAR LED BAR · 5000K CRI 95+ (Behind Scanner)</text>
+    <circle cx="263" cy="12" r="3" fill="#f59e0b"/><circle cx="274" cy="12" r="3" fill="#f59e0b"/>
+  </g>
+  <line x1="216" y1="70" x2="216" y2="114" stroke="#d97706" stroke-width="1.8" marker-end="url(#ledArr)"/>
+  <line x1="368" y1="70" x2="368" y2="114" stroke="#d97706" stroke-width="1.8" marker-end="url(#ledArr)"/>
+
+  <!-- V-Cradle Open Book Wings (Overhead Plan View) -->
+  <rect x="132" y="112" width="156" height="196" rx="5" fill="#272725"/>
+  <rect x="296" y="112" width="156" height="196" rx="5" fill="#272725"/>
+  <!-- Spine Center Gutter -->
+  <rect x="287" y="106" width="10" height="208" rx="3" fill="#171717"/>
+
+  <!-- Left Page + Color Card + Laser Boundary -->
+  <rect x="142" y="120" width="142" height="180" rx="3" fill="#fffdf7" stroke="#c8c2b4" stroke-width="1.2"/>
+  <rect x="147" y="125" width="132" height="170" fill="none" stroke="#ef4444" stroke-width="1.1" stroke-dasharray="5 3"/>
+  <text x="213" y="286" text-anchor="middle" font-size="9" font-weight="700" fill="#171717">LEFT PAGE</text>
+  <!-- Wireframe lines on Left Page -->
+  <g stroke="#a8a295" stroke-width="1.3" stroke-linecap="round" opacity="0.8">
+    <line x1="160" y1="142" x2="246" y2="142"/>
+    <line x1="160" y1="152" x2="262" y2="152"/>
+    <line x1="160" y1="162" x2="262" y2="162"/>
+  </g>
+  <!-- 24-Patch ColorChecker Card on Left Margin -->
+  <g transform="translate(154,226)">
+    <rect x="0" y="0" width="44" height="32" rx="2.5" fill="#171717" stroke="#555" stroke-width="0.9"/>
+    <rect x="3" y="3" width="5.5" height="5.5" fill="#735244"/><rect x="9.5" y="3" width="5.5" height="5.5" fill="#c29682"/>
+    <rect x="16" y="3" width="5.5" height="5.5" fill="#627a9d"/><rect x="22.5" y="3" width="5.5" height="5.5" fill="#576c43"/>
+    <rect x="29" y="3" width="5.5" height="5.5" fill="#8580b1"/><rect x="35.5" y="3" width="5.5" height="5.5" fill="#67bdaa"/>
+    <rect x="3" y="9.5" width="5.5" height="5.5" fill="#d67e2c"/><rect x="9.5" y="9.5" width="5.5" height="5.5" fill="#505ba6"/>
+    <rect x="16" y="9.5" width="5.5" height="5.5" fill="#c15a63"/><rect x="22.5" y="9.5" width="5.5" height="5.5" fill="#5e3c6c"/>
+    <rect x="29" y="9.5" width="5.5" height="5.5" fill="#9dbc40"/><rect x="35.5" y="9.5" width="5.5" height="5.5" fill="#e0a32e"/>
+    <rect x="3" y="16" width="5.5" height="5.5" fill="#383d96"/><rect x="9.5" y="16" width="5.5" height="5.5" fill="#469449"/>
+    <rect x="16" y="16" width="5.5" height="5.5" fill="#af363c"/><rect x="22.5" y="16" width="5.5" height="5.5" fill="#e7c71f"/>
+    <rect x="29" y="16" width="5.5" height="5.5" fill="#bb5695"/><rect x="35.5" y="16" width="5.5" height="5.5" fill="#0885a1"/>
+    <rect x="3" y="22.5" width="5.5" height="5.5" fill="#f3f3f2"/><rect x="9.5" y="22.5" width="5.5" height="5.5" fill="#c8c8c8"/>
+    <rect x="16" y="22.5" width="5.5" height="5.5" fill="#a0a0a0"/><rect x="22.5" y="22.5" width="5.5" height="5.5" fill="#7a7a79"/>
+    <rect x="29" y="22.5" width="5.5" height="5.5" fill="#555555"/><rect x="35.5" y="22.5" width="5.5" height="5.5" fill="#212121"/>
   </g>
 
-  <!-- Overhead L/R Camera Crossbar -->
-  <line x1="88" y1="84" x2="492" y2="84" stroke="#2c2d2a" stroke-width="3.6" stroke-linecap="round"/>
-  <circle cx="142" cy="84" r="4.5" fill="#1b4d3e"/>
-  <circle cx="438" cy="84" r="4.5" fill="#1b4d3e"/>
-
-  <!-- Crossed Optical Sight Cones (LEFT CAM -> RIGHT PAGE, RIGHT CAM -> LEFT PAGE) -->
-  <polygon points="142,108 292,318 474,234" fill="url(#crossCone)"/>
-  <polygon points="438,108 106,234 288,318" fill="url(#crossCone)"/>
-  <line x1="148" y1="108" x2="386" y2="270" stroke="#1b4d3e" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#camArr)"/>
-  <line x1="432" y1="108" x2="194" y2="270" stroke="#1b4d3e" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#camArr)"/>
-
-  <!-- Left DSLR Camera (Mounted on Operator's Left -> Shoots Right Page) -->
-  <g transform="translate(102,60)">
-    <rect x="0" y="0" width="80" height="34" rx="6" fill="#171717"/>
-    <rect x="30" y="34" width="28" height="13" rx="3" fill="#2d302e" transform="rotate(-24 40 34)"/>
-    <circle cx="40" cy="17" r="9" fill="#1b4d3e" stroke="#8ec7b0" stroke-width="1.5"/>
-    <text x="-4" y="-6" font-size="8.6" font-weight="700" fill="#171717">LEFT CAM (-90°)</text>
-    <text x="0" y="57" font-size="7.8" font-weight="700" fill="#1b4d3e">↘ Shoots Right Page</text>
+  <!-- Right Page + Illustration + Laser Boundary -->
+  <rect x="300" y="120" width="142" height="180" rx="3" fill="#fffdf7" stroke="#c8c2b4" stroke-width="1.2"/>
+  <rect x="305" y="125" width="132" height="170" fill="none" stroke="#ef4444" stroke-width="1.1" stroke-dasharray="5 3"/>
+  <rect x="322" y="138" width="98" height="32" rx="3" fill="#e8f2ed" stroke="#1b4d3e" stroke-width="0.9"/>
+  <g stroke="#a8a295" stroke-width="1.3" stroke-linecap="round" opacity="0.8">
+    <line x1="322" y1="248" x2="420" y2="248"/>
+    <line x1="322" y1="258" x2="404" y2="258"/>
   </g>
+  <text x="371" y="286" text-anchor="middle" font-size="9" font-weight="700" fill="#171717">RIGHT PAGE</text>
 
-  <!-- Right DSLR Camera (Mounted on Operator's Right -> Shoots Left Page) -->
-  <g transform="translate(398,60)">
-    <rect x="0" y="0" width="80" height="34" rx="6" fill="#171717"/>
-    <rect x="22" y="34" width="28" height="13" rx="3" fill="#2d302e" transform="rotate(24 40 34)"/>
-    <circle cx="40" cy="17" r="9" fill="#1b4d3e" stroke="#8ec7b0" stroke-width="1.5"/>
-    <text x="0" y="-6" font-size="8.6" font-weight="700" fill="#171717">RIGHT CAM (+90°)</text>
-    <text x="-8" y="57" font-size="7.8" font-weight="700" fill="#1b4d3e">↙ Shoots Left Page</text>
+  <!-- Camera Rail Axis (Left <-> Right) + Crossed Sight Arrows -->
+  <line x1="18" y1="208" x2="564" y2="208" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="4 3"/>
+
+  <!-- Left Camera (Mounted on Operator's Left -> Cross-shoots Right Page) -->
+  <g transform="translate(22,190)">
+    <rect x="0" y="0" width="76" height="36" rx="6" fill="#171717"/>
+    <rect x="76" y="10" width="10" height="16" rx="2" fill="#2d302e"/>
+    <circle cx="38" cy="18" r="9.5" fill="#1b4d3e" stroke="#8ec7b0" stroke-width="1.5"/>
+    <text x="38" y="-7" text-anchor="middle" font-size="8.4" font-weight="700" fill="#171717">LEFT CAM (-90°)</text>
   </g>
+  <line x1="108" y1="199" x2="366" y2="199" stroke="#1b4d3e" stroke-width="2" stroke-dasharray="6 3" marker-end="url(#camArr)"/>
+  <rect x="314" y="182" width="114" height="16" rx="4" fill="#e8f2ed" stroke="#b8d3c5" stroke-width="0.9"/>
+  <text x="371" y="193" text-anchor="middle" font-size="7.8" font-weight="700" fill="#1b4d3e">Cam L → Right Page</text>
 
-  <!-- Archival V-Cradle Base -->
-  <path d="M 52 246 L 290 338 L 528 246 L 528 262 L 290 354 L 52 262 Z" fill="#272725"/>
-  <rect x="276" y="330" width="28" height="28" rx="4" fill="#171717"/>
-
-  <!-- Open Heritage Book on V-Cradle -->
-  <!-- Left Cover + Pages (Captured by RIGHT CAM) -->
-  <path d="M 74 239 L 285 320 L 285 330 L 70 248 Z" fill="#5c3a21"/>
-  <path d="M 82 230 Q 182 256 288 316 L 288 323 L 78 241 Z" fill="#e5dfd1"/>
-  <path d="M 88 223 Q 186 248 290 310 L 288 317 Q 182 258 82 230 Z" fill="#fffdf7" stroke="#c8c2b4" stroke-width="1.2"/>
-  <text x="144" y="266" font-size="8" font-weight="700" fill="#1b4d3e" transform="rotate(17 144 266)">LEFT PAGE (← Right Cam)</text>
-  <g stroke="#9a9588" stroke-width="1.3" stroke-linecap="round" opacity="0.85">
-    <line x1="126" y1="274" x2="244" y2="307"/>
-    <line x1="122" y1="283" x2="236" y2="315"/>
-    <line x1="118" y1="292" x2="210" y2="318"/>
+  <!-- Right Camera (Mounted on Operator's Right -> Cross-shoots Left Page) -->
+  <g transform="translate(486,190)">
+    <rect x="0" y="0" width="76" height="36" rx="6" fill="#171717"/>
+    <rect x="-10" y="10" width="10" height="16" rx="2" fill="#2d302e"/>
+    <circle cx="38" cy="18" r="9.5" fill="#1b4d3e" stroke="#8ec7b0" stroke-width="1.5"/>
+    <text x="38" y="-7" text-anchor="middle" font-size="8.4" font-weight="700" fill="#171717">RIGHT CAM (+90°)</text>
   </g>
+  <line x1="476" y1="217" x2="218" y2="217" stroke="#1b4d3e" stroke-width="2" stroke-dasharray="6 3" marker-end="url(#camArr)"/>
+  <rect x="156" y="223" width="114" height="16" rx="4" fill="#e8f2ed" stroke="#b8d3c5" stroke-width="0.9"/>
+  <text x="213" y="234" text-anchor="middle" font-size="7.8" font-weight="700" fill="#1b4d3e">Left Page ← Cam R</text>
 
-  <!-- Right Cover + Pages (Captured by LEFT CAM) -->
-  <path d="M 506 239 L 295 320 L 295 330 L 510 248 Z" fill="#5c3a21"/>
-  <path d="M 498 230 Q 398 256 292 316 L 292 323 L 502 241 Z" fill="#e5dfd1"/>
-  <path d="M 492 223 Q 394 248 290 310 L 292 317 Q 398 258 498 230 Z" fill="#fffdf7" stroke="#c8c2b4" stroke-width="1.2"/>
-  <text x="336" y="294" font-size="8" font-weight="700" fill="#1b4d3e" transform="rotate(-17 336 294)">RIGHT PAGE (Left Cam →)</text>
-  <g stroke="#9a9588" stroke-width="1.3" stroke-linecap="round" opacity="0.85">
-    <line x1="348" y1="304" x2="454" y2="273"/>
-    <line x1="354" y1="312" x2="458" y2="282"/>
-    <line x1="378" y1="315" x2="444" y2="295"/>
+  <!-- FRONT LED BAR (Bottom / Operator Side in Plan View) -->
+  <polygon points="150,348 434,348 446,260 138,260" fill="url(#lampRayUp)"/>
+  <line x1="216" y1="348" x2="216" y2="306" stroke="#d97706" stroke-width="1.8" marker-end="url(#ledArr)"/>
+  <line x1="368" y1="348" x2="368" y2="306" stroke="#d97706" stroke-width="1.8" marker-end="url(#ledArr)"/>
+  <g transform="translate(144,348)">
+    <rect x="0" y="0" width="296" height="24" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+    <circle cx="14" cy="12" r="3" fill="#f59e0b"/><circle cx="25" cy="12" r="3" fill="#f59e0b"/>
+    <text x="148" y="15.4" text-anchor="middle" font-size="8.6" font-weight="700" fill="#92400e">FRONT LED BAR · Operator Side (45°)</text>
+    <circle cx="271" cy="12" r="3" fill="#f59e0b"/><circle cx="282" cy="12" r="3" fill="#f59e0b"/>
   </g>
+  <text x="292" y="384" text-anchor="middle" font-size="7.8" font-weight="600" fill="#434340">Operator stands here · Lights Front &amp; Back clear glare from L/R lenses</text>
 
-  <!-- 24-Patch ColorChecker Card on Left Wing Margin -->
-  <g transform="translate(26,214) rotate(16)">
-    <rect x="0" y="0" width="50" height="36" rx="3" fill="#171717" stroke="#555" stroke-width="1"/>
-    <rect x="3" y="3" width="7" height="7" fill="#735244"/><rect x="11" y="3" width="7" height="7" fill="#c29682"/>
-    <rect x="19" y="3" width="7" height="7" fill="#627a9d"/><rect x="27" y="3" width="7" height="7" fill="#576c43"/>
-    <rect x="35" y="3" width="7" height="7" fill="#8580b1"/><rect x="43" y="3" width="5" height="7" fill="#67bdaa"/>
-    <rect x="3" y="11" width="7" height="7" fill="#d67e2c"/><rect x="11" y="11" width="7" height="7" fill="#505ba6"/>
-    <rect x="19" y="11" width="7" height="7" fill="#c15a63"/><rect x="27" y="11" width="7" height="7" fill="#5e3c6c"/>
-    <rect x="35" y="11" width="7" height="7" fill="#9dbc40"/><rect x="43" y="11" width="5" height="7" fill="#e0a32e"/>
-    <rect x="3" y="19" width="7" height="7" fill="#383d96"/><rect x="11" y="19" width="7" height="7" fill="#469449"/>
-    <rect x="19" y="19" width="7" height="7" fill="#af363c"/><rect x="27" y="19" width="7" height="7" fill="#e7c71f"/>
-    <rect x="35" y="19" width="7" height="7" fill="#bb5695"/><rect x="43" y="19" width="5" height="7" fill="#0885a1"/>
-    <rect x="3" y="27" width="7" height="6" fill="#f3f3f2"/><rect x="11" y="27" width="7" height="6" fill="#c8c8c8"/>
-    <rect x="19" y="27" width="7" height="6" fill="#a0a0a0"/><rect x="27" y="27" width="7" height="6" fill="#7a7a79"/>
-    <rect x="35" y="27" width="7" height="6" fill="#555555"/><rect x="43" y="27" width="5" height="6" fill="#212121"/>
-  </g>
-
-  <!-- Laser Book-Edge Guide Lines -->
-  <path d="M 85 219 L 289 306 L 494 219" fill="none" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="5 4"/>
-
-  <!-- FRONT LED BAR (Operator Side, Lighting Rearward 45 deg across V-Cradle) -->
-  <polygon points="182,366 398,366 476,262 104,262" fill="url(#lampRayUp)"/>
-  <g transform="translate(174,364)">
-    <rect x="0" y="0" width="232" height="22" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
-    <circle cx="14" cy="11" r="3" fill="#f59e0b"/><circle cx="25" cy="11" r="3" fill="#f59e0b"/>
-    <text x="116" y="14.2" text-anchor="middle" font-size="8.3" font-weight="700" fill="#92400e">FRONT LED BAR · Operator Side (45°)</text>
-    <circle cx="207" cy="11" r="3" fill="#f59e0b"/><circle cx="218" cy="11" r="3" fill="#f59e0b"/>
-  </g>
-
-  <!-- Archival Dual Scale Ruler Bar (Bottom under V-Cradle) -->
-  <g transform="translate(88,394)">
+  <!-- Archival Dual Scale Ruler Bar (Bottom) -->
+  <g transform="translate(90,393)">
     <rect x="0" y="0" width="404" height="15" rx="3" fill="#ffffff" stroke="#171717" stroke-width="1"/>
-    <line x1="20" y1="0" x2="20" y2="6" stroke="#171717"/><line x1="40" y1="0" x2="40" y2="4" stroke="#171717"/>
-    <line x1="60" y1="0" x2="60" y2="6" stroke="#171717"/><line x1="100" y1="0" x2="100" y2="8" stroke="#171717"/>
-    <line x1="140" y1="0" x2="140" y2="8" stroke="#171717"/><line x1="202" y1="0" x2="202" y2="11" stroke="#1b4d3e" stroke-width="1.4"/>
+    <line x1="20" y1="0" x2="20" y2="6" stroke="#171717"/><line x1="60" y1="0" x2="60" y2="6" stroke="#171717"/>
+    <line x1="100" y1="0" x2="100" y2="8" stroke="#171717"/><line x1="140" y1="0" x2="140" y2="8" stroke="#171717"/>
+    <line x1="202" y1="0" x2="202" y2="11" stroke="#1b4d3e" stroke-width="1.4"/>
     <line x1="260" y1="0" x2="260" y2="8" stroke="#171717"/><line x1="300" y1="0" x2="300" y2="8" stroke="#171717"/>
     <line x1="340" y1="0" x2="340" y2="6" stroke="#171717"/><line x1="380" y1="0" x2="380" y2="6" stroke="#171717"/>
     <text x="10" y="11.5" font-size="7.2" font-weight="700" fill="#171717">cm / mm</text>
     <text x="358" y="11.5" font-size="7.2" font-weight="700" fill="#1b4d3e">inches</text>
   </g>
 
-  <!-- RIGHT PANEL: Dedicated Separate Flat Folio Copy Stand (NOT on V-Cradle) -->
-  <!-- Stand Column + Overhead Arm -->
-  <rect x="780" y="64" width="10" height="258" rx="3" fill="#2c2d2a"/>
-  <rect x="668" y="64" width="122" height="8" rx="3" fill="#2c2d2a"/>
+  <!-- RIGHT PANEL: Dedicated Separate Flat Folio Station (NOT on V-Cradle) -->
+  <!-- Flat Platen Bed & Loose Sheet -->
+  <rect x="606" y="112" width="172" height="196" rx="6" fill="#272725"/>
+  <rect x="616" y="122" width="152" height="176" rx="3" fill="#fffdf7" stroke="#94a3b8" stroke-width="1.2"/>
+  <rect x="628" y="136" width="128" height="36" rx="3" fill="#dbeafe" stroke="#2563eb" stroke-width="0.9"/>
+  <g stroke="#9a9588" stroke-width="1.3" stroke-linecap="round">
+    <line x1="628" y1="254" x2="742" y2="254"/>
+    <line x1="628" y1="264" x2="722" y2="264"/>
+  </g>
+  <text x="692" y="286" text-anchor="middle" font-size="8.4" font-weight="700" fill="#1e40af">Flat Platen Bed</text>
 
-  <!-- Folio Sight Cone -->
-  <polygon points="688,108 606,294 770,294" fill="url(#folioCone)"/>
-  <line x1="688" y1="108" x2="688" y2="288" stroke="#1e40af" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#folioArr)"/>
-
-  <!-- Folio Overhead Camera -->
-  <g transform="translate(652,58)">
-    <rect x="0" y="0" width="72" height="34" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.7"/>
-    <rect x="22" y="34" width="28" height="12" rx="2.5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
-    <circle cx="36" cy="17" r="8" fill="#2563eb"/>
-    <text x="36" y="-8" text-anchor="middle" font-size="8.6" font-weight="700" fill="#1e40af">FOLIO / INSERT CAM</text>
+  <!-- Separate Overhead Folio Camera -->
+  <g transform="translate(652,192)">
+    <rect x="0" y="0" width="80" height="36" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+    <circle cx="40" cy="18" r="8.5" fill="#2563eb"/>
+    <text x="40" y="-7" text-anchor="middle" font-size="8.2" font-weight="700" fill="#1e40af">FOLIO / INSERT CAM</text>
+    <text x="40" y="49" text-anchor="middle" font-size="7.4" font-weight="600" fill="#1e40af">Overhead Flat Capture</text>
   </g>
 
-  <!-- Flat Copy-Stand Platen Bed + Loose Sheet -->
-  <rect x="592" y="314" width="198" height="14" rx="4" fill="#272725"/>
-  <rect x="610" y="294" width="160" height="20" rx="2" fill="#fffdf7" stroke="#94a3b8" stroke-width="1.2"/>
-  <rect x="626" y="300" width="54" height="8" rx="1.5" fill="#dbeafe" stroke="#2563eb" stroke-width="0.8"/>
-  <line x1="690" y1="302" x2="754" y2="302" stroke="#9a9588" stroke-width="1.2"/>
-  <line x1="690" y1="307" x2="742" y2="307" stroke="#9a9588" stroke-width="1.2"/>
-  <text x="690" y="344" text-anchor="middle" font-size="8.2" font-weight="700" fill="#1e40af">Flat Platen Surface</text>
-  <text x="690" y="357" text-anchor="middle" font-size="7.5" fill="#434340">(Maps, Loose Sheets &amp; Plates)</text>
+  <!-- Copy-Stand Diffused Lamps on Sides of Flat Platen -->
+  <rect x="584" y="142" width="14" height="136" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+  <rect x="786" y="142" width="14" height="136" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+  <text x="692" y="328" text-anchor="middle" font-size="7.7" font-weight="700" fill="#1e40af">Separate Flat Surface (Not on V-Cradle)</text>
+  <text x="692" y="341" text-anchor="middle" font-size="7.3" fill="#434340">Maps, Plates, Folios &amp; Fragile Spines</text>
 
-  <!-- Compact Callout Pills (Bottom Right & Left Clear Space) -->
-  <g font-size="8.4" font-weight="600">
-    <rect x="590" y="372" width="198" height="20" rx="10" fill="#fff" stroke="#bcd6ce"/>
-    <text x="600" y="385" fill="#1b4d3e">✓ 24-Patch ColorChecker &amp; 1:1 Crop</text>
-    <rect x="590" y="395" width="198" height="18" rx="9" fill="#fff" stroke="#cbd5e1"/>
-    <text x="600" y="407" fill="#171717">✓ Live Self-QA · JP2 + Searchable PDF</text>
+  <!-- Compact Callout Pills (Bottom Right) -->
+  <g font-size="8.3" font-weight="600">
+    <rect x="590" y="362" width="204" height="20" rx="10" fill="#fff" stroke="#bcd6ce"/>
+    <text x="601" y="375" fill="#1b4d3e">✓ 24-Patch ColorChecker &amp; 1:1 Crop</text>
+    <rect x="590" y="388" width="204" height="20" rx="10" fill="#fff" stroke="#cbd5e1"/>
+    <text x="601" y="401" fill="#171717">✓ Live Self-QA · JP2 + Searchable PDF</text>
   </g>
 </svg></div>
 
