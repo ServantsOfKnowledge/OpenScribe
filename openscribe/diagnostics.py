@@ -807,7 +807,7 @@ def collect_system_info(station) -> dict:
     }
 
 
-def collect_diagnostics(station) -> dict:
+def collect_diagnostics(station, *, cameras: list[dict] | None = None) -> dict:
     """Gather safe, read-only station diagnostics for local display and portal sync."""
     os_name = platform.system()
     try:
@@ -816,7 +816,7 @@ def collect_diagnostics(station) -> dict:
         disk_free_gb = None
     books_dir = station.local_books_dir()
     outbox_count = sum(1 for p in books_dir.iterdir() if p.is_dir()) if books_dir.exists() else 0
-    cam_statuses = {c["role"]: c for c in station.rig.status()}
+    cam_statuses = {c["role"]: c for c in (cameras if cameras is not None else station.rig.status())}
     cameras = []
     for role, cfg in station.s.cameras.items():
         st = cam_statuses.get(role, {})

@@ -950,7 +950,7 @@ function renderPortal(p) {
 }
 let camPollBusy = false;
 const refreshLiveCams = async () => {
-  if (!me || !cfg || busy || camPollBusy || document.hidden) return;
+  if (!me || !cfg || busy || captureInFlight || queuedCapture || camPollBusy || document.hidden) return;
   camPollBusy = true;
   try { renderCams(await api('GET', '/api/cameras')); } catch (e) {}
   camPollBusy = false;
@@ -958,7 +958,7 @@ const refreshLiveCams = async () => {
 setInterval(refreshLiveCams, 15000);
 window.addEventListener('focus', refreshLiveCams);
 document.addEventListener('fullscreenchange', () => { if (item && ['capture', 'pages'].includes(tab)) render(); });
-setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
+setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled && !busy && !captureInFlight && !queuedCapture && !document.hidden) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
 function setNav(page) {
   syncScribeFullscreen(true);
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
@@ -1387,7 +1387,8 @@ const bookPageCount = (obj = item) => (obj && Array.isArray(obj.leaves)) ? obj.l
 const isOpen = () => ['identifier_assigned', 'scribing'].includes(item.state);
 const reviewing = () => isOpen() || item.state === 'ready_for_packaging';
 const canEditLeaves = () => reviewing() || item.state === 'under_correction';
-const ver = l => `v=${l.retakes}-${Math.round(l.captured_at * 100)}-${l.rotate_degree}-${l.width || 0}x${l.height || 0}-${l.processing ? 'p' : Math.round((l.blur_score || 0) * 10)}`;
+const ver = l => `v=${l.retakes}-${Math.round(l.captured_at * 100)}-${l.rotate_degree}-${l.width || 0}x${l.height || 0}-${l.has_original ? 'o' : 'n'}`;
+const rawVer = l => `v=${l.retakes}-${Math.round(l.captured_at * 100)}-${l.rotate_degree}`;
 function isLaserSetupStage() {
   return !!(item && item.laser_workflow && item.laser_workflow.stage === 'setup_spread1' && canEditLeaves());
 }
@@ -1414,9 +1415,9 @@ function showLaserOverlayOnFrame(l) {
   return !!(cfg && cfg.laser_guide && cfg.laser_guide.enabled && !lc.locked);
 }
 const cropShowsRawFor = l => !!(l && cropDraft && sel === l.leaf_number && l.has_original);
-const previewUrl = l => (viewRaw || showingLaserRawFor(l) || cropShowsRawFor(l)) && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?${ver(l)}` : `${base()}/leaves/${l.leaf_number}/thumb?${ver(l)}`;
+const previewUrl = l => (viewRaw || showingLaserRawFor(l) || cropShowsRawFor(l)) && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?size=preview&${rawVer(l)}` : `${base()}/leaves/${l.leaf_number}/thumb?${ver(l)}`;
 const smallUrl = l => `${base()}/leaves/${l.leaf_number}/thumb?size=small&${ver(l)}`;
-const fullUrl = l => (viewRaw || showingLaserRawFor(l) || cropShowsRawFor(l)) && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?${ver(l)}` : `${base()}/leaves/${l.leaf_number}/image?${ver(l)}`;
+const fullUrl = l => (viewRaw || showingLaserRawFor(l) || cropShowsRawFor(l)) && l.has_raw ? `${base()}/leaves/${l.leaf_number}/raw?${rawVer(l)}` : `${base()}/leaves/${l.leaf_number}/image?${ver(l)}`;
 const leafQaWarns = l => (l.qa_notes || []).filter(n => n.severity === 'warn' || n.severity === 'error');
 function leafCropInfo(l) {
   if (!l) return {cropped: false, trimPct: 0, noteText: ''};
@@ -5167,6 +5168,7 @@ function mountEmbeddedMagnifier({stage, hitEl, img, state, initialZoom, onZoomCh
   stage.append(dot, loupe);
 
   let zoom = initialZoom || 0.25;
+  let wantFull = calMode || zoom >= 0.4;
   const getBox = src => {
     if (!src) return null;
     if (src.boxMode === 'tight') {
@@ -5221,17 +5223,26 @@ function mountEmbeddedMagnifier({stage, hitEl, img, state, initialZoom, onZoomCh
     let nat = src.url.startsWith('data:') && img.naturalWidth
       ? {w: img.naturalWidth, h: img.naturalHeight}
       : natural.get(src.url);
+    let drawUrl = src.url;
     if (!nat) {
-      fetchFull(src.url);
-      loupeImg.style.backgroundImage = 'none';
-      lmsg.textContent = 'Loading…';
-      lmsg.hidden = false;
-      return;
+      if (wantFull || zoom >= 0.4) {
+        fetchFull(src.url);
+      }
+      if (img.complete && img.naturalWidth > 0 && img.src) {
+        // Use already-loaded preview thumbnail at low zoom so scanning never blocks on eager 24MP downloads
+        nat = {w: src.fullW || img.naturalWidth, h: src.fullH || img.naturalHeight};
+        drawUrl = img.currentSrc || img.src;
+      } else {
+        loupeImg.style.backgroundImage = 'none';
+        lmsg.textContent = (wantFull || zoom >= 0.4) ? 'Loading…' : '';
+        lmsg.hidden = !(wantFull || zoom >= 0.4);
+        return;
+      }
     }
     lmsg.hidden = true;
     const bw = nat.w * zoom, bh = nat.h * zoom;
     loupeImg.style.transform = deg ? `rotate(${deg}deg)` : '';
-    loupeImg.style.backgroundImage = `url("${src.url}")`;
+    loupeImg.style.backgroundImage = `url("${drawUrl}")`;
     loupeImg.style.backgroundSize = `${bw}px ${bh}px`;
     loupeImg.style.backgroundPosition = `${size / 2 - rx * bw}px ${size / 2 - ry * bh}px`;
   };
@@ -5239,6 +5250,7 @@ function mountEmbeddedMagnifier({stage, hitEl, img, state, initialZoom, onZoomCh
   const aimAtPointer = (e, pinIt = false) => {
     const src = getSource();
     if (!src || state.off) return false;
+    wantFull = true;
     const box = getBox(src);
     if (!box) return false;
     const sx = (e.clientX - box.ox) / box.dw, sy = (e.clientY - box.oy) / box.dh;
@@ -5253,6 +5265,7 @@ function mountEmbeddedMagnifier({stage, hitEl, img, state, initialZoom, onZoomCh
   const onWheel = e => {
     const src = getSource();
     if (!src || state.off) return;
+    wantFull = true;
     e.preventDefault();
     e.stopPropagation();
     zoom = Math.min(4, Math.max(0.1, zoom * (e.deltaY < 0 ? 1.25 : 0.8)));
@@ -5262,6 +5275,7 @@ function mountEmbeddedMagnifier({stage, hitEl, img, state, initialZoom, onZoomCh
 
   zbadge.onclick = e => {
     e.stopPropagation();
+    wantFull = true;
     state.pinned = !state.pinned;
     refresh();
   };
@@ -5306,7 +5320,7 @@ function attachMagnifier(frameEl) {
       localStorage.mag = rounded;
       $$('[data-mag]').forEach(b => b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.mag - z) < 0.015)));
     },
-    getSource: () => url ? {url, deg: 0, boxMode: 'contain'} : null,
+    getSource: () => url ? {url, deg: 0, boxMode: 'contain', fullW: +frameEl.dataset.pw || 0, fullH: +frameEl.dataset.ph || 0} : null,
   });
 }
 

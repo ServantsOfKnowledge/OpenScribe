@@ -379,6 +379,16 @@ def _get_shell_session(port_arg: str, ptp_ip: bool = False) -> _GphotoShellSessi
         return sess
 
 
+def has_live_shell(port: str, ptp_ip: bool = False) -> bool:
+    """True when a persistent gphoto2 shell process is currently open and alive for `port`."""
+    if not port or os.environ.get("OPENSCRIBE_GPHOTO2_PERSISTENT", "1") == "0":
+        return False
+    parg = _port_arg(port, ptp_ip)
+    with _SHELL_LOCK:
+        sess = _SHELL_SESSIONS.get(parg)
+        return bool(sess is not None and not sess._retired and sess._proc is not None and sess._proc.poll() is None)
+
+
 def release_shell_sessions(port_arg: str | None = None) -> None:
     """Close persistent gphoto2 shells so detect, config reads, or shutdown can claim USB."""
     with _SHELL_LOCK:
@@ -561,6 +571,15 @@ class Gphoto2Camera(Camera):
         self._rebind_fn = rebind_fn
 
     def status(self) -> dict:
+        if has_live_shell(self.port, ptp_ip=False):
+            return {
+                "role": self.role,
+                "model": self.model or "USB PTP Class Camera",
+                "port": self.port,
+                "serial": self.serial,
+                "ok": True,
+                "detail": "",
+            }
         try:
             ports = {p: model for model, p in detect_cameras()}
         except CameraError as exc:

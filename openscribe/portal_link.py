@@ -255,7 +255,7 @@ class PortalLink:
         with st._jobs_lock:
             queued = sum(1 for f in st._jobs.values() if not f.done())
         try:
-            diagnostics = collect_diagnostics(st)
+            diagnostics = collect_diagnostics(st, cameras=cameras)
         except Exception as exc:
             diagnostics = {"error": str(exc)}
         offline_summary = {

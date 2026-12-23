@@ -91,6 +91,7 @@ class Station:
         self._capture_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cap")
         self._proc_pool = ThreadPoolExecutor(max_workers=min(4, max(2, workers)), thread_name_prefix="proc")
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jp2")
+        self._ocr_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
         self._pkg_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pkg")
         self.throttle = auth.LoginThrottle()
         self.log_buffer = StationLogBuffer()
@@ -121,6 +122,7 @@ class Station:
         self._capture_pool.shutdown(wait=True)
         self._proc_pool.shutdown(wait=True)
         self._pool.shutdown(wait=True)
+        self._ocr_pool.shutdown(wait=True)
 
     def prewarm_cameras(self, roles: list[str] | None = None) -> dict[str, bool]:
         """Warm up persistent gphoto2/tethered camera sessions ahead of first trigger."""
@@ -789,15 +791,18 @@ class Station:
     def _evaluate_leaf_qa_img(self, work, rotate_degree: int, page_type: str, blur_score: float,
                               auto_actions: list[str] | None = None,
                               *, known_skew: float | None = None,
-                              check_border: bool = True) -> tuple[list[dict], float, float]:
-        """Run automated on-the-fly QA checks on an already-upright BGR NumPy array (resizing first)."""
+                              check_border: bool = True,
+                              small_bgr=None) -> tuple[list[dict], float, float]:
+        """Run automated on-the-fly QA checks on an already-upright BGR NumPy array (resizing once)."""
         import numpy as np
         cv2 = processor.cv2
         if work is None:
             return [], -1.0, 0.0
         h, w = work.shape[:2]
-        scale = min(1.0, 900.0 / max(1, h, w))
-        small_bgr = cv2.resize(work, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else work
+        if small_bgr is None:
+            scale = min(1.0, 960.0 / max(1, h, w))
+            small_bgr = cv2.resize(work, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else work
+        sh, sw = small_bgr.shape[:2]
         small_gray = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2GRAY)
         mean_luma = round(float(np.mean(small_gray)), 1)
         std_luma = round(float(np.std(small_gray)), 1)
@@ -816,7 +821,7 @@ class Station:
             notes.append({"code": "auto_processed", "severity": "info", "source": "system",
                           "note": "On-the-fly: " + ", ".join(auto_actions), "ts": now})
         if page_type == "Color Card":
-            has_card, _ = self._detect_color_card(work)
+            has_card, _ = self._detect_color_card(small_bgr)
             if not has_card:
                 notes.append({
                     "code": "missing_color_card",
@@ -837,22 +842,27 @@ class Station:
         if page_type in ("Normal", "Title", "Technical", "Index") and clipped_white > 0.28:
             notes.append({"code": "overexposed", "severity": "warn", "source": "system",
                           "note": f"Overexposed / blown highlights ({int(clipped_white * 100)}% clipped white — lower exposure or dim lamps)", "ts": now})
-        # Light-source uniformity & specular hotspot checks on the actual page area (not dark cradle cloth)
+        # Light-source uniformity & specular hotspot checks on the actual page area (cache crop detect once)
         light_gray = small_gray
+        cached_box: list[int] | None = None
+        box_computed = False
+        already_cropped = any("cropped" in a for a in (auto_actions or []))
         p20_img = float(np.percentile(small_gray, 20))
-        if page_type != "Color Card" and p20_img <= 60.0 and not any("cropped" in a for a in (auto_actions or [])):
-            page_box = self._detect_crop(work)
-            if page_box is not None:
-                px0, py0, px1, py1 = page_box
-                sx, sy = small_gray.shape[1] / max(1, w), small_gray.shape[0] / max(1, h)
-                bx0, by0 = max(0, int(px0 * sx)), max(0, int(py0 * sy))
-                bx1, by1 = min(small_gray.shape[1], int(px1 * sx)), min(small_gray.shape[0], int(py1 * sy))
-                if bx1 - bx0 >= 40 and by1 - by0 >= 40:
-                    light_gray = small_gray[by0:by1, bx0:bx1]
+        if page_type != "Color Card" and p20_img <= 60.0 and not already_cropped:
+            s_box = self._detect_crop(small_bgr)
+            box_computed = True
+            if s_box is not None:
+                cached_box = [
+                    int(round(s_box[0] * (w / max(1, sw)))), int(round(s_box[1] * (h / max(1, sh)))),
+                    int(round(s_box[2] * (w / max(1, sw)))), int(round(s_box[3] * (h / max(1, sh)))),
+                ]
+                px0, py0, px1, py1 = s_box
+                if px1 - px0 >= 40 and py1 - py0 >= 40:
+                    light_gray = small_gray[py0:py1, px0:px1]
         mean_luma = round(float(np.mean(light_gray)), 1)
-        sh, sw = light_gray.shape
-        iy0, iy1 = int(sh * 0.12), int(sh * 0.88)
-        ix0, ix1 = int(sw * 0.12), int(sw * 0.88)
+        lsh, lsw = light_gray.shape
+        iy0, iy1 = int(lsh * 0.12), int(lsh * 0.88)
+        ix0, ix1 = int(lsw * 0.12), int(lsw * 0.88)
         core = light_gray[iy0:iy1, ix0:ix1] if (iy1 > iy0 + 20 and ix1 > ix0 + 20) else light_gray
         ch, cw = core.shape
         if page_type in ("Normal", "Title", "Technical", "Index", "Cover") and ch >= 20 and cw >= 20 and std_luma >= 8.0:
@@ -888,10 +898,16 @@ class Station:
             if abs(skew_angle) > 2.0:
                 notes.append({"code": "skewed", "severity": "warn", "source": "system",
                               "note": f"Page skewed {skew_angle:+.1f}° — straighten recommended", "ts": now})
-        if check_border and page_type != "Color Card" and not any("cropped" in a for a in (auto_actions or [])):
-            box = self._detect_crop(work)
-            if box is not None:
-                kept = ((box[2] - box[0]) * (box[3] - box[1])) / max(1, w * h)
+        if check_border and page_type != "Color Card" and not already_cropped:
+            if not box_computed:
+                s_box = self._detect_crop(small_bgr)
+                if s_box is not None:
+                    cached_box = [
+                        int(round(s_box[0] * (w / max(1, sw)))), int(round(s_box[1] * (h / max(1, sh)))),
+                        int(round(s_box[2] * (w / max(1, sw)))), int(round(s_box[3] * (h / max(1, sh)))),
+                    ]
+            if cached_box is not None:
+                kept = ((cached_box[2] - cached_box[0]) * (cached_box[3] - cached_box[1])) / max(1, w * h)
                 trimmed_pct = round((1.0 - kept) * 100)
                 if trimmed_pct >= 6:
                     notes.append({"code": "unwanted_border", "severity": "info", "source": "system",
@@ -970,10 +986,14 @@ class Station:
         if page_type != "Color Card":
             self._queue_ocr(identifier, leaf_number, rotate_degree, force=(page_type in ("Title", "Technical", "Index")))
         if work_bgr is not None:
-            blur = self.compute_blur_score(work_bgr)
+            cv2 = processor.cv2
+            bh, bw = work_bgr.shape[:2]
+            bscale = min(1.0, 900.0 / max(1, bh, bw))
+            small_bgr = cv2.resize(work_bgr, (max(1, int(bw * bscale)), max(1, int(bh * bscale))), interpolation=cv2.INTER_AREA) if bscale < 1 else work_bgr
+            blur = self.compute_blur_score(small_bgr)
             sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa_img(
                 work_bgr, rotate_degree, page_type, blur, auto_actions=auto_actions,
-                known_skew=known_skew, check_border=(fixed_box is None),
+                known_skew=known_skew, check_border=(fixed_box is None), small_bgr=small_bgr,
             )
         else:
             blur = self.compute_blur_score(path)
@@ -1055,12 +1075,15 @@ class Station:
                 self._write_thumbs_from_source(proc_jpeg, uid, leaf_number, rotation, upright_bgr=work_bgr)
             cached_rw, cached_rh = int(cur_leaf.get("raw_width") or 0), int(cur_leaf.get("raw_height") or 0)
             if work_bgr is not None:
+                cv2 = processor.cv2
                 h, w = int(work_bgr.shape[0]), int(work_bgr.shape[1])
                 raw_w, raw_h = (cached_rw, cached_rh) if (cached_rw > 0 and cached_rh > 0) else self._upright_dims_bytes(jpeg, rotation)
-                blur = self.compute_blur_score(work_bgr)
+                bscale = min(1.0, 900.0 / max(1, h, w))
+                small_bgr = cv2.resize(work_bgr, (max(1, int(w * bscale)), max(1, int(h * bscale))), interpolation=cv2.INTER_AREA) if bscale < 1 else work_bgr
+                blur = self.compute_blur_score(small_bgr)
                 sys_notes, mean_luma, skew_angle = self._evaluate_leaf_qa_img(
                     work_bgr, rotation, page_type, blur, auto_actions=auto_actions,
-                    known_skew=known_skew, check_border=(use_fixed is None),
+                    known_skew=known_skew, check_border=(use_fixed is None), small_bgr=small_bgr,
                 )
             else:
                 w, h = self._upright_dims_bytes(proc_jpeg, rotation)
@@ -1264,7 +1287,7 @@ class Station:
 
         def job() -> None:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            convert_to_jp2(src, dst, ratio)  # writes to a temp name, then renames
+            convert_to_jp2(src, dst, ratio, threads=1)  # 1 thread per pool worker avoids oversubscribing capture/proc CPUs
 
         with self._jobs_lock:
             self._jobs[(key, leaf_number)] = self._pool.submit(job)
@@ -1332,7 +1355,7 @@ class Station:
             ocr_leaf_text(src, rotate_degree, ocr_dir, leaf_number, lang=lang, dpi=ppi)
 
         with self._jobs_lock:
-            self._ocr_jobs[(key, leaf_number)] = self._pool.submit(job)
+            self._ocr_jobs[(key, leaf_number)] = self._ocr_pool.submit(job)
 
     def _wait_meta(self, identifier: str) -> None:
         key = self._job_key(identifier)
@@ -1416,7 +1439,7 @@ class Station:
                 logging.getLogger("openscribe.service").debug("Background page-number check failed for %s leaf %s: %s", identifier, leaf_number, exc)
 
         with self._jobs_lock:
-            self._page_jobs[(key, leaf_number)] = self._pool.submit(job)
+            self._page_jobs[(key, leaf_number)] = self._ocr_pool.submit(job)
 
     def check_pagination(
         self,
@@ -1975,7 +1998,7 @@ class Station:
         leaves = self.store.list_leaves(item["id"])
         threshold = float(self.s.blur_threshold or 0)
         with self._jobs_lock:
-            proc_pending = {n for (ident, n), fut in self._proc_jobs.items() if ident == identifier and not fut.done()}
+            proc_pending = {n for (ident, n), fut in self._proc_jobs.items() if ident == item["id"] and not fut.done()}
         for leaf in leaves:
             n = leaf["leaf_number"]
             cap = self._capture_path(identifier, n)
@@ -2662,6 +2685,29 @@ class Station:
             actor=actor,
         )
 
+    def _upright_rotated_image(self, src: Path, out: Path, rotation: int) -> Path:
+        if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
+            out.parent.mkdir(exist_ok=True)
+            cv2 = processor.cv2
+            rot = int(rotation) % 360
+            if cv2 is not None and rot in (90, 180, 270):
+                img = cv2.imread(str(src))
+                if img is not None:
+                    fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+                    rotated = cv2.rotate(img, fwd[rot])
+                    tmp = out.with_suffix(".part")
+                    ok, buf = cv2.imencode(".jpg", rotated, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                    if ok:
+                        tmp.write_bytes(buf.tobytes())
+                        tmp.replace(out)
+                        return out
+            turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rot]
+            with Image.open(src) as im:
+                tmp = out.with_suffix(".part")
+                im.convert("RGB").transpose(turn).save(tmp, "JPEG", quality=92)
+                tmp.replace(out)
+        return out
+
     def upright_image(self, identifier: str, leaf_number: int) -> Path:
         """Full-resolution image turned upright, for the magnifier. Cached per rotation."""
         item = self._item(identifier)
@@ -2675,14 +2721,7 @@ class Station:
         if rotation == 0:
             return src
         out = self.item_dir(identifier) / "upright" / f"{leaf_number:04d}_r{rotation}.jpg"
-        if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
-            out.parent.mkdir(exist_ok=True)
-            turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rotation]
-            with Image.open(src) as im:
-                tmp = out.with_suffix(".part")
-                im.convert("RGB").transpose(turn).save(tmp, "JPEG", quality=95)
-                tmp.replace(out)
-        return out
+        return self._upright_rotated_image(src, out, rotation)
 
     def raw_image(self, identifier: str, leaf_number: int) -> Path:
         """Untouched raw camera image turned upright, for raw vs processed inspection."""
@@ -2697,13 +2736,56 @@ class Station:
         if rotation == 0:
             return src
         out = self.item_dir(identifier) / "upright" / f"{leaf_number:04d}_raw_r{rotation}.jpg"
+        return self._upright_rotated_image(src, out, rotation)
+
+    def raw_preview_image(self, identifier: str, leaf_number: int) -> Path:
+        """Lightweight <=900px upright raw camera preview (for fast laser setup & raw comparison)."""
+        item = self._item(identifier)
+        leaf = self.store.get_leaf(item["id"], leaf_number)
+        src = self._raw_path(identifier, leaf_number)
+        if not src.exists():
+            src = self._capture_path(identifier, leaf_number)
+        if not leaf or not src.exists():
+            raise WorkflowError("No raw image for that leaf", 404)
+        rot = leaf["rotate_degree"] % 360
+        out = self.item_dir(identifier) / "upright" / f"{leaf_number:04d}_raw_p{rot}.jpg"
         if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
-            out.parent.mkdir(exist_ok=True)
-            turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rotation]
-            with Image.open(src) as im:
-                tmp = out.with_suffix(".part")
-                im.convert("RGB").transpose(turn).save(tmp, "JPEG", quality=95)
-                tmp.replace(out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            cv2 = processor.cv2
+            raw_bytes = src.read_bytes()
+            wrote = False
+            if cv2 is not None and hasattr(cv2, "IMREAD_REDUCED_COLOR_4"):
+                try:
+                    import numpy as np
+                    with Image.open(io.BytesIO(raw_bytes)) as probe:
+                        pw, ph = probe.size
+                    if max(pw, ph) >= 2400:
+                        dec = cv2.imdecode(np.frombuffer(raw_bytes, dtype=np.uint8), cv2.IMREAD_REDUCED_COLOR_4)
+                        if dec is not None:
+                            fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+                            work = cv2.rotate(dec, fwd[rot]) if rot in fwd else dec
+                            h, w = work.shape[:2]
+                            if max(h, w) > THUMB_SIZE:
+                                sc = THUMB_SIZE / max(h, w)
+                                work = cv2.resize(work, (max(1, int(w * sc)), max(1, int(h * sc))), interpolation=cv2.INTER_AREA)
+                            ok, b = cv2.imencode(".jpg", work, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+                            if ok:
+                                tmp = out.with_suffix(".part")
+                                tmp.write_bytes(b.tobytes())
+                                tmp.replace(out)
+                                wrote = True
+                except Exception:
+                    wrote = False
+            if not wrote:
+                with Image.open(io.BytesIO(raw_bytes)) as im:
+                    im.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
+                    im = im.convert("RGB")
+                    if rot:
+                        im = im.rotate(-rot, expand=True)
+                    im.thumbnail((THUMB_SIZE, THUMB_SIZE))
+                    tmp = out.with_suffix(".part")
+                    im.save(tmp, "JPEG", quality=82)
+                    tmp.replace(out)
         return out
 
     def _process_leaf_one(

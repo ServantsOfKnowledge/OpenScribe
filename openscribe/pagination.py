@@ -5,13 +5,14 @@ are warned immediately (without interrupting capture flow) if in-between pages a
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from . import ocr_pdf
 
@@ -84,9 +85,10 @@ def _ocr_margin_band(band: Image.Image, lang: str = "eng") -> str:
         tmp = Path(tf.name)
     try:
         band.save(tmp, format="PNG")
+        env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
         res = subprocess.run(
             [tess, str(tmp), "stdout", "-l", lang or "eng", "--psm", "6"],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, timeout=15, env=env,
         )
         return res.stdout or ""
     except Exception:
@@ -123,20 +125,23 @@ def extract_printed_page_number(
 
     try:
         with Image.open(image_path) as im:
+            im.draft("L", (1600, 1600))
+            if max(im.size) > 1600:
+                im.thumbnail((1600, 1600), Image.Resampling.BILINEAR)
             rot = int(rotate_degree) % 360
             work = im.rotate(-rot, expand=True) if rot in (90, 180, 270) else im
-            w, h = work.size
-            if max(w, h) > 1600:
-                scale = 1600.0 / max(w, h)
-                work = work.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.BILINEAR)
-                w, h = work.size
             gray = work.convert("L")
+            w, h = gray.size
             band_h = max(24, int(h * 0.18))
             top_band = gray.crop((0, 0, w, band_h))
             bot_band = gray.crop((0, max(0, h - band_h), w, h))
-            top_txt = _ocr_margin_band(top_band, lang=lang)
-            bot_txt = _ocr_margin_band(bot_band, lang=lang)
-            combined_lines = [ln for ln in (top_txt.splitlines() + bot_txt.splitlines()) if ln.strip()]
+            # Stack top and bottom margin bands with a white separator so one Tesseract pass reads both
+            gap = 16
+            combo = Image.new("L", (w, band_h * 2 + gap), 255)
+            combo.paste(top_band, (0, 0))
+            combo.paste(bot_band, (0, band_h + gap))
+            combined_txt = _ocr_margin_band(combo, lang=lang)
+            combined_lines = [ln for ln in combined_txt.splitlines() if ln.strip()]
             scored = parse_page_number_lines(combined_lines)
             cands = []
             for n, _ in scored:

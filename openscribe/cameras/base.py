@@ -46,6 +46,7 @@ class CameraRig:
     def __init__(self, cameras: dict[str, Camera]):
         self.cameras = cameras
         self._locks = {role: threading.Lock() for role in cameras}
+        self._last_status: dict[str, dict] = {}
 
     def close(self) -> None:
         for role, cam in list(self.cameras.items()):
@@ -80,8 +81,22 @@ class CameraRig:
         out: list[dict] = []
         for role, cam in self.cameras.items():
             lock = self._locks.setdefault(role, threading.Lock())
-            with lock:
-                out.append(cam.status())
+            # Never block status polling behind an active shutter capture (and never probe USB mid-shot).
+            if not lock.acquire(blocking=False):
+                cached = dict(self._last_status.get(role) or {})
+                cached.setdefault("role", role)
+                cached.setdefault("model", getattr(cam, "model", ""))
+                cached.setdefault("port", getattr(cam, "port", ""))
+                cached["ok"] = True
+                cached["detail"] = "Capturing"
+                out.append(cached)
+                continue
+            try:
+                st = cam.status()
+                self._last_status[role] = dict(st)
+                out.append(st)
+            finally:
+                lock.release()
         return out
 
     def _capture_locked(self, role: str, scene: str | None) -> Shot:

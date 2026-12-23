@@ -3942,14 +3942,56 @@ def test_missed_pages_highlighting_and_zero_retake_crop_shift(tmp_path, monkeypa
         assert marker in html
 
 
+def test_capture_fast_paths_live_shell_status_raw_preview_and_pending_proc(client, tmp_path, monkeypatch):
+    import io
+    from concurrent.futures import Future
+    from PIL import Image
+    from openscribe.cameras import base as cam_base
+    from openscribe.cameras import gphoto2_driver as gpd
+    from openscribe.cameras.simulated import SimulatedCamera
 
+    # 1. CameraRig.status() never blocks behind an active capture lock
+    rig = cam_base.CameraRig({"left": SimulatedCamera("left")})
+    assert rig.status()[0]["ok"] is True
+    rig._locks["left"].acquire()
+    try:
+        busy_stat = rig.status()[0]
+        assert busy_stat["ok"] is True and busy_stat["detail"] == "Capturing"
+    finally:
+        rig._locks["left"].release()
 
+    # 2. Gphoto2Camera.status() fast path when persistent shell is live (no USB auto-detect call)
+    cam = gpd.Gphoto2Camera("left", "usb:001,002", model="Canon EOS M50m2")
+    monkeypatch.setattr(gpd, "has_live_shell", lambda port, ptp_ip=False: port == "usb:001,002")
+    monkeypatch.setattr(gpd, "detect_cameras", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not probe USB")))
+    st_live = cam.status()
+    assert st_live["ok"] is True and st_live["model"] == "Canon EOS M50m2"
 
+    # 3. Raw preview endpoint serves <=900px while full /raw serves full size, and get_item honors UUID proc_pending
+    station = client.app.state.station
+    assert client.post("/api/items", json={"identifier": "sok.fast.preview", "title": "Fast Preview"}).status_code == 201
+    assert client.post("/api/items/sok.fast.preview/shoot").status_code == 200
+    uid = station._item("sok.fast.preview")["id"]
+    raw_p = station._raw_path(uid, 0)
+    Image.new("RGB", (2400, 1600), (230, 225, 215)).save(raw_p, "JPEG", quality=90)
+    r_prev = client.get("/api/items/sok.fast.preview/leaves/0/raw?size=preview")
+    r_full = client.get("/api/items/sok.fast.preview/leaves/0/raw")
+    assert r_prev.status_code == 200 and r_full.status_code == 200
+    with Image.open(io.BytesIO(r_prev.content)) as ip, Image.open(io.BytesIO(r_full.content)) as ifull:
+        assert max(ip.size) <= 900
+        assert max(ifull.size) == 2400
 
-
-
-
-
+    # Simulate an unfinished background _proc_job keyed by item UUID
+    pend_fut = Future()
+    with station._jobs_lock:
+        station._proc_jobs[(uid, 0)] = pend_fut
+    try:
+        got = station.get_item("sok.fast.preview")
+        assert got["leaves"][0]["processing"] is True
+    finally:
+        pend_fut.set_result(None)
+        with station._jobs_lock:
+            station._proc_jobs.pop((uid, 0), None)
 
 
 

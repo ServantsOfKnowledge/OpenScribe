@@ -551,7 +551,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/cameras/prewarm")
     def prewarm_cameras(body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
         roles = (body or {}).get("roles") if isinstance(body, dict) else None
-        station._pool.submit(station.prewarm_cameras, roles)
+        station._capture_pool.submit(station.prewarm_cameras, roles)
         return {"ok": True, "queued": True}
 
     @app.post("/api/cameras/{role}/preview")
@@ -958,10 +958,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
                             headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/items/{identifier}/leaves/{leaf}/raw")
-    def raw_image(identifier: str, leaf: int, op: dict = Depends(current_agent)):
-        """Untouched raw camera image turned upright, for comparing raw vs cropped/processed."""
-        return FileResponse(station.raw_image(identifier, leaf), media_type="image/jpeg",
-                            headers={"Cache-Control": "no-cache"})
+    def raw_image(identifier: str, leaf: int, size: str = "full", op: dict = Depends(current_agent)):
+        """Untouched raw camera image turned upright (full res for magnifier, or 900px preview)."""
+        path = station.raw_preview_image(identifier, leaf) if size == "preview" else station.raw_image(identifier, leaf)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
     @app.post("/api/items/{identifier}/check-pagination")
     def check_pagination(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
