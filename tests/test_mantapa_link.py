@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
 from openscribe.app import create_app
-from openscribe.config import CENTRAL_KEYS, Settings
+from openscribe.config import CENTRAL_KEYS, DEFAULT_MANTAPA_URL, Settings, load_settings
 from openscribe.repub import RepubApiClient
 from openscribe.service import Station
 from tests.test_repub import fake_repub_app
@@ -305,9 +305,22 @@ def enable_mantapa(client, url=MANTAPA_URL, *, station_id="", station_name="", p
     return r.json()
 
 
-def test_mantapa_ui_and_unauth_auth_status(tmp_path):
+def test_mantapa_ui_and_unauth_auth_status(tmp_path, monkeypatch):
+    assert DEFAULT_MANTAPA_URL == "https://mantapa.servantsofknowledge.in"
+    assert Settings().sok_portal_url == DEFAULT_MANTAPA_URL
+    assert Settings().sok_portal_enabled is False
+
+    monkeypatch.setenv("OPENSCRIBE_SOK_PORTAL_ENABLED", "1")
+    env_cfg = load_settings(tmp_path / "env_only")
+    assert env_cfg.sok_portal_enabled is True
+    assert env_cfg.sok_portal_url == DEFAULT_MANTAPA_URL
+    monkeypatch.delenv("OPENSCRIBE_SOK_PORTAL_ENABLED", raising=False)
+
     mantapa_client, _ = make_mantapa_backend()
     client, _ = make_station(tmp_path, mantapa_client)
+    # Bare hostname normalizes cleanly with https:// and strips trailing /api
+    bare = enable_mantapa(client, url="mantapa.servantsofknowledge.in/api/")
+    assert bare["settings"]["sok_portal_url"] == "https://mantapa.servantsofknowledge.in"
     enable_mantapa(client)
 
     html = client.get("/").text

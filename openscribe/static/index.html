@@ -5699,7 +5699,7 @@ const lockNote = () => stManaged ? `<p class="managed-note">Set in the central p
 function mantapaSection() {
   const m = stMantapa || {};
   const enabled = Boolean(m.enabled || st.sok_portal_enabled);
-  const url = st.sok_portal_url || m.url || '';
+  const url = st.sok_portal_url || m.url || 'https://mantapa.servantsofknowledge.in';
   const stId = st.sok_portal_station_id || m.station_id || '';
   const projId = st.sok_portal_project_id || m.project_id || '';
   const opts = mantapaOpts || {};

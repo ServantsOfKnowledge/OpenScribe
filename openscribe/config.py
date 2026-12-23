@@ -43,6 +43,18 @@ CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
 APP_VERSION = "0.3.0"
+DEFAULT_MANTAPA_URL = "https://mantapa.servantsofknowledge.in"
+
+
+def clean_mantapa_url(url: str) -> str:
+    clean = str(url or "").strip().rstrip("/")
+    if not clean:
+        return ""
+    if "://" not in clean:
+        clean = f"https://{clean}"
+    if clean.lower().endswith("/api"):
+        clean = clean[:-4].rstrip("/")
+    return clean
 RELEASE_CODENAME = "Nalanda"
 RELEASE_LABEL = f"v{APP_VERSION} · {RELEASE_CODENAME}"
 DEFAULT_COLLECTION_SETS = Path(__file__).with_name("collection_sets.json")
@@ -160,7 +172,7 @@ class Settings:
     local_books_dir: str = "scribe_books"
     # SOK Mantapa (sok-remaster) staff portal auth + live scan-activity sync
     sok_portal_enabled: bool = False
-    sok_portal_url: str = ""
+    sok_portal_url: str = DEFAULT_MANTAPA_URL
     sok_portal_station_id: str = ""
     sok_portal_station_name: str = ""
     sok_portal_project_id: str = ""
@@ -367,10 +379,7 @@ class Settings:
                 elif key == "repub_url":
                     value = str(value or "").strip().rstrip("/")
                 elif key == "sok_portal_url":
-                    clean_m = str(value or "").strip().rstrip("/")
-                    if clean_m.lower().endswith("/api"):
-                        clean_m = clean_m[:-4].rstrip("/")
-                    value = clean_m
+                    value = clean_mantapa_url(value)
                 elif key in ("sok_portal_station_id", "sok_portal_station_name", "sok_portal_project_id", "sok_portal_project_name"):
                     value = str(value or "").strip()
                 elif key == "repub_token":
@@ -465,10 +474,10 @@ def load_settings(path: str | None = None, data_dir: str | Path | None = None) -
     if os.environ.get("OPENSCRIBE_REPUB_TOKEN"):
         s.repub_token = os.environ["OPENSCRIBE_REPUB_TOKEN"].strip()
     if os.environ.get("OPENSCRIBE_SOK_PORTAL_URL"):
-        clean_m = os.environ["OPENSCRIBE_SOK_PORTAL_URL"].strip().rstrip("/")
-        if clean_m.lower().endswith("/api"):
-            clean_m = clean_m[:-4].rstrip("/")
-        s.sok_portal_url = clean_m
-        s.sok_portal_enabled = os.environ.get("OPENSCRIBE_SOK_PORTAL_ENABLED", "1") != "0"
+        s.sok_portal_url = clean_mantapa_url(os.environ["OPENSCRIBE_SOK_PORTAL_URL"])
+        if os.environ.get("OPENSCRIBE_SOK_PORTAL_ENABLED") is None:
+            s.sok_portal_enabled = True
+    if os.environ.get("OPENSCRIBE_SOK_PORTAL_ENABLED") is not None:
+        s.sok_portal_enabled = os.environ["OPENSCRIBE_SOK_PORTAL_ENABLED"].strip().lower() not in ("", "0", "false", "no", "off")
     s.validate()
     return s

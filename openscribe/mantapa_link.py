@@ -13,6 +13,8 @@ import threading
 import time
 from urllib.parse import quote
 
+from .config import clean_mantapa_url as normalize_mantapa_url
+
 log = logging.getLogger("openscribe.mantapa")
 
 
@@ -20,13 +22,6 @@ class MantapaError(RuntimeError):
     def __init__(self, message: str, status: int = 502):
         super().__init__(message)
         self.status = status
-
-
-def normalize_mantapa_url(url: str) -> str:
-    clean = str(url or "").strip().rstrip("/")
-    if clean.lower().endswith("/api"):
-        clean = clean[:-4].rstrip("/")
-    return clean
 
 
 def _norm_name(value: str) -> str:
