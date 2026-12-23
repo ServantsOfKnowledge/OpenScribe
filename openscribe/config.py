@@ -158,6 +158,13 @@ class Settings:
     repub_url: str = ""
     repub_token: str = ""
     local_books_dir: str = "scribe_books"
+    # SOK Mantapa (sok-remaster) staff portal auth + live scan-activity sync
+    sok_portal_enabled: bool = False
+    sok_portal_url: str = ""
+    sok_portal_station_id: str = ""
+    sok_portal_station_name: str = ""
+    sok_portal_project_id: str = ""
+    sok_portal_project_name: str = ""
     # not editable from the UI
     data_dir: Path = Path("data")
     collection_sets_file: Path = DEFAULT_COLLECTION_SETS
@@ -171,7 +178,9 @@ class Settings:
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",
                 "auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "require_same_camera_config",
-                "auto_apply_laser_preset", "laser_guide", "calibration")
+                "auto_apply_laser_preset", "laser_guide", "calibration",
+                "sok_portal_enabled", "sok_portal_url", "sok_portal_station_id",
+                "sok_portal_station_name", "sok_portal_project_id", "sok_portal_project_name")
 
     def active_roles(self, mode: str | None = None) -> tuple[str, ...]:
         m = mode or self.scan_mode
@@ -236,6 +245,10 @@ class Settings:
             raise SettingsError("Sign-in length must be between 1 and 72 hours")
         if self.repub_url and not self.repub_url.startswith(("http://", "https://")):
             raise SettingsError("Repub URL must start with http:// or https://")
+        if self.sok_portal_url and not self.sok_portal_url.startswith(("http://", "https://")):
+            raise SettingsError("SOK Mantapa URL must start with http:// or https://")
+        if self.sok_portal_enabled and not str(self.sok_portal_url or "").strip():
+            raise SettingsError("SOK Mantapa URL is required when SOK Mantapa integration is enabled")
         if self.pdf_qr_url_prefix and not self.pdf_qr_url_prefix.startswith(("http://", "https://")):
             raise SettingsError("PDF QR URL prefix must start with http:// or https://")
         if not str(self.local_books_dir or "").strip():
@@ -342,7 +355,8 @@ class Settings:
                     value = int(value)
                 elif key in ("background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "pdf_identifier_qr", "auto_update",
                              "auto_assert_first", "auto_assert_last", "auto_crop_on_capture",
-                             "auto_deskew_on_capture", "auto_qa", "require_same_camera_config", "auto_apply_laser_preset"):
+                             "auto_deskew_on_capture", "auto_qa", "require_same_camera_config", "auto_apply_laser_preset",
+                             "sok_portal_enabled"):
                     value = bool(value)
                 elif key == "pdf_qr_url_prefix":
                     value = str(value or "").strip()
@@ -352,6 +366,13 @@ class Settings:
                     value = str(value).strip()
                 elif key == "repub_url":
                     value = str(value or "").strip().rstrip("/")
+                elif key == "sok_portal_url":
+                    clean_m = str(value or "").strip().rstrip("/")
+                    if clean_m.lower().endswith("/api"):
+                        clean_m = clean_m[:-4].rstrip("/")
+                    value = clean_m
+                elif key in ("sok_portal_station_id", "sok_portal_station_name", "sok_portal_project_id", "sok_portal_project_name"):
+                    value = str(value or "").strip()
                 elif key == "repub_token":
                     value = str(value or "").strip()
                 elif key == "local_books_dir":
@@ -443,5 +464,11 @@ def load_settings(path: str | None = None, data_dir: str | Path | None = None) -
         s.repub_url = os.environ["OPENSCRIBE_REPUB_URL"].strip().rstrip("/")
     if os.environ.get("OPENSCRIBE_REPUB_TOKEN"):
         s.repub_token = os.environ["OPENSCRIBE_REPUB_TOKEN"].strip()
+    if os.environ.get("OPENSCRIBE_SOK_PORTAL_URL"):
+        clean_m = os.environ["OPENSCRIBE_SOK_PORTAL_URL"].strip().rstrip("/")
+        if clean_m.lower().endswith("/api"):
+            clean_m = clean_m[:-4].rstrip("/")
+        s.sok_portal_url = clean_m
+        s.sok_portal_enabled = os.environ.get("OPENSCRIBE_SOK_PORTAL_ENABLED", "1") != "0"
     s.validate()
     return s

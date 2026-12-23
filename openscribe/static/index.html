@@ -1051,11 +1051,28 @@ function openShortcuts() {
   $('#m-close', el).onclick = closeModal;
   if ($('#m-open-guide', el)) $('#m-open-guide', el).onclick = () => { closeModal(); location.hash = '#/guide'; };
 }
+let mantapaOpts = null;
+async function ensureMantapaOptions(force = false) {
+  if (!cfg || !cfg.sok_portal || !cfg.sok_portal.enabled) { mantapaOpts = null; return null; }
+  if (mantapaOpts && !force) return mantapaOpts;
+  try { mantapaOpts = await api('GET', '/api/mantapa/options'); } catch (e) { mantapaOpts = null; }
+  return mantapaOpts;
+}
 function openNewBookModal() {
   closeModal();
   const d = cfg.book_defaults;
   const sets = cfg.collection_sets.map(c => c.name);
   const savedPrefix = localStorage.lastIdPrefix || '';
+  const mEnabled = !!(cfg && cfg.sok_portal && cfg.sok_portal.enabled);
+  const mProjs = (mantapaOpts && mantapaOpts.projects) || [];
+  const defProj = (cfg && cfg.sok_portal && cfg.sok_portal.project_id) || '';
+  if (mEnabled && !mantapaOpts) ensureMantapaOptions().then(o => {
+    const selEl = $('#newMantapaProjSelect');
+    if (selEl && o && Array.isArray(o.projects) && o.projects.length) {
+      selEl.innerHTML = `<option value="">None / Station default</option>${o.projects.map(p => `<option value="${esc(p.id)}" ${p.id === defProj ? 'selected' : ''}>${esc(p.name)}${p.code ? ` (${esc(p.code)})` : ''}</option>`).join('')}`;
+      $('#newMantapaProjWrap').hidden = false;
+    }
+  });
   const el = document.createElement('div');
   el.className = 'modal-back';
   el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Start a new book" style="max-width:580px">
@@ -1074,6 +1091,7 @@ function openNewBookModal() {
       <div class="two"><label class="f">Collection set<select name="collection_set">${options(sets, d.collection_set)}</select></label>
         <label class="f">Page progression<select name="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
       <label class="f">Scanning type<select name="scan_mode"><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+      <label class="f" id="newMantapaProjWrap" ${mEnabled && mProjs.length ? '' : 'hidden'}>SOK Mantapa Project (optional)<select name="sok_project_id" id="newMantapaProjSelect"><option value="">None / Station default</option>${mProjs.map(p => `<option value="${esc(p.id)}" ${p.id === defProj ? 'selected' : ''}>${esc(p.name)}${p.code ? ` (${esc(p.code)})` : ''}</option>`).join('')}</select></label>
       <p class="small muted" style="margin:0">Operator: <b class="ident">${esc(me.name)}</b> (${esc(me.username)}) · Station PPI: <b class="num">${esc(d.ppi)}</b>${me.role === 'admin' ? ' (<a href="#/station/settings">station defaults</a>)' : ''}.</p>
       <div id="newmsg" class="msg" role="status"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end">
@@ -1214,6 +1232,12 @@ async function showBooks() {
     else if (i.kept_open) parts.push(`<span class="chip warn">Open · awaiting upload</span>`);
     if (i.local_staged) parts.push(`<span class="qa-pill">scribe_books</span>`);
     if (i.unsynced_to_portal) parts.push(`<span class="qa-pill warn">Unsynced</span>`);
+    const ms = i.sok_sync;
+    if (ms && ms.enabled) {
+      if (ms.last_error) parts.push(`<span class="qa-pill warn" title="${esc(ms.last_error)}">Mantapa !</span>`);
+      else if (ms.book_id && !ms.dirty) parts.push(`<span class="qa-pill ok" title="Synced to SOK Mantapa (${ms.synced_pages} pages${ms.repub_pushed ? ' · Repub ✓' : ''})">Mantapa ✓</span>`);
+      else if ((i.page_count || 0) > 0 || ms.dirty) parts.push(`<span class="qa-pill" title="Queued for SOK Mantapa sync">Mantapa …</span>`);
+    }
     return parts.join(' ');
   };
   const tsCell = ts => {
@@ -2337,6 +2361,12 @@ function detailsTab() {
       <div class="two"><label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options((cfg.collection_sets.some(c => c.name === item.collection_set) ? cfg.collection_sets.map(c => c.name) : [item.collection_set, ...cfg.collection_sets.map(c => c.name)]).filter(Boolean), item.collection_set)}</select></label>
         <label class="f">Scanning type<select name="scan_mode" ${can ? '' : 'disabled'}><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${item.scan_mode === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
       <div class="two">${me.role === 'admin' ? f('operator', 'Operator') : `<label class="f">Operator<input value="${esc(item.operator)}" disabled><span class="hint">Set to the agent who created the book</span></label>`}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
+      ${(cfg && cfg.sok_portal && cfg.sok_portal.enabled) ? (() => {
+        const mProjs = (mantapaOpts && mantapaOpts.projects) || [];
+        const curProj = item.sok_project_id || '';
+        const hasOpt = curProj && !mProjs.some(p => p.id === curProj);
+        return `<label class="f">SOK Mantapa Project<select name="sok_project_id" ${can ? '' : 'disabled'}><option value="">${cfg.sok_portal.project_name ? `Station default (${esc(cfg.sok_portal.project_name)})` : 'None / Station default'}</option>${hasOpt ? `<option value="${esc(curProj)}" selected>${esc(curProj)}</option>` : ''}${mProjs.map(p => `<option value="${esc(p.id)}" ${curProj === p.id ? 'selected' : ''}>${esc(p.name)}${p.code ? ` (${esc(p.code)})` : ''}</option>`).join('')}</select></label>`;
+      })() : ''}
       <div class="two">
         <label class="f">Copyright / Publishing Rights<select name="rights_status" ${can ? '' : 'disabled'}>
           <option value="" ${!item.rights_status ? 'selected' : ''}>Not reviewed (uses collection set)</option>
@@ -2384,11 +2414,13 @@ function detailsTab() {
             ${er.rights_statement ? `<dt>Rights tag</dt><dd class="small">${esc(er.rights_statement)}</dd>` : ''}
             <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
             <dt>Metadata</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
+            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${item.sok_sync.synced_pages} p${item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : '<span class="small muted">Syncs automatically as pages are scanned</span>'}</dd>` : ''}
           </dl>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
             ${can ? `<button type="button" class="sm" id="reviewRightsBtn">${pend ? 'Review &amp; Confirm' : 'Review Technical &amp; Rights'}</button>` : ''}
             ${(po.length || item.unsynced_to_portal) ? `<button type="button" class="sm ico" id="retryOnlineBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Online &amp; Sync</span></button>` : ''}
+            ${(item.sok_sync && item.sok_sync.enabled && (item.page_count || 0) > 0) ? `<button type="button" class="sm ico" id="syncMantapaBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Sync to Mantapa</span></button>` : ''}
           </div>`;
         })()}
       </div>
@@ -2679,6 +2711,15 @@ function bindBook() {
       item = r.item; render();
       const resN = (r.resolved || []).length, openN = (r.still_open || []).length;
       say(resN ? 'Online tasks resolved and synced!' : (openN ? 'Still offline — item remains open until connection returns.' : 'Synced with portal.'));
+    } catch (err) { say(err.message, true); }
+  });
+  bind('syncMantapaBookBtn', async () => {
+    try {
+      const r = await api('POST', `${base()}/mantapa-sync`);
+      await reload();
+      if (r.synced) say(`Synced to SOK Mantapa (${r.pages_scanned} pages).`);
+      else if (r.skipped) say('Scan at least one page before syncing to SOK Mantapa.');
+      else say(r.error || 'SOK Mantapa sync failed.', true);
     } catch (err) { say(err.message, true); }
   });
   bind('repubStatus', () => run('repubStatus', 'repub-status', 'Checking Repub status'));
@@ -5653,19 +5694,62 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- station: everything that applies to every book ---------- */
-let st = null, stDirty = false, detected = [], stManaged = false, stPortal = null, stCamToken = '', stMobileBase = '', stTab = 'cameras';
+let st = null, stDirty = false, detected = [], stManaged = false, stPortal = null, stMantapa = null, stCamToken = '', stMobileBase = '', stTab = 'cameras';
 const lockNote = () => stManaged ? `<p class="managed-note">Set in the central portal (${esc(stPortal.url)}). Change it there; the station applies it on the next sync.</p>` : '';
+function mantapaSection() {
+  const m = stMantapa || {};
+  const enabled = Boolean(m.enabled || st.sok_portal_enabled);
+  const url = st.sok_portal_url || m.url || '';
+  const stId = st.sok_portal_station_id || m.station_id || '';
+  const projId = st.sok_portal_project_id || m.project_id || '';
+  const opts = mantapaOpts || {};
+  const stations = opts.stations || [];
+  const projects = opts.projects || [];
+  const autoMatch = opts.auto_matched_station;
+  return `<section id="st-mantapa" style="margin-top:22px;padding-top:18px;border-top:1px solid var(--line)">
+    <h2>SOK Mantapa (<code>sok-remaster</code>) Staff Portal</h2>
+    <p class="small">Allow staff to log in directly using their SOK Mantapa accounts (marks attendance &amp; active station session) and automatically create/update scanning activity as they scan — no manual duplicate entry needed on Mantapa.</p>
+    <div style="display:grid;gap:10px;max-width:900px">
+      <label class="check"><input type="checkbox" id="m-enabled" ${enabled ? 'checked' : ''}><span>Enable SOK Mantapa staff login &amp; live scan-activity sync</span></label>
+      <div class="fields">
+        <label class="f">SOK Mantapa server URL<input id="m-url" value="${esc(url)}" placeholder="https://mantapa.servantsofknowledge.in" autocomplete="url"><span class="hint">Base URL of your <code>sok-remaster</code> instance (without <code>/api</code>).</span></label>
+        <label class="f">Mantapa scan station<select id="m-station">
+          <option value="">Auto-match by scanner name (${esc(st.scanner)})${autoMatch ? ` → ${esc(autoMatch.name)}` : ''}</option>
+          ${stId && !stations.some(x => x.id === stId) ? `<option value="${esc(stId)}" selected>${esc(st.sok_portal_station_name || stId)}</option>` : ''}
+          ${stations.map(x => `<option value="${esc(x.id)}" ${stId === x.id ? 'selected' : ''}>${esc(x.name)}${x.centre_name ? ` (${esc(x.centre_name)})` : ''}</option>`).join('')}
+        </select></label>
+        <label class="f">Default Mantapa project (optional)<select id="m-project">
+          <option value="">None (can still pick per book)</option>
+          ${projId && !projects.some(x => x.id === projId) ? `<option value="${esc(projId)}" selected>${esc(st.sok_portal_project_name || projId)}</option>` : ''}
+          ${projects.map(x => `<option value="${esc(x.id)}" ${projId === x.id ? 'selected' : ''}>${esc(x.name)}${x.code ? ` (${esc(x.code)})` : ''}</option>`).join('')}
+        </select></label>
+      </div>
+      ${m.enabled ? `<dl class="facts" style="max-width:720px;margin:0">
+        <dt>Session</dt><dd>${m.operator_signed_in ? `<span class="qa-pill ok">Signed in via Mantapa</span>${m.operator_station ? ` · Station: <b>${esc(m.operator_station)}</b>` : ''}${m.operator_centre ? ` · ${esc(m.operator_centre)}` : ''}` : '<span class="small muted">Sign in with a SOK Mantapa email account to populate stations/projects &amp; push scans</span>'}</dd>
+        <dt>Pending sync</dt><dd class="num">${m.pending_books || 0} book${(m.pending_books || 0) === 1 ? '' : 's'} queued</dd>
+      </dl>` : ''}
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button type="button" class="primary" id="m-save">Save SOK Mantapa settings</button>
+        <button type="button" id="m-load-opts" ${!enabled ? 'disabled' : ''}>Load stations &amp; projects</button>
+        <button type="button" id="m-sync-all" ${!enabled ? 'disabled' : ''}>Sync pending books now</button>
+        <span class="small" id="m-msg"></span>
+      </div>
+    </div>
+  </section>`;
+}
 function portalSection() {
   const p = stPortal || {};
-  if (!p.enrolled) return `<section id="st-portal"><h2>Central portal</h2><p>Not connected. Connect this station to a portal to get its agents, collection sets and settings from there. Local agents can no longer sign in once connected; the portal's admins and agents can.</p>
-    <div class="fields" style="max-width:900px"><label class="f">Portal address<input id="p-url" placeholder="https://portal.servantsofknowledge.in"></label><label class="f">Enrollment code<input id="p-code" placeholder="ABCD-EFGH-JKLM" autocomplete="off"></label></div>
-    <p><button type="button" id="p-enroll">Connect</button> <span class="small" id="p-msg"></span></p></section>`;
-  return `<section id="st-portal"><h2>Central portal</h2><p>Connected. Identity, packaging, page-type rules, new-book defaults, collection sets and agents come from the portal; cameras are set here.</p>
-    <dl class="facts" style="max-width:700px"><dt>Portal</dt><dd>${esc(p.url)}</dd><dt>Station</dt><dd>${esc(p.station)}${p.center ? ', ' + esc(p.center) : ''}</dd>
-      <dt>Status</dt><dd>${p.revoked ? 'Revoked in the portal. Ask an admin for a new code.' : p.online ? 'Online' : 'Cannot reach the portal. Scanning goes on; changes sync when it is back.'}</dd>
-      <dt>Last sync</dt><dd>${p.last_sync ? new Date(p.last_sync * 1000).toLocaleString() : 'never'}</dd>${p.last_error ? `<dt>Last problem</dt><dd>${esc(p.last_error)}</dd>` : ''}
-      <dt>Pending offline queue</dt><dd class="num">${p.pending_online_books || 0} open online task${(p.pending_online_books || 0) === 1 ? '' : 's'} · ${p.unsynced_books || 0} unsynced book${(p.unsynced_books || 0) === 1 ? '' : 's'} · ${p.local_staged_books || 0} in <code>scribe_books</code></dd></dl>
-    <p><button type="button" id="p-sync">Sync now</button> <button type="button" id="p-retry-online">Retry online tasks &amp; sync</button> <button type="button" id="p-disc">Disconnect</button> <span class="small" id="p-msg"></span></p></section>`;
+  const core = !p.enrolled
+    ? `<section id="st-portal"><h2>Central portal</h2><p>Not connected. Connect this station to a portal to get its agents, collection sets and settings from there. Local agents can no longer sign in once connected; the portal's admins and agents can.</p>
+      <div class="fields" style="max-width:900px"><label class="f">Portal address<input id="p-url" placeholder="https://portal.servantsofknowledge.in"></label><label class="f">Enrollment code<input id="p-code" placeholder="ABCD-EFGH-JKLM" autocomplete="off"></label></div>
+      <p><button type="button" id="p-enroll">Connect</button> <span class="small" id="p-msg"></span></p></section>`
+    : `<section id="st-portal"><h2>Central portal</h2><p>Connected. Identity, packaging, page-type rules, new-book defaults, collection sets and agents come from the portal; cameras are set here.</p>
+      <dl class="facts" style="max-width:700px"><dt>Portal</dt><dd>${esc(p.url)}</dd><dt>Station</dt><dd>${esc(p.station)}${p.center ? ', ' + esc(p.center) : ''}</dd>
+        <dt>Status</dt><dd>${p.revoked ? 'Revoked in the portal. Ask an admin for a new code.' : p.online ? 'Online' : 'Cannot reach the portal. Scanning goes on; changes sync when it is back.'}</dd>
+        <dt>Last sync</dt><dd>${p.last_sync ? new Date(p.last_sync * 1000).toLocaleString() : 'never'}</dd>${p.last_error ? `<dt>Last problem</dt><dd>${esc(p.last_error)}</dd>` : ''}
+        <dt>Pending offline queue</dt><dd class="num">${p.pending_online_books || 0} open online task${(p.pending_online_books || 0) === 1 ? '' : 's'} · ${p.unsynced_books || 0} unsynced book${(p.unsynced_books || 0) === 1 ? '' : 's'} · ${p.local_staged_books || 0} in <code>scribe_books</code></dd></dl>
+      <p><button type="button" id="p-sync">Sync now</button> <button type="button" id="p-retry-online">Retry online tasks &amp; sync</button> <button type="button" id="p-disc">Disconnect</button> <span class="small" id="p-msg"></span></p></section>`;
+  return core + mantapaSection();
 }
 async function showStation(section) {
   item = null; message = {text:'', err:false};
@@ -5673,7 +5757,10 @@ async function showStation(section) {
   const tab = section ? (alias[section] || section) : 'cameras';
   stTab = ['cameras','portal','settings','sets','agents','diagnostics','system'].includes(tab) ? tab : 'cameras';
   const res = await api('GET', '/api/station');
-  st = res.settings; stDirty = false; detected = []; stManaged = res.managed; stPortal = res.portal; stCamToken = res.camera_token || ''; stMobileBase = res.mobile_base_url || '';
+  st = res.settings; stDirty = false; detected = []; stManaged = res.managed; stPortal = res.portal; stMantapa = res.sok_portal || null; stCamToken = res.camera_token || ''; stMobileBase = res.mobile_base_url || '';
+  if (stTab === 'portal' && stMantapa && stMantapa.enabled && stMantapa.operator_signed_in) {
+    await ensureMantapaOptions(true);
+  }
   renderCams(res.cameras);
   renderStation(res);
   if (section && alias[section]) document.getElementById('st-' + section)?.scrollIntoView();
@@ -5721,7 +5808,7 @@ function renderStation(res) {
   const sets = cfg.collection_sets;
   const allSets = cfg.all_collection_sets || sets;
   const allowedList = Array.isArray(st.allowed_collection_sets) ? st.allowed_collection_sets : [];
-  const nav = [['cameras','Cameras'],['portal','Central portal'],['settings','Settings'],['sets','Collection sets'],['agents','Agents'],['diagnostics','Diagnostics'],['system','System info']];
+  const nav = [['cameras','Cameras'],['portal','Portal & Mantapa'],['settings','Settings'],['sets','Collection sets'],['agents','Agents'],['diagnostics','Diagnostics'],['system','System info']];
   const hide = t => t === stTab ? '' : 'hidden';
   $('#view').innerHTML = `<div class="hero" style="padding-bottom:10px"><div><h1>Station</h1><p>Station settings and hardware. Book details are set on each book.</p></div></div>
   <div class="station">
@@ -6012,6 +6099,41 @@ function bindPortal() {
   if ($('#p-disc')) $('#p-disc').onclick = async () => {
     if (!confirm('Disconnect from the portal? The station keeps its current settings and agents as local ones and stops syncing.')) return;
     try { await api('POST', '/api/portal/disconnect'); await refresh(); } catch (err) { note(err.message, true); }
+  };
+  const mNote = (msg, err) => { const el = $('#m-msg'); if (el) { el.textContent = msg; el.style.color = err ? 'var(--bad)' : ''; } };
+  if ($('#m-save')) $('#m-save').onclick = async () => {
+    const stSel = $('#m-station'), prSel = $('#m-project');
+    const stOpt = stSel && stSel.selectedOptions && stSel.selectedOptions[0];
+    const prOpt = prSel && prSel.selectedOptions && prSel.selectedOptions[0];
+    const body = {
+      sok_portal_enabled: !!$('#m-enabled')?.checked,
+      sok_portal_url: ($('#m-url')?.value || '').trim(),
+      sok_portal_station_id: stSel ? stSel.value : '',
+      sok_portal_station_name: (stSel && stSel.value && stOpt) ? stOpt.textContent.replace(/\s*\([^)]*\)$/, '').trim() : '',
+      sok_portal_project_id: prSel ? prSel.value : '',
+      sok_portal_project_name: (prSel && prSel.value && prOpt) ? prOpt.textContent.replace(/\s*\([^)]*\)$/, '').trim() : '',
+    };
+    mNote('Saving…');
+    try {
+      await api('PUT', '/api/station', body);
+      mantapaOpts = null;
+      await refresh();
+      say('Saved SOK Mantapa settings.');
+    } catch (err) { mNote(err.message, true); }
+  };
+  if ($('#m-load-opts')) $('#m-load-opts').onclick = async () => {
+    mNote('Loading stations & projects from SOK Mantapa…');
+    const o = await ensureMantapaOptions(true);
+    if (o && o.error) mNote(o.error, true);
+    else { await showStation('portal'); mNote('Loaded stations & projects.'); }
+  };
+  if ($('#m-sync-all')) $('#m-sync-all').onclick = async () => {
+    mNote('Syncing pending books to SOK Mantapa…');
+    try {
+      const r = await api('POST', '/api/mantapa/sync');
+      await refresh();
+      say(`Mantapa sync: ${r.synced || 0} synced, ${r.failed || 0} failed, ${r.pending || 0} pending.`);
+    } catch (err) { mNote(err.message, true); }
   };
 }
 function readStation() {
@@ -6611,11 +6733,15 @@ function signedIn(agent) {
   const chip = $('#agent');
   chip.hidden = false;
   if ($('#helpBtn')) $('#helpBtn').hidden = false;
-  chip.innerHTML = `<a href="#/account" title="Your account"><b>${esc(me.name)}</b></a><span class="role">${esc(me.role)}</span><button id="switch" title="Sign out so another agent can sign in">Switch agent</button>`;
+  const mBadge = me.source === 'sok_mantapa'
+    ? `<span class="qa-pill ok" title="Signed in via SOK Mantapa${me.sok_station_name ? ' · ' + esc(me.sok_station_name) : ''}${me.sok_centre_name ? ' · ' + esc(me.sok_centre_name) : ''}">Mantapa</span>` : '';
+  chip.innerHTML = `<a href="#/account" title="Your account"><b>${esc(me.name)}</b></a>${mBadge}<span class="role">${esc(me.role)}</span><button id="switch" title="Sign out so another agent can sign in">Switch agent</button>`;
   $('#switch').onclick = async () => {
+    const sokCfg = (cfg && cfg.sok_portal) || null;
     await api('POST', '/api/auth/logout');
+    mantapaOpts = null;
     history.replaceState(null, '', '#/');  // the next agent starts at Books, not inside someone else's book
-    showSignIn('Signed out. The next agent can sign in.');
+    showSignIn('Signed out. The next agent can sign in.', false, null, sokCfg);
   };
 }
 function showFirstRun(station) {
@@ -6653,7 +6779,7 @@ function showFirstRun(station) {
     catch (err) { $('#setupmsg').textContent = err.message; $('#setupmsg').className = 'msg err'; }
   };
 }
-function showSignIn(note = '', setup = false, station = null) {
+function showSignIn(note = '', setup = false, station = null, sokPortal = null) {
   if (setup) return showFirstRun(station);
   me = null; item = null; clearInterval(jp2Timer); clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
   $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
@@ -6663,18 +6789,34 @@ function showSignIn(note = '', setup = false, station = null) {
   if ($('#helpBtn')) $('#helpBtn').hidden = true;
   renderEdgeNotices();
   const name = station ? station.scanner : (cfg && cfg.station.scanner) || '';
-  $('#view').innerHTML = `<div class="signin"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>${setup ? 'Set up this station' : 'Sign in'}</h1><p>${esc(name)}</p></div></div>
+  const sokCfg = sokPortal || (cfg && cfg.sok_portal) || {};
+  const sokOn = Boolean(sokCfg && sokCfg.enabled && sokCfg.url);
+  let provider = sokOn ? 'sok_mantapa' : 'auto';
+  $('#view').innerHTML = `<div class="signin"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>Sign in</h1><p>${esc(name)}</p></div></div>
     <form id="signin" class="panel">
-      ${setup ? '<p class="small" style="margin:0">No one has signed in to this station yet. Create the first admin account; that admin then adds the scan agents.</p><label class="f">Your name<input name="name" required autocomplete="name"></label>' : ''}
-      <label class="f">Username<input name="username" required autocomplete="username" autofocus></label>
-      <label class="f">Password<input name="password" type="password" required ${setup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'}>${setup ? '<span class="hint">At least 8 characters</span>' : ''}</label>
-      <button class="primary" type="submit">${setup ? 'Create admin and sign in' : 'Sign in'}</button>
+      ${sokOn ? `<div style="display:grid;gap:6px"><span class="seg" role="group" aria-label="Sign-in account type"><button type="button" data-login-mode="sok_mantapa" aria-pressed="true">SOK Mantapa</button><button type="button" data-login-mode="local" aria-pressed="false">Station / Portal account</button></span><span class="hint" id="loginModeHint">Sign in with your SOK Mantapa email (${esc(sokCfg.url)}) — attendance &amp; scan activity sync automatically.</span></div>` : ''}
+      <label class="f"><span id="loginUserLabel">${sokOn ? 'Email (SOK Mantapa)' : 'Username'}</span><input name="username" required autocomplete="username" autofocus placeholder="${sokOn ? 'staff@servantsofknowledge.in' : ''}"></label>
+      <label class="f">Password<input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="primary" type="submit" id="loginSubmitBtn">${sokOn ? 'Sign in with SOK Mantapa' : 'Sign in'}</button>
       <div id="msg" class="msg ${note ? '' : ''}" role="status">${esc(note)}</div>
     </form></div>`;
+  $$('[data-login-mode]').forEach(b => b.onclick = () => {
+    provider = b.dataset.loginMode;
+    $$('[data-login-mode]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    const isSok = provider === 'sok_mantapa';
+    if ($('#loginUserLabel')) $('#loginUserLabel').textContent = isSok ? 'Email (SOK Mantapa)' : 'Username';
+    const uInp = $('#signin input[name="username"]'); if (uInp) uInp.placeholder = isSok ? 'staff@servantsofknowledge.in' : '';
+    if ($('#loginSubmitBtn')) $('#loginSubmitBtn').textContent = isSok ? 'Sign in with SOK Mantapa' : 'Sign in';
+    if ($('#loginModeHint')) $('#loginModeHint').textContent = isSok
+      ? `Sign in with your SOK Mantapa email (${sokCfg.url}) — attendance & scan activity sync automatically.`
+      : 'Sign in with a local station or central portal agent account.';
+  });
   $('#signin').onsubmit = async e => {
     e.preventDefault();
+    const formData = Object.fromEntries(new FormData(e.target));
+    formData.provider = provider;
     try {
-      const res = await api('POST', setup ? '/api/auth/setup' : '/api/auth/login', Object.fromEntries(new FormData(e.target)));
+      const res = await api('POST', '/api/auth/login', formData);
       await enter(res.agent);
     } catch (err) { say(err.message, true); }
   };
@@ -6682,6 +6824,9 @@ function showSignIn(note = '', setup = false, station = null) {
 async function enter(agent) {
   signedIn(agent);
   cfg = await api('GET', '/api/config'); renderCams(); renderReleasePill();
+  if (cfg && cfg.sok_portal && cfg.sok_portal.enabled && me && me.source === 'sok_mantapa') {
+    ensureMantapaOptions(false);
+  }
   if (location.hash.startsWith('#/station') && me.role !== 'admin') location.hash = '#/';
   route();
 }
@@ -6689,8 +6834,8 @@ async function enter(agent) {
 (async function start() {
   const status = await api('GET', '/api/auth/status');
   releaseMeta = status.station || null; renderReleasePill();
-  if (status.setup_needed) return showSignIn('', true, status.station);
-  if (!status.agent) return showSignIn(status.portal.enrolled ? (status.portal.online ? 'Sign in with your portal account.' : 'Sign in with your portal account. The portal cannot be reached right now; agents who were synced before can still sign in.') : '', false, status.station);
+  if (status.setup_needed) return showSignIn('', true, status.station, status.sok_portal);
+  if (!status.agent) return showSignIn(status.portal.enrolled ? (status.portal.online ? 'Sign in with your portal account.' : 'Sign in with your portal account. The portal cannot be reached right now; agents who were synced before can still sign in.') : '', false, status.station, status.sok_portal);
   await enter(status.agent);
 })();
 

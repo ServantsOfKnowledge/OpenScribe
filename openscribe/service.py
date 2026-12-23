@@ -42,6 +42,7 @@ from .metadata_extract import build_metadata_suggestion, suggestion_signature
 from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
 from .pagination import analyze_page_sequence, extract_printed_page_number
 from .portal_link import PortalError, PortalLink
+from .mantapa_link import MantapaError, MantapaLink
 from .repub import RepubApiClient, RepubClient, RepubError, build_repub_client
 from .identifier_gen import IDENTIFIER_ERR, IDENTIFIER_MAX, IDENTIFIER_RE, clean_prefix, compose_identifier, random_uid, transliterate_text
 from .store import BOOK_FIELDS, Store
@@ -64,7 +65,7 @@ class WorkflowError(Exception):
 class Station:
     def __init__(self, settings: Settings, rig: CameraRig | None = None,
                  store: Store | None = None, repub: RepubClient | None = None, portal_http=None,
-                 isbn_fetcher=None):
+                 mantapa_http=None, isbn_fetcher=None):
         self.s = settings
         self.root = Path(settings.data_dir)
         (self.root / "items").mkdir(parents=True, exist_ok=True)
@@ -100,6 +101,7 @@ class Station:
         self.last_camera_configs: dict | None = None
         self.migrate_uuid_storage(dry_run=False)
         self.portal = PortalLink(self, http=portal_http)
+        self.mantapa = MantapaLink(self, http=mantapa_http)
 
     def _load_camera_token(self) -> str:
         path = self.root / "camera_token"
@@ -113,6 +115,7 @@ class Station:
 
     def close(self) -> None:
         self.portal.stop()
+        self.mantapa.stop()
         try:
             self.rig.close()
         except Exception:
@@ -271,6 +274,15 @@ class Station:
         cam = self.s.cameras.get(role)
         return cam.port if cam and cam.port else None
 
+    def _notify_mantapa(self, item_or_uid: dict | str, *, immediate: bool = False) -> None:
+        if not getattr(self, "mantapa", None) or not self.mantapa.enabled:
+            return
+        uid = item_or_uid["id"] if isinstance(item_or_uid, dict) else self._job_key(item_or_uid)
+        self.mantapa.request_book_sync(uid, immediate=immediate)
+
+    def _finish_capture_append_mantapa_sync(self, uid: str) -> None:
+        self._notify_mantapa(uid, immediate=False)
+
     def resize_pool(self) -> None:
         old, self._pool = self._pool, ThreadPoolExecutor(max_workers=self.s.worker_count(), thread_name_prefix="jp2")
         old.shutdown(wait=False)
@@ -313,6 +325,8 @@ class Station:
             self.rig = build_rig(self.s, mobile_hub=self.mobile_hub, rebind_fn=self._rebind_camera_port)
         if "repub_url" in data or "repub_token" in data or "local_books_dir" in data:
             self.refresh_repub_client()
+        if any(k.startswith("sok_portal_") for k in data) and getattr(self, "mantapa", None):
+            self.mantapa._options_cache = {}
         if self.s.worker_count() != old_workers:
             self.resize_pool()
         return self.station_settings()
@@ -1780,6 +1794,7 @@ class Station:
             self._write_item_manifest(updated)
         if getattr(self, "portal", None):
             self.portal.request_sync()
+        self._notify_mantapa(item["id"], immediate=True)
         return self.get_item(new_id)
 
     def delete_item(self, identifier: str, actor: dict | None = None) -> dict:
@@ -1910,6 +1925,7 @@ class Station:
             self.store.set_state(item["id"], target_state)
             shutil.rmtree(step_dir, ignore_errors=True)
             self._event(item, f"undo ({label})", actor)
+            self._notify_mantapa(item["id"], immediate=False)
             return {"undone": label, "item": self.get_item(identifier)}
 
         for sub in ("capture", "raw", "originals", "thumbs", "upright", "jp2", "ocr"):
@@ -1935,6 +1951,7 @@ class Station:
         restored = self.store.get_item_by_id(uid) or item
         self._write_item_manifest(restored, folder)
         self._event(restored, f"undo ({label})", actor)
+        self._notify_mantapa(uid, immediate=False)
         return {"undone": label, "item": self.get_item(uid)}
 
     @staticmethod
@@ -2086,6 +2103,16 @@ class Station:
         item["local_staged"] = local_staged
         item["unsynced_to_portal"] = unsynced
         item["kept_open"] = bool(pending or item.get("repub_state") == "local_queued")
+        item["sok_sync"] = {
+            "enabled": bool(getattr(self, "mantapa", None) and self.mantapa.enabled),
+            "book_id": str(item.get("sok_book_id") or ""),
+            "project_id": str(item.get("sok_project_id") or ""),
+            "synced_pages": int(item.get("sok_synced_pages") or 0),
+            "synced_at": item.get("sok_synced_at"),
+            "repub_pushed": bool(item.get("sok_repub_pushed")),
+            "dirty": bool(item.get("sok_dirty")),
+            "last_error": str(item.get("sok_last_error") or ""),
+        }
         return item
 
     def list_items(self) -> list[dict]:
@@ -2331,6 +2358,7 @@ class Station:
             if len(added) == 2 and not first:
                 self._check_spread_lamp_balance(item, added[0], added[1])
             self._maybe_auto_size(identifier, actor=actor)
+        self._notify_mantapa(item["id"], immediate=False)
         return added
 
     def shoot_insert(self, identifier: str, actor: dict | None = None, *, after_leaf: int | None = None) -> dict:
@@ -2371,6 +2399,7 @@ class Station:
             self._event(item, f"insert_inserted_at_{insert_at}", actor)
         if not self.s.background_process and added.get("page_type") != "Color Card":
             self._maybe_auto_size(identifier, actor=actor)
+        self._notify_mantapa(item["id"], immediate=False)
         return added
 
     def insert_capture(
@@ -2421,6 +2450,7 @@ class Station:
             if not self.s.background_process:
                 self._check_spread_lamp_balance(item, added[0], added[1])
             self._event(item, f"spread_inserted_at_{insert_at}", actor)
+            self._notify_mantapa(item["id"], immediate=False)
             return added
 
         allowed_sides = list(self.s.active_roles(mode))
@@ -2457,6 +2487,7 @@ class Station:
         self._begin_scribing(item, actor)
         added = self._add_leaf(item, insert_at, chosen_side, shot, pt, actor)
         self._event(item, f"{kind}_inserted_at_{insert_at}", actor)
+        self._notify_mantapa(item["id"], immediate=False)
         return [added]
 
     def _retake_one_leaf(self, item: dict, leaf: dict, shot, actor: dict | None = None) -> dict:
@@ -2514,7 +2545,9 @@ class Station:
         role = leaf["side"]
         shot = self.rig.shoot([role], {role: self._scene(leaf["page_type"])})[role]
         self._push_undo(item, f"Retake leaf {leaf_number}")
-        return self._retake_one_leaf(item, leaf, shot, actor)
+        out_leaf = self._retake_one_leaf(item, leaf, shot, actor)
+        self._notify_mantapa(item["id"], immediate=False)
+        return out_leaf
 
     def retake_spread(self, identifier: str, leaf_number: int, actor: dict | None = None) -> list[dict]:
         """Recapture an entire spread (or standalone leaf/folio) in place."""
@@ -2534,6 +2567,7 @@ class Station:
         if not self.s.background_process and len(out) == 2 and out[0]["leaf_number"] > 0:
             self._check_spread_lamp_balance(item, out[0], out[1])
         self._event(item, f"spread_retaken_{pair_nums[0]}", actor)
+        self._notify_mantapa(item["id"], immediate=False)
         return out
 
     def update_leaf(self, identifier: str, leaf_number: int, page_type: str | None = None,
@@ -2602,6 +2636,8 @@ class Station:
             self._queue_metadata_extract(identifier)
         if eff_type in ("Normal", "Index") and updated.get("printed_page") is None and (page_type is not None or rotate_degree is not None):
             self._queue_pagination_check(identifier, leaf_number, eff_rot, eff_type)
+        if page_type is not None:
+            self._notify_mantapa(item["id"], immediate=False)
         return updated
 
     @staticmethod
@@ -2652,6 +2688,7 @@ class Station:
             self.store.set_state(item["id"], "scribing")
         evt = event_name or ("spread_deleted" if len(remove_nums) > 1 else "leaf_deleted")
         self._event(item, evt, actor)
+        self._notify_mantapa(item["id"], immediate=False)
         return {"deleted": remove_nums, "item": self.get_item(identifier)}
 
     def delete_leaves(self, identifier: str, leaf_number: int, spread: bool = True, actor: dict | None = None) -> dict:
@@ -4387,6 +4424,7 @@ class Station:
                 pass
         self.store.set_state(item["id"], "ready_for_packaging")
         self._event(item, "ready_for_packaging", actor)
+        self._notify_mantapa(item["id"], immediate=True)
         return report
 
     def reopen(self, identifier: str, actor: dict | None = None) -> dict:
@@ -4420,6 +4458,7 @@ class Station:
         self._clear_pending_online(item, "repub_corrections")
         self.store.set_state(uid, "scribing")
         self._event(item, "capture_resumed", actor)
+        self._notify_mantapa(uid, immediate=True)
         for leaf in self.store.list_leaves(uid):  # JP2s were cleaned after packaging
             if not self._jp2_path(uid, leaf["leaf_number"]).exists():
                 self._queue_jp2(uid, leaf["leaf_number"])
@@ -4765,6 +4804,7 @@ class Station:
             self._write_item_manifest(updated)
         if getattr(self, "portal", None):
             self.portal.request_sync()
+        self._notify_mantapa(item["id"], immediate=True)
         return self.get_item(new_id)
 
     def _camera_model(self) -> str:
@@ -4844,6 +4884,7 @@ class Station:
         self._event(item, "upload_queued", actor)
         self.store.set_state(item["id"], "upload_queued")
         shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
+        self._notify_mantapa(item["id"], immediate=True)
         return result
 
     def _package_candidate_dirs(self, item_or_ident: dict | str, *, staged_first: bool = False) -> list[Path]:
@@ -5083,6 +5124,7 @@ class Station:
         if result.get("submitted"):
             self._clear_pending_online(item, "repub_upload")
             self._event(item, "repub_submitted", actor)
+        self._notify_mantapa(item["id"], immediate=True)
         return result
 
     def sync_repub_status(self, identifier: str, actor: dict | None = None) -> dict:
@@ -5250,6 +5292,10 @@ class Station:
                             reason="Still waiting for Repub connection", error=str(exc),
                         )
                         still_open.append({"identifier": ident, "task": "repub_corrections", "error": str(exc)})
+        if resolved:
+            for entry in resolved:
+                if entry.get("identifier"):
+                    self._notify_mantapa(entry["identifier"], immediate=True)
         return {"checked": checked, "resolved": resolved, "still_open": still_open}
 
     def history(self, identifier: str) -> list[dict]:
@@ -5290,12 +5336,38 @@ class Station:
         op = self._new_agent(username, name, "admin", password)
         return op, self._start_session(op)
 
-    def login(self, username: str, password: str) -> tuple[dict, str]:
+    def login(self, username: str, password: str, *, provider: str = "auto") -> tuple[dict, str]:
         username = (username or "").strip().lower()
+        provider = str(provider or "auto").strip().lower()
         self.throttle.check(username)
+        mantapa_enabled = bool(getattr(self, "mantapa", None) and self.mantapa.enabled)
         op = self.store.get_operator_by_username(username)
-        if self.portal.enrolled and op and op["source"] != "portal":
-            op = None  # a connected station signs in only the agents the portal allows
+        op_allowed = bool(op and (
+            (op["source"] == "sok_mantapa" and mantapa_enabled)
+            or (self.portal.enrolled and op["source"] == "portal")
+            or (not self.portal.enrolled)
+        ))
+        use_mantapa = mantapa_enabled and (
+            provider == "sok_mantapa"
+            or (provider == "auto" and ("@" in username) and not (op_allowed and op and op["source"] != "sok_mantapa"))
+            or (provider == "auto" and (not op_allowed or (op and op["source"] == "sok_mantapa")))
+        )
+        if use_mantapa:
+            try:
+                mop = self.mantapa.authenticate_and_sync_operator(username, password or "", auth_mod=auth)
+                self.throttle.succeeded(username)
+                return mop, self._start_session(mop)
+            except MantapaError as exc:
+                if exc.status in (401, 403):
+                    self.throttle.failed(username)
+                    raise AuthError(str(exc), exc.status) from exc
+                # Network/server unreachable: allow offline login from cached SOK Mantapa credentials
+                if op and op.get("source") == "sok_mantapa" and op.get("active") and auth.verify_password(password or "", op["password_hash"]):
+                    self.throttle.succeeded(username)
+                    return op, self._start_session(op)
+                raise AuthError(str(exc), 502) from exc
+        if not op_allowed:
+            op = None
         if not op or not auth.verify_password(password or "", op["password_hash"]):
             self.throttle.failed(username)
             raise AuthError("Wrong username or password")

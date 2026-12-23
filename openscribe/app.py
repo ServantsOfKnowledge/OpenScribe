@@ -52,6 +52,7 @@ class NewItem(BaseModel):
     volume: str = ""
     isbn: str = ""
     notes: str = ""
+    sok_project_id: str = ""
     license_url: str = ""
     rights_statement: str = ""
 
@@ -77,9 +78,12 @@ class BatchLeafProcess(LeafProcess):
 class Credentials(BaseModel):
     username: str
     password: str
+    provider: str = "auto"
 
 
-class Setup(Credentials):
+class Setup(BaseModel):
+    username: str
+    password: str
     name: str
 
 
@@ -164,6 +168,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         station.portal.start(station.s.portal_sync_seconds)
+        station.mantapa.start()
         yield
         station.close()  # stop syncing, let background JP2 conversions finish
 
@@ -208,7 +213,8 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         p = station.portal.status()
         return {"setup_needed": station.setup_needed(), "agent": auth.public(op),
                 "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center, "software": f"openscribe-{APP_VERSION}", "release": RELEASE_LABEL, "codename": RELEASE_CODENAME, "update": updater.public_update_summary(station.root)},
-                "portal": {"enrolled": p["enrolled"], "url": p["url"], "online": p["online"]}}
+                "portal": {"enrolled": p["enrolled"], "url": p["url"], "online": p["online"]},
+                "sok_portal": station.mantapa.public_config()}
 
     @app.post("/api/auth/enroll")
     def auth_enroll(body: Enrollment):
@@ -237,6 +243,23 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         station.portal_disconnect()
         return station.portal.status()
 
+    # ---- SOK Mantapa (sok-remaster) staff portal & live scan sync ------------
+    @app.get("/api/mantapa/status")
+    def mantapa_status(op: dict = Depends(current_agent)):
+        return station.mantapa.status(op)
+
+    @app.get("/api/mantapa/options")
+    def mantapa_options(op: dict = Depends(current_agent)):
+        return station.mantapa.options_for_operator(op)
+
+    @app.post("/api/mantapa/sync")
+    def mantapa_sync_all(op: dict = Depends(current_agent)):
+        return station.mantapa.sync_pending(actor=op)
+
+    @app.post("/api/items/{identifier}/mantapa-sync")
+    def mantapa_sync_book(identifier: str, op: dict = Depends(current_agent)):
+        return station.mantapa.sync_book(identifier, actor=op)
+
     @app.post("/api/auth/setup")
     def auth_setup(body: Setup, response: Response):
         op, token = station.setup_admin(body.username, body.name, body.password)
@@ -245,7 +268,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.post("/api/auth/login")
     def auth_login(body: Credentials, response: Response):
-        op, token = station.login(body.username, body.password)
+        op, token = station.login(body.username, body.password, provider=body.provider)
         set_cookie(response, token)
         return {"agent": auth.public(op)}
 
@@ -367,6 +390,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "cameras": station.rig.status(),
             "package_jobs": station.package_jobs_summary(),
             "portal": station.portal.status(),
+            "sok_portal": station.mantapa.status(op),
         }
 
     # ---- station settings ---------------------------------------------------

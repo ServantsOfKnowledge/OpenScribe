@@ -136,6 +136,14 @@ ITEM_MIGRATIONS = {
     "rot_right": "INTEGER",
     "rot_insert": "INTEGER",
     "laser_crops": "TEXT NOT NULL DEFAULT '{}'",
+    "sok_book_id": "TEXT NOT NULL DEFAULT ''",
+    "sok_project_id": "TEXT NOT NULL DEFAULT ''",
+    "sok_synced_pages": "INTEGER NOT NULL DEFAULT 0",
+    "sok_synced_identifier": "TEXT NOT NULL DEFAULT ''",
+    "sok_synced_at": "REAL",
+    "sok_repub_pushed": "INTEGER NOT NULL DEFAULT 0",
+    "sok_dirty": "INTEGER NOT NULL DEFAULT 0",
+    "sok_last_error": "TEXT NOT NULL DEFAULT ''",
 }
 LEAF_MIGRATIONS = {
     "captured_by": "TEXT NOT NULL DEFAULT ''",
@@ -152,10 +160,19 @@ LEAF_MIGRATIONS = {
     "cap_bytes": "INTEGER NOT NULL DEFAULT 0",
     "has_original": "INTEGER NOT NULL DEFAULT 0",
 }
-OPERATOR_MIGRATIONS = {"source": "TEXT NOT NULL DEFAULT 'local'"}  # local, or portal (synced)
+OPERATOR_MIGRATIONS = {
+    "source": "TEXT NOT NULL DEFAULT 'local'",  # local, portal (synced), or sok_mantapa
+    "sok_user_id": "TEXT NOT NULL DEFAULT ''",
+    "sok_staff_id": "TEXT NOT NULL DEFAULT ''",
+    "sok_centre_id": "TEXT NOT NULL DEFAULT ''",
+    "sok_centre_name": "TEXT NOT NULL DEFAULT ''",
+    "sok_token": "TEXT NOT NULL DEFAULT ''",
+    "sok_station_id": "TEXT NOT NULL DEFAULT ''",
+    "sok_station_name": "TEXT NOT NULL DEFAULT ''",
+}
 EVENT_MIGRATIONS = {"operator": "TEXT NOT NULL DEFAULT ''"}
 BOOK_FIELDS = ("identifier", "title", "creator", "language", "collection_set", "page_progression", "operator",
-               "ppi", "scan_mode", "publisher", "date", "volume", "isbn", "notes",
+               "ppi", "scan_mode", "publisher", "date", "volume", "isbn", "notes", "sok_project_id",
                "rights_status", "rights_noindex", "rights_printdisabled", "rights_note",
                "license_url", "rights_statement")
 
@@ -535,6 +552,40 @@ class Store:
                 "WHERE i.updated_at > ? ORDER BY i.updated_at LIMIT ?", (after, limit)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def items_sok_dirty(self, limit: int = 200) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT i.*, (SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id) AS leaf_count, "
+                "(SELECT COUNT(*) FROM leaves l WHERE l.item_id = i.id AND l.page_type != 'Color Card') AS page_count FROM items i "
+                "WHERE i.sok_dirty = 1 ORDER BY i.updated_at ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_sok_dirty(self, item_id: str, dirty: bool = True) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE items SET sok_dirty = ? WHERE id = ?", (1 if dirty else 0, item_id))
+
+    def set_sok_sync(self, item_id: str, **fields) -> None:
+        allowed = {"sok_book_id", "sok_project_id", "sok_synced_pages", "sok_synced_identifier",
+                   "sok_synced_at", "sok_repub_pushed", "sok_dirty", "sok_last_error"}
+        clean = {k: v for k, v in fields.items() if k in allowed}
+        if not clean:
+            return
+        sets = ", ".join(f"{k} = ?" for k in clean)
+        with self.conn() as c:
+            c.execute(f"UPDATE items SET {sets} WHERE id = ?", [*clean.values(), item_id])
+
+    def update_operator_sok(self, op_id: int, **fields) -> None:
+        allowed = {"sok_user_id", "sok_staff_id", "sok_centre_id", "sok_centre_name",
+                   "sok_token", "sok_station_id", "sok_station_name"}
+        clean = {k: v for k, v in fields.items() if k in allowed}
+        if not clean:
+            return
+        sets = ", ".join(f"{k} = ?" for k in clean)
+        with self.conn() as c:
+            c.execute(f"UPDATE operators SET {sets} WHERE id = ?", [*clean.values(), op_id])
 
     def events(self, item_id: str) -> list[dict]:
         with self.conn() as c:

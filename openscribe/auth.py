@@ -100,7 +100,10 @@ class LoginThrottle:
 
 
 def public(op: dict | None) -> dict | None:
-    """An agent record without the password hash."""
+    """An agent record without the password hash or upstream tokens."""
     if not op:
         return None
-    return {k: op[k] for k in ("id", "username", "name", "role", "active", "created_at", "last_login") if k in op}
+    fields = ("id", "username", "name", "role", "source", "active", "created_at", "last_login",
+              "sok_user_id", "sok_staff_id", "sok_centre_id", "sok_centre_name",
+              "sok_station_id", "sok_station_name")
+    return {k: op[k] for k in fields if k in op}

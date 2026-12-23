@@ -1,0 +1,614 @@
+"""Tests for SOK Mantapa (sok-remaster) authentication and live scan-activity sync."""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.testclient import TestClient
+
+from openscribe.app import create_app
+from openscribe.config import CENTRAL_KEYS, Settings
+from openscribe.repub import RepubApiClient
+from openscribe.service import Station
+from tests.test_repub import fake_repub_app
+
+H = {"X-OpenScribe": "1"}
+MANTAPA_URL = "http://mantapa.test"
+
+
+class SwitchableHttp:
+    """Delegate HTTP calls to a swappable TestClient/Down backend."""
+
+    def __init__(self, target):
+        self.target = target
+
+    def get(self, *args, **kwargs):
+        return self.target.get(*args, **kwargs)
+
+    def post(self, *args, **kwargs):
+        return self.target.post(*args, **kwargs)
+
+    def put(self, *args, **kwargs):
+        return self.target.put(*args, **kwargs)
+
+
+class DownHttp:
+    """Simulates Mantapa server unreachable."""
+
+    def get(self, *args, **kwargs):
+        raise ConnectionError("network unreachable")
+
+    def post(self, *args, **kwargs):
+        raise ConnectionError("network unreachable")
+
+    def put(self, *args, **kwargs):
+        raise ConnectionError("network unreachable")
+
+
+def make_mantapa_backend():
+    """Create an in-memory FastAPI app mirroring ServantsOfKnowledge/sok-remaster."""
+    state = {
+        "users": {
+            "op1@sok.org": {
+                "id": "user-op-1",
+                "email": "op1@sok.org",
+                "password": "mantapa-pass-1",
+                "name": "Asha Operator",
+                "role": "user",
+                "status": "active",
+                "centre_id": "centre-blr",
+                "centre_name": "SOK Bengaluru",
+                "staff_id": "staff-101",
+                "staff_name": "Asha Operator",
+            },
+            "lead@sok.org": {
+                "id": "user-lead-1",
+                "email": "lead@sok.org",
+                "password": "mantapa-lead-1",
+                "name": "Ravi Lead",
+                "role": "manager",
+                "status": "active",
+                "centre_id": "centre-blr",
+                "centre_name": "SOK Bengaluru",
+                "staff_id": "staff-201",
+                "staff_name": "Ravi Lead",
+            },
+            "suspended@sok.org": {
+                "id": "user-susp-1",
+                "email": "suspended@sok.org",
+                "password": "mantapa-susp-1",
+                "name": "Suspended Staff",
+                "role": "user",
+                "status": "suspended",
+                "centre_id": "centre-blr",
+                "centre_name": "SOK Bengaluru",
+                "staff_id": "staff-301",
+                "staff_name": "Suspended Staff",
+            },
+        },
+        "tokens": {},
+        "stations": [
+            {
+                "id": "st-1",
+                "name": "ttscribe13.sok.archive.org",
+                "station_type": "scribe",
+                "centre_id": "centre-blr",
+                "centre_name": "SOK Bengaluru",
+            },
+            {
+                "id": "st-2",
+                "name": "ttscribe99.sok.archive.org",
+                "station_type": "scribe",
+                "centre_id": "centre-blr",
+                "centre_name": "SOK Bengaluru",
+            },
+        ],
+        "projects": [
+            {
+                "id": "proj-1",
+                "name": "Kannada Literature Archive",
+                "code": "KLA",
+                "centre_id": "centre-blr",
+                "partner_name": "Public Library",
+            },
+            {
+                "id": "proj-2",
+                "name": "Gazetteers Digitization",
+                "code": "GAZ",
+                "centre_id": "centre-blr",
+                "partner_name": "State Archive",
+            },
+        ],
+        "user_station_sessions": {},
+        "books": {},
+        "login_events": [],
+        "create_calls": 0,
+        "update_calls": 0,
+        "pushed_calls": [],
+    }
+
+    api = FastAPI()
+
+    def current_user(authorization: str | None = Header(default=None)):
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        token = authorization.split(" ", 1)[1].strip()
+        email = state["tokens"].get(token)
+        if not email:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        user = state["users"][email]
+        return {k: v for k, v in user.items() if k != "password"}
+
+    @api.post("/api/auth/login")
+    def login(body: dict):
+        email = (body.get("email") or "").strip().lower()
+        password = body.get("password") or ""
+        user = state["users"].get(email)
+        if not user or user["password"] != password:
+            raise HTTPException(status_code=401, detail="Incorrect email or password")
+        if user.get("status") != "active":
+            raise HTTPException(status_code=403, detail=f"Account is {user.get('status')}")
+        token = f"tok-{user['id']}-{uuid.uuid4().hex[:8]}"
+        state["tokens"][token] = email
+        state["login_events"].append(email)
+        public_user = {k: v for k, v in user.items() if k != "password"}
+        return {"access_token": token, "token_type": "bearer", "user": public_user}
+
+    @api.get("/api/auth/me")
+    def me(user: dict = Depends(current_user)):
+        return user
+
+    @api.get("/api/scan-stations")
+    def list_stations(user: dict = Depends(current_user)):
+        return state["stations"]
+
+    @api.post("/api/user-station/select")
+    def select_station(body: dict, user: dict = Depends(current_user)):
+        sid = body.get("station_id")
+        st = next((s for s in state["stations"] if s["id"] == sid), None)
+        if not st:
+            raise HTTPException(status_code=404, detail="Scan station not found")
+        session = {
+            "user_id": user["id"],
+            "station_id": st["id"],
+            "station_name": st["name"],
+            "centre_id": st.get("centre_id"),
+            "centre_name": st.get("centre_name"),
+        }
+        state["user_station_sessions"][user["id"]] = session
+        return session
+
+    @api.get("/api/projects")
+    def list_projects(user: dict = Depends(current_user)):
+        return state["projects"]
+
+    @api.get("/api/scanned-books/by-identifier/{identifier}")
+    def get_by_identifier(identifier: str, user: dict = Depends(current_user)):
+        for doc in state["books"].values():
+            if doc["identifier"] == identifier:
+                return doc
+        raise HTTPException(status_code=404, detail="Scanned book not found")
+
+    @api.post("/api/scanned-books")
+    def create_book(body: dict, user: dict = Depends(current_user)):
+        state["create_calls"] += 1
+        for field in ("book_name", "pages_scanned", "identifier"):
+            if not body.get(field):
+                raise HTTPException(status_code=400, detail=f"{field} is required")
+        if any(b["identifier"] == body["identifier"] for b in state["books"].values()):
+            raise HTTPException(
+                status_code=400,
+                detail="A book with this identifier already exists. Please use a unique identifier.",
+            )
+        sess = state["user_station_sessions"].get(user["id"]) or {}
+        project = next((p for p in state["projects"] if p["id"] == body.get("project_id")), None)
+        book_id = f"mb-{len(state['books']) + 1}"
+        doc = {
+            "id": book_id,
+            "book_name": body["book_name"],
+            "pages_scanned": int(body["pages_scanned"]),
+            "identifier": body["identifier"],
+            "author": body.get("author"),
+            "publisher": body.get("publisher"),
+            "published_year": body.get("published_year"),
+            "isbn": body.get("isbn"),
+            "language": body.get("language"),
+            "notes": body.get("notes"),
+            "project_id": body.get("project_id"),
+            "project_name": project["name"] if project else body.get("project_name"),
+            "station_id": body.get("station_id") or sess.get("station_id"),
+            "station_name": body.get("station_name") or sess.get("station_name"),
+            "destination": body.get("destination") or "repub",
+            "scanned_by_user_id": user["id"],
+            "scanned_by_staff_id": user.get("staff_id"),
+            "centre_id": user.get("centre_id"),
+            "repub_pushed": False,
+            "ia_pushed": False,
+        }
+        state["books"][book_id] = doc
+        return doc
+
+    @api.put("/api/scanned-books/{book_id}")
+    def update_book(book_id: str, body: dict, user: dict = Depends(current_user)):
+        state["update_calls"] += 1
+        doc = state["books"].get(book_id)
+        if not doc:
+            raise HTTPException(status_code=404, detail="Book not found")
+        if user["role"] not in ("admin", "manager") and doc["scanned_by_user_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Not authorized to update this book")
+        new_ident = body.get("identifier")
+        if new_ident and new_ident != doc["identifier"]:
+            if any(b["identifier"] == new_ident and b["id"] != book_id for b in state["books"].values()):
+                raise HTTPException(status_code=400, detail="Identifier already exists")
+        for key, value in body.items():
+            if value is not None:
+                doc[key] = value
+        if body.get("project_id"):
+            project = next((p for p in state["projects"] if p["id"] == body["project_id"]), None)
+            if project:
+                doc["project_name"] = project["name"]
+        return doc
+
+    @api.post("/api/scanned-books/{book_id}/pushed")
+    def mark_pushed(book_id: str, body: dict, user: dict = Depends(current_user)):
+        doc = state["books"].get(book_id)
+        if not doc:
+            raise HTTPException(status_code=404, detail="Book not found")
+        target = body.get("target")
+        pushed = bool(body.get("pushed", True))
+        if target == "repub":
+            doc["repub_pushed"] = pushed
+        elif target == "ia":
+            doc["ia_pushed"] = pushed
+        state["pushed_calls"].append({"book_id": book_id, "target": target, "pushed": pushed})
+        return doc
+
+    return TestClient(api), state
+
+
+def make_station(tmp_path, mantapa_http, *, portal_http=None, repub_http=None, name="station"):
+    repub_url = "http://repub.test" if repub_http else ""
+    repub_token = "repub-secret-token" if repub_http else ""
+    settings = Settings(
+        data_dir=tmp_path / name,
+        sim_size=(300, 200),
+        jp2_ratio=10.0,
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        scanner="ttscribe13.sok.archive.org",
+        repub_url=repub_url,
+        repub_token=repub_token,
+    )
+    repub = RepubApiClient(repub_url, repub_token, http=repub_http) if repub_http else None
+    st = Station(settings, portal_http=portal_http, mantapa_http=mantapa_http, repub=repub)
+    client = TestClient(create_app(settings, st), headers=H)
+    r = client.post("/api/auth/setup", json={"username": "admin", "name": "Station Admin", "password": "local-admin-pass"})
+    assert r.status_code == 200, r.text
+    return client, st
+
+
+def enable_mantapa(client, url=MANTAPA_URL, *, station_id="", station_name="", project_id="", project_name=""):
+    r = client.put(
+        "/api/station",
+        json={
+            "sok_portal_enabled": True,
+            "sok_portal_url": url,
+            "sok_portal_station_id": station_id,
+            "sok_portal_station_name": station_name,
+            "sok_portal_project_id": project_id,
+            "sok_portal_project_name": project_name,
+        },
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_mantapa_ui_and_unauth_auth_status(tmp_path):
+    mantapa_client, _ = make_mantapa_backend()
+    client, _ = make_station(tmp_path, mantapa_client)
+    enable_mantapa(client)
+
+    html = client.get("/").text
+    for marker in ("SOK Mantapa", "m-enabled", "m-url", "m-station", "m-project", "syncMantapaBookBtn"):
+        assert marker in html
+
+    client.cookies.clear()
+    status = client.get("/api/auth/status").json()
+    assert status["setup_needed"] is False
+    assert status["agent"] is None
+    assert status["sok_portal"]["enabled"] is True
+    assert status["sok_portal"]["url"] == MANTAPA_URL
+
+
+def test_mantapa_login_station_bind_role_map_and_secret_hygiene(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    client, st = make_station(tmp_path, mantapa_client)
+    enable_mantapa(client)
+
+    client.cookies.clear()
+    # Wrong password rejected with 401
+    bad = client.post(
+        "/api/auth/login",
+        json={"username": "op1@sok.org", "password": "wrong", "provider": "sok_mantapa"},
+    )
+    assert bad.status_code == 401
+
+    # Suspended user rejected cleanly
+    susp = client.post(
+        "/api/auth/login",
+        json={"username": "suspended@sok.org", "password": "mantapa-susp-1", "provider": "sok_mantapa"},
+    )
+    assert susp.status_code == 403
+    assert "suspended" in susp.json()["detail"].lower()
+
+    # Valid operator login via "auto" falls through local to SOK Mantapa, records attendance & auto-matches station st-1
+    ok = client.post(
+        "/api/auth/login",
+        json={"username": "op1@sok.org", "password": "mantapa-pass-1", "provider": "auto"},
+    )
+    assert ok.status_code == 200, ok.text
+    agent = ok.json()["agent"]
+    assert agent["username"] == "op1@sok.org"
+    assert agent["role"] == "agent"
+    assert agent["source"] == "sok_mantapa"
+    assert agent["sok_staff_id"] == "staff-101"
+    assert agent["sok_station_id"] == "st-1"
+    assert agent["sok_station_name"] == "ttscribe13.sok.archive.org"
+    assert mstate["login_events"] == ["op1@sok.org"]
+    assert mstate["user_station_sessions"]["user-op-1"]["station_id"] == "st-1"
+
+    # Non-secret hygiene: sok_token must NEVER appear in API JSON responses
+    for ep in ("/api/auth/status", "/api/station"):
+        dumped = json.dumps(client.get(ep).json())
+        assert "tok-" not in dumped
+        assert "sok_token" not in dumped
+
+    # Load station/project options for the signed-in Mantapa operator
+    opts = client.get("/api/mantapa/options").json()
+    assert [s["id"] for s in opts["stations"]] == ["st-1", "st-2"]
+    assert [p["id"] for p in opts["projects"]] == ["proj-1", "proj-2"]
+    assert opts["auto_matched_station"]["id"] == "st-1"
+
+    # Manager maps to admin role
+    client.cookies.clear()
+    lead = client.post(
+        "/api/auth/login",
+        json={"username": "lead@sok.org", "password": "mantapa-lead-1", "provider": "sok_mantapa"},
+    )
+    assert lead.status_code == 200
+    assert lead.json()["agent"]["role"] == "admin"
+    assert [a["username"] for a in client.get("/api/agents").json()]
+    agents_dump = json.dumps(client.get("/api/agents").json())
+    assert "tok-" not in agents_dump and "sok_token" not in agents_dump
+
+
+def test_mantapa_live_scan_lifecycle_update_rename_and_repub(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    repub_app, repub_state = fake_repub_app()
+    client, st = make_station(tmp_path, mantapa_client, repub_http=TestClient(repub_app))
+    enable_mantapa(client, project_id="proj-1", project_name="Kannada Literature Archive")
+
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"username": "op1@sok.org", "password": "mantapa-pass-1", "provider": "sok_mantapa"},
+        ).status_code
+        == 200
+    )
+
+    # 1. Create book with 0 pages -> syncing right away skips cleanly without failing pages_scanned validation
+    created = client.post(
+        "/api/items",
+        json={
+            "identifier": "sok.vayu.initial",
+            "title": "Vayu Purana",
+            "creator": "Vyasa",
+            "publisher": "SOK Press",
+            "date": "1954",
+            "isbn": "9780000000001",
+            "language": "kan",
+            "sok_project_id": "proj-2",
+        },
+    )
+    assert created.status_code == 201, created.text
+    uid = created.json()["id"]
+    st.mantapa.sync_pending()
+    assert mstate["books"] == {}
+    assert mstate["create_calls"] == 0
+
+    # 2. Shoot first spread -> flush Mantapa sync -> creates book on Mantapa
+    shoot1 = client.post("/api/items/sok.vayu.initial/shoot")
+    assert shoot1.status_code == 200, shoot1.text
+    st.mantapa.sync_pending()
+    assert len(mstate["books"]) == 1
+    assert mstate["create_calls"] == 1
+    mbook = next(iter(mstate["books"].values()))
+    assert mbook["identifier"] == "sok.vayu.initial"
+    assert mbook["book_name"] == "Vayu Purana"
+    assert mbook["pages_scanned"] == 1
+    assert mbook["author"] == "Vyasa"
+    assert mbook["publisher"] == "SOK Press"
+    assert mbook["published_year"] == "1954"
+    assert mbook["isbn"] == "9780000000001"
+    assert mbook["language"] == "kan"
+    assert mbook["project_id"] == "proj-2"
+    assert mbook["project_name"] == "Gazetteers Digitization"
+    assert mbook["station_id"] == "st-1"
+    assert mbook["scanned_by_staff_id"] == "staff-101"
+
+    # 3. Shoot second spread + edit metadata + rename identifier -> updates the SAME Mantapa record via PUT
+    assert client.post("/api/items/sok.vayu.initial/shoot").status_code == 200
+    patch_meta = client.patch(
+        "/api/items/sok.vayu.initial",
+        json={
+            "identifier": "sok.vayu.revised",
+            "title": "Vayu Purana Vol 1",
+            "creator": "Maharshi Vyasa",
+            "sok_project_id": "proj-1",
+        },
+    )
+    assert patch_meta.status_code == 200, patch_meta.text
+    st.mantapa.sync_pending()
+
+    assert len(mstate["books"]) == 1
+    assert mstate["create_calls"] == 1
+    assert mstate["update_calls"] >= 1
+    mbook = mstate["books"][mbook["id"]]
+    assert mbook["identifier"] == "sok.vayu.revised"
+    assert mbook["book_name"] == "Vayu Purana Vol 1"
+    assert mbook["pages_scanned"] == 3
+    assert mbook["author"] == "Maharshi Vyasa"
+    assert mbook["project_id"] == "proj-1"
+    assert mbook["project_name"] == "Kannada Literature Archive"
+
+    # Item payload exposes safe sok_sync status without leaking token
+    item_data = client.get("/api/items/sok.vayu.revised").json()
+    assert item_data["id"] == uid
+    assert item_data["sok_sync"]["book_id"] == mbook["id"]
+    assert item_data["sok_sync"]["synced_pages"] == 3
+    assert item_data["sok_sync"]["dirty"] is False
+    assert "sok_token" not in json.dumps(item_data)
+
+    # 4. Finish -> package -> confirm metadata -> push upload (repub) triggers POST /pushed
+    assert client.post("/api/items/sok.vayu.revised/finish").status_code == 200
+    assert (
+        client.post(
+            "/api/items/sok.vayu.revised/confirm-metadata",
+            json={"rights_status": "public_domain", "rights_note": "Public domain"},
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/items/sok.vayu.revised/package").status_code == 200
+    r_upload = client.post("/api/items/sok.vayu.revised/push")
+    assert r_upload.status_code == 200, r_upload.text
+    st.mantapa.sync_pending()
+    assert repub_state["jobs"]
+    assert mbook["repub_pushed"] is True
+    assert any(c["book_id"] == mbook["id"] and c["target"] == "repub" and c["pushed"] is True for c in mstate["pushed_calls"])
+
+
+def test_mantapa_duplicate_identifier_recovery(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    # Pre-seed an existing book in Mantapa with the same identifier (e.g. from earlier manual entry)
+    mstate["books"]["mb-existing"] = {
+        "id": "mb-existing",
+        "book_name": "Old Title",
+        "pages_scanned": 1,
+        "identifier": "sok.preexisting.book",
+        "scanned_by_user_id": "user-op-1",
+        "scanned_by_staff_id": "staff-101",
+        "repub_pushed": False,
+        "ia_pushed": False,
+    }
+    client, st = make_station(tmp_path, mantapa_client)
+    enable_mantapa(client)
+    client.cookies.clear()
+    assert client.post("/api/auth/login", json={"username": "op1@sok.org", "password": "mantapa-pass-1"}).status_code == 200
+
+    assert client.post("/api/items", json={"identifier": "sok.preexisting.book", "title": "Updated Book Title"}).status_code == 201
+    assert client.post("/api/items/sok.preexisting.book/shoot").status_code == 200
+    res = client.post("/api/items/sok.preexisting.book/mantapa-sync")
+    assert res.status_code == 200, res.text
+    assert res.json()["synced"] is True
+    assert res.json()["sok_book_id"] == "mb-existing"
+    assert mstate["books"]["mb-existing"]["book_name"] == "Updated Book Title"
+    assert mstate["books"]["mb-existing"]["pages_scanned"] == 1
+
+
+def test_mantapa_offline_cached_login_and_catchup_sync(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    net = SwitchableHttp(mantapa_client)
+    client, st = make_station(tmp_path, net)
+    enable_mantapa(client)
+
+    # First login while online caches password hash + sok_user_id + station
+    client.cookies.clear()
+    assert client.post("/api/auth/login", json={"username": "op1@sok.org", "password": "mantapa-pass-1"}).status_code == 200
+
+    # Take Mantapa offline
+    net.target = DownHttp()
+    client.cookies.clear()
+    offline_login = client.post("/api/auth/login", json={"username": "op1@sok.org", "password": "mantapa-pass-1"})
+    assert offline_login.status_code == 200, offline_login.text
+    assert offline_login.json()["agent"]["source"] == "sok_mantapa"
+
+    # Scan while offline -> succeeds immediately; book queued dirty locally
+    assert client.post("/api/items", json={"identifier": "sok.offline.book", "title": "Offline Book"}).status_code == 201
+    assert client.post("/api/items/sok.offline.book/shoot").status_code == 200
+    st.mantapa.sync_pending()
+    item_offline = client.get("/api/items/sok.offline.book").json()
+    assert item_offline["sok_sync"]["dirty"] is True
+    assert item_offline["sok_sync"]["last_error"]
+    assert mstate["books"] == {}
+
+    # Restore Mantapa and run catch-up sync
+    net.target = mantapa_client
+    catchup = client.post("/api/mantapa/sync").json()
+    assert catchup["synced"] >= 1
+    assert catchup["pending"] == 0
+    assert "sok.offline.book" in {b["identifier"] for b in mstate["books"].values()}
+
+
+def test_mantapa_background_worker_coalesces_shots(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    client, st = make_station(tmp_path, mantapa_client)
+    enable_mantapa(client)
+    client.cookies.clear()
+    assert client.post("/api/auth/login", json={"username": "op1@sok.org", "password": "mantapa-pass-1"}).status_code == 200
+
+    st.mantapa.start()
+    try:
+        assert client.post("/api/items", json={"identifier": "sok.bg.book", "title": "BG Coalesce"}).status_code == 201
+        # Queue immediate=False with tiny delay via shoot -> wait for debounce worker to sync on its own
+        assert client.post("/api/items/sok.bg.book/shoot").status_code == 200
+        assert client.post("/api/items/sok.bg.book/shoot").status_code == 200
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if any(b["identifier"] == "sok.bg.book" and b["pages_scanned"] == 3 for b in mstate["books"].values()):
+                break
+            time.sleep(0.1)
+
+        assert any(b["identifier"] == "sok.bg.book" and b["pages_scanned"] == 3 for b in mstate["books"].values())
+    finally:
+        st.mantapa.stop()
+
+
+def test_mantapa_operator_survives_portal_agent_sync_pruning(tmp_path):
+    mantapa_client, _ = make_mantapa_backend()
+    client, st = make_station(tmp_path, mantapa_client)
+    enable_mantapa(client)
+
+    # Create a portal-sourced agent and a Mantapa-sourced operator
+    st.store.create_operator(
+        username="portal.agent@sok.org",
+        name="Portal Agent",
+        role="agent",
+        password_hash="x",
+        source="portal",
+        active=True,
+    )
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"username": "op1@sok.org", "password": "mantapa-pass-1", "provider": "sok_mantapa"},
+        ).status_code
+        == 200
+    )
+
+    # Run PortalLink._sync_agents with empty roster -> prunes portal-sourced agents, keeps sok_mantapa
+    st.portal._sync_agents([])
+
+    portal_op = st.store.get_operator_by_username("portal.agent@sok.org")
+    mantapa_op = st.store.get_operator_by_username("op1@sok.org")
+    assert portal_op is not None and portal_op["active"] == 0
+    assert mantapa_op is not None and mantapa_op["active"] == 1 and mantapa_op["source"] == "sok_mantapa"
+
+    # Mantapa settings remain station-local (not overwritten or locked by portal CENTRAL_KEYS)
+    assert not any(k.startswith("sok_portal_") for k in CENTRAL_KEYS)
+    assert st.s.sok_portal_enabled is True
+    assert st.s.sok_portal_url == MANTAPA_URL
