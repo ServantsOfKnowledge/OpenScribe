@@ -43,10 +43,10 @@ a{color:var(--ink)}
 .small{font-size:13px}
 [hidden]{display:none !important}
 /* header */
-header.bar{height:49px;display:flex;align-items:center;gap:6px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line2);position:sticky;top:0;z-index:5}
-.brand{display:inline-flex;align-items:center;gap:8px;font-size:18px;font-weight:600;color:var(--ink);text-decoration:none;margin-right:10px}
-.brand img{width:22px;height:22px;border-radius:50%;display:block}
-.rel-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--soft);color:var(--text);font-size:11.5px;font-weight:600;letter-spacing:.01em;text-decoration:none;white-space:nowrap;flex:0 0 auto;margin-right:14px}
+header.bar{min-height:49px;display:flex;align-items:center;gap:8px;padding:0 20px;background:#fff;border-bottom:1px solid var(--line2);position:sticky;top:0;z-index:5;overflow-x:auto;scrollbar-width:none}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:17px;font-weight:600;color:var(--ink);text-decoration:none;margin-right:6px;white-space:nowrap;flex:0 0 auto}
+.brand img{width:22px;height:22px;border-radius:50%;display:block;flex:0 0 auto}
+.rel-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--soft);color:var(--text);font-size:11.5px;font-weight:600;letter-spacing:.01em;text-decoration:none;white-space:nowrap;flex:0 0 auto;margin-right:8px}
 .rel-pill:hover{color:var(--ink);border-color:var(--ink);background:var(--mark)}
 .rel-pill::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--ok);flex:0 0 auto}
 .rel-pill.has-update{background:var(--warn-soft);border-color:#d97706;color:#78350f}
@@ -61,11 +61,12 @@ body.scribe-fs .upd-banner{display:none !important}
 .fs-brand{display:none;align-items:center;gap:7px;text-decoration:none;color:var(--ink);font-weight:600;font-size:14.5px;flex:0 0 auto;margin-right:4px;white-space:nowrap}
 .fs-brand img{width:22px;height:22px;border-radius:50%;display:block}
 .fs-brand .rel-pill{margin-right:0;font-size:11px;padding:1px 8px}
-.nav a{display:inline-block;padding:13px 12px 12px;font-size:14px;text-decoration:none;color:var(--ink);border-bottom:2px solid transparent}
+.nav{display:flex;align-items:center;flex:0 0 auto;white-space:nowrap}
+.nav a{display:inline-block;padding:13px 10px 12px;font-size:14px;text-decoration:none;color:var(--ink);border-bottom:2px solid transparent;white-space:nowrap}
 .nav a[aria-current=page]{border-bottom-color:var(--ink);font-weight:600}
-header .spacer{flex:1}
-.cams{display:flex;gap:14px;font-size:13px;text-decoration:none;color:var(--text)}
-.cam{display:inline-flex;align-items:center;gap:6px}
+header .spacer{flex:1;min-width:8px}
+.cams{display:flex;align-items:center;gap:12px;font-size:13px;text-decoration:none;color:var(--text);white-space:nowrap;flex:0 0 auto}
+.cam{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:0 0 auto}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:0 0 auto}
 .dot.ok{background:var(--ok)}
 .dot.sim{background:#94a3b8}
@@ -427,7 +428,7 @@ ol.hist{margin:8px 0 0;padding-left:22px;font-size:13px;max-height:360px;overflo
 .choices{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:860px;margin:0 auto}
 .choices form{display:grid;gap:12px;align-content:start}
 .choices h2{font-size:1.05rem}
-.portal-ind{display:inline-flex;align-items:center;gap:6px;font-size:13px;margin-left:16px;text-decoration:none;color:var(--text)}
+.portal-ind{display:inline-flex;align-items:center;gap:6px;font-size:13px;margin-left:10px;text-decoration:none;color:var(--text);white-space:nowrap;flex:0 0 auto}
 .managed-note{background:#eef2f8;border:1px solid #c8d3e4;border-radius:8px;padding:8px 12px;font-size:13px;margin:0 0 12px;color:#25324a}
 fieldset.locked{border:0;padding:0;margin:0}
 @media (max-width:860px){.choices{grid-template-columns:1fr}}
@@ -435,10 +436,24 @@ fieldset.locked{border:0;padding:0;margin:0}
 .signin{max-width:400px;margin:56px auto 0}
 .signin .hero{justify-content:center;text-align:center;flex-direction:column;gap:10px;padding-top:0}
 .signin form{display:grid;gap:12px}
-.agent{display:inline-flex;align-items:center;gap:10px;margin-left:18px;font-size:13px}
-.agent b{color:var(--ink);font-weight:600}
+.agent{display:inline-flex;align-items:center;gap:8px;margin-left:8px;font-size:13px;white-space:nowrap;flex:0 0 auto}
+.agent b{color:var(--ink);font-weight:600;max-width:140px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:bottom}
 .agent .role{font-size:11.5px;padding:0 6px;border:1px solid var(--line2);border-radius:4px}
 .agent button{padding:4px 10px;font-size:13px}
+@media (max-width:1460px){
+  header.bar{gap:4px;padding:0 12px}
+  .brand{font-size:15px;margin-right:2px;gap:6px}
+  .rel-pill{margin-right:2px;padding:2px 7px;font-size:11px}
+  .nav a{padding:13px 7px 12px;font-size:13px}
+  .cams{gap:6px;font-size:12px}
+  .calib-pill{padding:2px 7px;font-size:11.5px}
+  .portal-ind,.agent,#rigCalibBtn,#pkgJobsBtn,#installAppBtn,#helpBtn{margin-left:3px !important}
+  .agent{gap:5px}
+  .agent b{max-width:96px}
+  .agent button{padding:3px 8px;font-size:12.5px}
+  #installAppBtn{padding:4px 7px}
+  #installAppBtn span{display:none}
+}
 table.agents td{padding:8px 10px}
 tr.inactive td{color:#9a9a98}
 @media (max-width:980px){.books,.pages-wrap,.details,.station{grid-template-columns:1fr}.viewers{grid-template-columns:1fr}.station nav{position:static;display:flex;flex-wrap:wrap;gap:4px}.steps{flex-wrap:wrap}}
@@ -462,7 +477,7 @@ tr.inactive td{color:#9a9a98}
 .edge-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;font-size:12.5px;font-weight:600;background:#fff;border:1px solid var(--line2);color:var(--ink);cursor:pointer}
 .edge-pill.err{background:var(--bad-soft);border-color:#e5a9a2;color:#7d2219}
 .edge-pill.warn{background:var(--warn-soft);border-color:#e3cf74;color:#5c4a00}
-.calib-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid var(--line2);background:#fff;color:var(--ink);cursor:pointer;white-space:nowrap}
+.calib-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid var(--line2);background:#fff;color:var(--ink);cursor:pointer;white-space:nowrap;flex:0 0 auto}
 .calib-pill.ok{background:var(--ok-soft);border-color:#bcd6ce;color:var(--ok)}
 .calib-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid var(--line2);border-radius:8px;padding:9px 12px;font-size:13px}
 /* continuous alignment HUD, page sequence HUD, condition notes & scan log */
@@ -826,7 +841,8 @@ function renderCalibBtn() {
   const cal = stationCalib(activeMode);
   btn.className = 'calib-pill' + (cal ? ' ok' : '');
   const label = activeMode === 'folio' ? 'Folio' : (activeMode === 'book_folio' ? 'Book + Folio' : 'Book');
-  btn.innerHTML = `<i class="dot ${cal ? 'ok' : ''}"></i><span>${cal ? `${label} calibrated` : `Calibrate ${label} rig`}</span>`;
+  btn.title = cal ? `${label} rig calibrated — click to adjust` : `Calibrate ${label} rig orientation, scale & cameras`;
+  btn.innerHTML = `<i class="dot ${cal ? 'ok' : ''}"></i><span>${cal ? 'Calibrated' : 'Calibrate rig'}</span>`;
   btn.onclick = () => openScaleCalib(sel, {stationMode: activeMode});
 }
 function say(text, err = false, action = null) {
@@ -1294,7 +1310,7 @@ async function showBooks() {
     if (uHdr) uHdr.textContent = 'Last modified' + sortArrow('updated');
     bookIdx = -1;
   };
-  $('#view').innerHTML = `<div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>SOK OpenScribe</h1><p>Capture, check and package books for Repub. Station <b class="ident">${esc(cfg.station.scanner)}</b>.</p></div></div>
+  $('#view').innerHTML = `<p class="small muted" style="margin:0 0 10px">Capture, check and package books for Repub · Station <b class="ident">${esc(cfg.station.scanner)}</b></p>
     <div class="books">
       ${calBanner}${openBanner}
       <div class="books-head">
