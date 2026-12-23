@@ -85,6 +85,10 @@ centers, stations, people and collection sets in one place and shows every stati
 Files in the data folder: `portal.json` (address, station token, sync cursors), `portal_config.json` (last
 answer), `collection_sets.json` (sets from the portal).
 
+## SOK Mantapa integration (`sok-remaster`, optional)
+
+OpenScribe can also sign staff in directly via **SOK Mantapa** (`https://mantapa.servantsofknowledge.in`) to record IST attendance, bind their scan-station session, and sync scanned books, metadata edits, identifier renames, and Repub handoffs automatically in the background. See **[SOK Mantapa Integration Guide & Multi-User Evaluation](sok_mantapa_integration.md)** for architecture, sync triggers, shared-station behavior, and local testing.
+
 ## Where each setting lives
 
 | Scope | Edited on | Stored in | Examples |
