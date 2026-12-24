@@ -332,7 +332,7 @@ class MantapaLink:
             return
         store = self.station.store
         item = store.get_item_by_id(uid)
-        if not item:
+        if not item or item.get("state") in ("identifier_assigned", "scribing"):
             return
         if not item.get("sok_book_id"):
             if self._is_pre_mantapa(item):

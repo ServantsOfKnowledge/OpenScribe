@@ -450,16 +450,24 @@ def test_mantapa_live_scan_lifecycle_update_rename_and_repub(tmp_path):
     assert mstate["books"] == {}
     assert mstate["create_calls"] == 0
 
-    # 2. Shoot first spread -> flush Mantapa sync -> creates book on Mantapa
+    # 2. Shoot spreads while scribing -> does NOT hit Mantapa yet until Finish capture
     shoot1 = client.post("/api/items/sok.vayu.initial/shoot")
     assert shoot1.status_code == 200, shoot1.text
+    assert client.post("/api/items/sok.vayu.initial/shoot").status_code == 200
+    st.mantapa.sync_pending()
+    assert mstate["books"] == {}
+    assert mstate["create_calls"] == 0
+    assert client.get("/api/items/sok.vayu.initial").json()["sok_sync"]["dirty"] is False
+
+    # 3. Finish capture -> triggers automatic Mantapa sync with completed page count & metadata
+    assert client.post("/api/items/sok.vayu.initial/finish").status_code == 200
     st.mantapa.sync_pending()
     assert len(mstate["books"]) == 1
     assert mstate["create_calls"] == 1
     mbook = next(iter(mstate["books"].values()))
     assert mbook["identifier"] == "sok.vayu.initial"
     assert mbook["book_name"] == "Vayu Purana"
-    assert mbook["pages_scanned"] == 1
+    assert mbook["pages_scanned"] == 2
     assert mbook["author"] == "Vyasa"
     assert mbook["publisher"] == "SOK Press"
     assert mbook["published_year"] == "1954"
@@ -470,8 +478,7 @@ def test_mantapa_live_scan_lifecycle_update_rename_and_repub(tmp_path):
     assert mbook["station_id"] == "st-1"
     assert mbook["scanned_by_staff_id"] == "staff-101"
 
-    # 3. Shoot second spread + edit metadata + rename identifier -> updates the SAME Mantapa record via PUT
-    assert client.post("/api/items/sok.vayu.initial/shoot").status_code == 200
+    # 4. Post-finish edit metadata + rename identifier -> updates the SAME Mantapa record via PUT
     patch_meta = client.patch(
         "/api/items/sok.vayu.initial",
         json={
@@ -490,7 +497,7 @@ def test_mantapa_live_scan_lifecycle_update_rename_and_repub(tmp_path):
     mbook = mstate["books"][mbook["id"]]
     assert mbook["identifier"] == "sok.vayu.revised"
     assert mbook["book_name"] == "Vayu Purana Vol 1"
-    assert mbook["pages_scanned"] == 3
+    assert mbook["pages_scanned"] == 2
     assert mbook["author"] == "Maharshi Vyasa"
     assert mbook["project_id"] == "proj-1"
     assert mbook["project_name"] == "Kannada Literature Archive"
@@ -499,12 +506,11 @@ def test_mantapa_live_scan_lifecycle_update_rename_and_repub(tmp_path):
     item_data = client.get("/api/items/sok.vayu.revised").json()
     assert item_data["id"] == uid
     assert item_data["sok_sync"]["book_id"] == mbook["id"]
-    assert item_data["sok_sync"]["synced_pages"] == 3
+    assert item_data["sok_sync"]["synced_pages"] == 2
     assert item_data["sok_sync"]["dirty"] is False
     assert "sok_token" not in json.dumps(item_data)
 
-    # 4. Finish -> package -> confirm metadata -> push upload (repub) triggers POST /pushed
-    assert client.post("/api/items/sok.vayu.revised/finish").status_code == 200
+    # 5. Confirm metadata -> package -> push upload (repub) triggers POST /pushed
     assert (
         client.post(
             "/api/items/sok.vayu.revised/confirm-metadata",
@@ -566,9 +572,11 @@ def test_mantapa_offline_cached_login_and_catchup_sync(tmp_path):
     assert offline_login.status_code == 200, offline_login.text
     assert offline_login.json()["agent"]["source"] == "sok_mantapa"
 
-    # Scan while offline -> succeeds immediately; book queued dirty locally
+    # Scan & finish while offline -> succeeds immediately; finished book queued dirty locally
     assert client.post("/api/items", json={"identifier": "sok.offline.book", "title": "Offline Book"}).status_code == 201
     assert client.post("/api/items/sok.offline.book/shoot").status_code == 200
+    assert client.post("/api/items/sok.offline.book/shoot").status_code == 200
+    assert client.post("/api/items/sok.offline.book/finish").status_code == 200
     st.mantapa.sync_pending()
     item_offline = client.get("/api/items/sok.offline.book").json()
     assert item_offline["sok_sync"]["dirty"] is True
@@ -583,7 +591,7 @@ def test_mantapa_offline_cached_login_and_catchup_sync(tmp_path):
     assert "sok.offline.book" in {b["identifier"] for b in mstate["books"].values()}
 
 
-def test_mantapa_background_worker_coalesces_shots(tmp_path):
+def test_mantapa_background_worker_syncs_on_finish_and_edits(tmp_path):
     mantapa_client, mstate = make_mantapa_backend()
     client, st = make_station(tmp_path, mantapa_client)
     enable_mantapa(client)
@@ -593,17 +601,21 @@ def test_mantapa_background_worker_coalesces_shots(tmp_path):
     st.mantapa.start()
     try:
         assert client.post("/api/items", json={"identifier": "sok.bg.book", "title": "BG Coalesce"}).status_code == 201
-        # Queue immediate=False with tiny delay via shoot -> wait for debounce worker to sync on its own
+        # Mid-scan shots stay local and do NOT hit Mantapa yet
         assert client.post("/api/items/sok.bg.book/shoot").status_code == 200
         assert client.post("/api/items/sok.bg.book/shoot").status_code == 200
+        time.sleep(0.25)
+        assert mstate["books"] == {}
 
+        # Finishing capture triggers immediate background worker sync
+        assert client.post("/api/items/sok.bg.book/finish").status_code == 200
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
-            if any(b["identifier"] == "sok.bg.book" and b["pages_scanned"] == 3 for b in mstate["books"].values()):
+            if any(b["identifier"] == "sok.bg.book" and b["pages_scanned"] == 2 for b in mstate["books"].values()):
                 break
             time.sleep(0.1)
 
-        assert any(b["identifier"] == "sok.bg.book" and b["pages_scanned"] == 3 for b in mstate["books"].values())
+        assert any(b["identifier"] == "sok.bg.book" and b["pages_scanned"] == 2 for b in mstate["books"].values())
     finally:
         st.mantapa.stop()
 
@@ -683,14 +695,17 @@ def test_mantapa_never_backfills_old_local_books_or_steals_operator_credit(tmp_p
         == 200
     )
 
-    # Touching the old pre-Mantapa book (even by its own operator) must NOT auto-sync it
+    # Touching/finishing the old pre-Mantapa book (even by its own operator) must NOT auto-sync it
     assert client.post("/api/items/sok.old.sameuser/shoot").status_code == 200
     assert client.patch("/api/items/sok.old.sameuser", json={"publisher": "Legacy Press"}).status_code == 200
+    assert client.post("/api/items/sok.old.sameuser/finish").status_code == 200
     assert client.get("/api/items/sok.old.sameuser").json()["sok_sync"]["dirty"] is False
 
-    # Creating & shooting a NEW book after Mantapa is enabled DOES queue & sync automatically
+    # Creating, shooting & finishing a NEW book after Mantapa is enabled DOES queue & sync automatically
     assert client.post("/api/items", json={"identifier": "sok.new.after", "title": "New Post-Mantapa Book"}).status_code == 201
     assert client.post("/api/items/sok.new.after/shoot").status_code == 200
+    assert client.post("/api/items/sok.new.after/shoot").status_code == 200
+    assert client.post("/api/items/sok.new.after/finish").status_code == 200
 
     # Sync pending must ONLY sync the new book (neither sok.old.local nor sok.old.sameuser)
     bulk = client.post("/api/mantapa/sync").json()
@@ -712,9 +727,11 @@ def test_mantapa_never_backfills_old_local_books_or_steals_operator_credit(tmp_p
     assert claimed["synced"] is True
     assert mstate["books"][claimed["sok_book_id"]]["scanned_by_user_id"] == "user-op-1"
 
-    # Now create a book as op1@sok.org whose Mantapa token is later cleared before syncing
+    # Now create & finish a book as op1@sok.org whose Mantapa token is cleared before sync executes
     assert client.post("/api/items", json={"identifier": "sok.op1.pending", "title": "Op1 Book"}).status_code == 201
     assert client.post("/api/items/sok.op1.pending/shoot").status_code == 200
+    assert client.post("/api/items/sok.op1.pending/shoot").status_code == 200
+    assert client.post("/api/items/sok.op1.pending/finish").status_code == 200
     op1_row = st.store.get_operator_by_username("op1@sok.org")
     st.store.update_operator_sok(op1_row["id"], sok_token="")
 

@@ -2431,7 +2431,7 @@ function detailsTab() {
             ${er.rights_statement ? `<dt>Rights tag</dt><dd class="small">${esc(er.rights_statement)}</dd>` : ''}
             <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
             <dt>Metadata</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
-            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.manual_id ? `<span class="qa-pill ok">Already in Mantapa · manual entry preserved</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${item.sok_sync.synced_pages} p${item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : '<span class="small muted">Syncs new works automatically as pages are scanned</span>'}</dd>` : ''}
+            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.manual_id ? `<span class="qa-pill ok">Already in Mantapa · manual entry preserved</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${item.sok_sync.synced_pages} p${item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : '<span class="small muted">Syncs automatically when capture is finished</span>'}</dd>` : ''}
           </dl>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
@@ -5734,7 +5734,7 @@ function mantapaSection() {
   const autoMatch = opts.auto_matched_station;
   return `<section id="st-mantapa" style="margin-top:22px;padding-top:18px;border-top:1px solid var(--line)">
     <h2>SOK Mantapa (<code>sok-remaster</code>) Staff Portal</h2>
-    <p class="small">Allow staff to log in directly using their SOK Mantapa accounts (marks attendance &amp; active station session) and automatically create/update scanning activity as they scan — no manual duplicate entry needed on Mantapa.</p>
+    <p class="small">Allow staff to log in directly using their SOK Mantapa accounts (marks attendance &amp; active station session) and automatically update SOK Mantapa when scans are finished — no manual duplicate entry needed.</p>
     <div style="display:grid;gap:10px;max-width:900px">
       <label class="check"><input type="checkbox" id="m-enabled" ${enabled ? 'checked' : ''}><span>Enable SOK Mantapa staff login &amp; live scan-activity sync</span></label>
       <div class="fields">

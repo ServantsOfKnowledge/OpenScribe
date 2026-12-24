@@ -277,8 +277,10 @@ class Station:
     def _notify_mantapa(self, item_or_uid: dict | str, *, immediate: bool = False) -> None:
         if not getattr(self, "mantapa", None) or not self.mantapa.enabled:
             return
-        uid = item_or_uid["id"] if isinstance(item_or_uid, dict) else self._job_key(item_or_uid)
-        self.mantapa.request_book_sync(uid, immediate=immediate)
+        item = item_or_uid if isinstance(item_or_uid, dict) else self.store.get_item_by_id(self._job_key(item_or_uid))
+        if not item or item.get("state") in ("identifier_assigned", "scribing"):
+            return
+        self.mantapa.request_book_sync(item["id"], immediate=immediate)
 
     def _finish_capture_append_mantapa_sync(self, uid: str) -> None:
         self._notify_mantapa(uid, immediate=False)
@@ -4459,7 +4461,6 @@ class Station:
         self._clear_pending_online(item, "repub_corrections")
         self.store.set_state(uid, "scribing")
         self._event(item, "capture_resumed", actor)
-        self._notify_mantapa(uid, immediate=True)
         for leaf in self.store.list_leaves(uid):  # JP2s were cleaned after packaging
             if not self._jp2_path(uid, leaf["leaf_number"]).exists():
                 self._queue_jp2(uid, leaf["leaf_number"])

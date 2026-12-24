@@ -105,13 +105,13 @@ Added via `ITEM_MIGRATIONS` on `items`:
 
 ### Trigger Points & Non-Blocking Background Queue
 
-A single daemon worker thread (`mantapa-sync` inside `MantapaLink`) drains `_pending_due` timestamps so camera capture stays fast:
+A single daemon worker thread (`mantapa-sync` inside `MantapaLink`) drains `_pending_due` timestamps strictly **after capture finishes**, keeping mid-book camera capture free of external HTTP traffic:
 
-| OpenScribe Action | Mode | Reason |
+| OpenScribe Action | Sync Trigger | Reason |
 | --- | --- | --- |
-| Shoot spread / shoot insert / retake / delete leaf or spread / undo / set page type | Debounced (`delay_s = 1.5`) | Coalesces rapid continuous shooting into minimal HTTP requests |
-| Edit book metadata or rename identifier (`update_book`) | Immediate (`delay_s = 0`) | Reflects identifier/title changes right away |
-| `finish`, `reopen` | Immediate (`delay_s = 0`) | Finalizes count on Mantapa |
+| Mid-scan capture (`identifier_assigned` / `scribing`: shooting spreads, inserts, retakes, pre-finish edits) | None | Keeps capture focused; incomplete/abandoned scans never clutter Mantapa |
+| `Finish capture` (`finish` → `ready_for_packaging`) | Immediate (`delay_s = 0`) | Creates/updates the completed book in Mantapa with final page count & metadata |
+| Review / post-finish actions (`update_book`, `confirm_metadata`, post-finish retake/delete/retype) | Immediate / Debounced | Updates the existing Mantapa record (`PUT`) without creating duplicates |
 | `queue_upload`, `retry_upload`, `process_pending_online` | Immediate (`delay_s = 0`) | Updates Repub push status via `POST /api/scanned-books/{id}/pushed` |
 
 ### Sync Execution (`MantapaLink.sync_book`)
