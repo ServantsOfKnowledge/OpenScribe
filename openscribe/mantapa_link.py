@@ -224,7 +224,16 @@ class MantapaLink:
     def request_book_sync(self, uid: str, *, immediate: bool = False, delay_s: float = 1.5) -> None:
         if not self.enabled or not uid:
             return
-        self.station.store.mark_sok_dirty(uid, True)
+        store = self.station.store
+        item = store.get_item_by_id(uid)
+        if not item:
+            return
+        if not item.get("sok_book_id"):
+            op_user = str(item.get("operator") or "").strip().lower()
+            owner_op = store.get_operator_by_username(op_user) if op_user else None
+            if not owner_op or owner_op.get("source") != "sok_mantapa":
+                return
+        store.mark_sok_dirty(uid, True)
         if not (self._thread and self._thread.is_alive()):
             return
         target_ts = time.monotonic() if immediate else (time.monotonic() + max(0.1, float(delay_s)))
@@ -364,7 +373,7 @@ class MantapaLink:
             payload["station_name"] = station_name
         return payload
 
-    def sync_book(self, uid_or_ident: str, *, actor: dict | None = None) -> dict:
+    def sync_book(self, uid_or_ident: str, *, actor: dict | None = None, allow_claim: bool = False) -> dict:
         """Create or update one book's live scan activity in SOK Mantapa."""
         if not self.enabled:
             return {"skipped": True, "reason": "disabled"}
@@ -378,14 +387,38 @@ class MantapaLink:
             store.mark_sok_dirty(uid, False)
             return {"skipped": True, "reason": "no_pages_yet"}
 
-        op = None
         op_user = str(item.get("operator") or "").strip().lower()
-        if op_user:
-            op = store.get_operator_by_username(op_user)
-        if (not op or not op.get("sok_token")) and actor and actor.get("sok_token"):
+        owner_op = store.get_operator_by_username(op_user) if op_user else None
+        actor_user = str((actor or {}).get("username") or "").strip().lower()
+        sok_book_id = str(item.get("sok_book_id") or "").strip()
+
+        op = None
+        is_foreign_actor = False
+        if owner_op and owner_op.get("sok_token"):
+            op = owner_op
+        elif sok_book_id and actor and actor.get("sok_token") and (actor.get("role") == "admin" or actor_user == op_user):
+            # Updating an existing Mantapa record preserves original scanned_by & scan_date server-side
             op = actor
-        if not op or not op.get("sok_token"):
-            msg = f"Operator {op_user or 'unknown'} has no active SOK Mantapa session — sign in with SOK Mantapa to sync."
+            is_foreign_actor = bool(op_user and actor_user != op_user)
+        elif not sok_book_id and allow_claim and actor and actor.get("sok_token"):
+            # Manual single-book claim is permitted only for legacy non-Mantapa / unowned books
+            if owner_op and owner_op.get("source") == "sok_mantapa" and op_user != actor_user:
+                msg = f"Book belongs to {op_user} — only {op_user} can create it on SOK Mantapa."
+                store.set_sok_sync(uid, sok_dirty=1, sok_last_error=msg)
+                return {"synced": False, "error": msg, "status": 409}
+            op = actor
+        else:
+            if not owner_op or owner_op.get("source") != "sok_mantapa":
+                # Pre-Mantapa or local-account books are never auto-attributed to whichever Mantapa user is signed in
+                store.set_sok_sync(uid, sok_dirty=0, sok_last_error="")
+                return {
+                    "skipped": True,
+                    "reason": "local_owner",
+                    "requires_claim": True,
+                    "owner": op_user,
+                    "error": f"Book belongs to local account '{op_user or 'unknown'}' — confirm claim to push under your Mantapa account.",
+                }
+            msg = f"Operator {op_user or 'unknown'} has no active SOK Mantapa session — sign in as {op_user or 'owner'} with SOK Mantapa to sync."
             store.set_sok_sync(uid, sok_dirty=1, sok_last_error=msg)
             return {"synced": False, "error": msg}
 
@@ -401,14 +434,13 @@ class MantapaLink:
                 op = store.get_operator(op["id"]) or op
 
         payload = self._book_payload(item, op)
-        sok_book_id = str(item.get("sok_book_id") or "").strip()
         try:
             client = self.client()
             if sok_book_id:
                 try:
                     client.update_scanned_book(token, sok_book_id, payload)
                 except MantapaError as exc:
-                    if exc.status == 404:
+                    if exc.status == 404 and not is_foreign_actor:
                         sok_book_id = ""
                     else:
                         raise
@@ -464,30 +496,27 @@ class MantapaLink:
             return {"synced": False, "error": str(exc), "status": exc.status}
 
     def sync_pending(self, *, actor: dict | None = None) -> dict:
-        """Retry every book with unsynced changes (plus un-pushed scanned books if newly enabled)."""
+        """Retry only books marked dirty during Mantapa-enabled scanning (never backfill pre-Mantapa history)."""
         if not self.enabled:
             return {"enabled": False, "synced": 0, "failed": 0, "pending": 0}
         store = self.station.store
         dirty_rows = store.items_sok_dirty(limit=200)
-        seen = {r["id"] for r in dirty_rows}
-        # Also include active scanned books that predate Mantapa enablement
-        for row in store.list_items():
-            if row["id"] not in seen and int(row.get("page_count") or 0) > 0 and not row.get("sok_book_id"):
-                dirty_rows.append(row)
-                seen.add(row["id"])
         synced = 0
         failed = 0
+        skipped = 0
         errors: list[str] = []
         for row in dirty_rows:
-            res = self.sync_book(row["id"], actor=actor)
+            res = self.sync_book(row["id"], actor=actor, allow_claim=False)
             if res.get("synced"):
                 synced += 1
-            elif not res.get("skipped"):
+            elif res.get("skipped"):
+                skipped += 1
+            else:
                 failed += 1
                 if res.get("error"):
                     errors.append(f"{row['identifier']}: {res['error']}")
         remaining = len(store.items_sok_dirty(limit=500))
-        return {"enabled": True, "synced": synced, "failed": failed, "pending": remaining, "errors": errors[:10]}
+        return {"enabled": True, "synced": synced, "failed": failed, "skipped": skipped, "pending": remaining, "errors": errors[:10]}
 
     def status(self, op: dict | None = None) -> dict:
         cfg = self.public_config()

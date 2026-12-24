@@ -625,3 +625,80 @@ def test_mantapa_operator_survives_portal_agent_sync_pruning(tmp_path):
     assert not any(k.startswith("sok_portal_") for k in CENTRAL_KEYS)
     assert st.s.sok_portal_enabled is True
     assert st.s.sok_portal_url == MANTAPA_URL
+
+
+def test_mantapa_never_backfills_old_local_books_or_steals_operator_credit(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    client, st = make_station(tmp_path, mantapa_client)
+
+    # Local admin creates and shoots an old pre-Mantapa book before Mantapa is even enabled
+    assert client.post("/api/items", json={"identifier": "sok.old.local", "title": "Old Local Book"}).status_code == 201
+    assert client.post("/api/items/sok.old.local/shoot").status_code == 200
+
+    # Enable Mantapa and sign in as op1@sok.org
+    enable_mantapa(client)
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"username": "op1@sok.org", "password": "mantapa-pass-1", "provider": "sok_mantapa"},
+        ).status_code
+        == 200
+    )
+
+    # Sync pending must NOT backfill old local/pre-Mantapa books under op1@sok.org
+    bulk = client.post("/api/mantapa/sync").json()
+    assert bulk["synced"] == 0
+    assert bulk["pending"] == 0
+    assert mstate["books"] == {}
+
+    # Single-book sync without claim asks for confirmation on local-owner books instead of pushing silently
+    unclaimed = client.post("/api/items/sok.old.local/mantapa-sync").json()
+    assert unclaimed["skipped"] is True
+    assert unclaimed["requires_claim"] is True
+    assert mstate["books"] == {}
+
+    # Explicit single-book claim pushes only that chosen legacy book
+    claimed = client.post("/api/items/sok.old.local/mantapa-sync", json={"claim": True}).json()
+    assert claimed["synced"] is True
+    assert mstate["books"][claimed["sok_book_id"]]["scanned_by_user_id"] == "user-op-1"
+
+    # Now create a book as op1@sok.org whose Mantapa token is later cleared before syncing
+    assert client.post("/api/items", json={"identifier": "sok.op1.pending", "title": "Op1 Book"}).status_code == 201
+    assert client.post("/api/items/sok.op1.pending/shoot").status_code == 200
+    op1_row = st.store.get_operator_by_username("op1@sok.org")
+    st.store.update_operator_sok(op1_row["id"], sok_token="")
+
+    # Another Mantapa user (lead@sok.org) signs in and runs sync -> must NOT create op1's book under lead!
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"username": "lead@sok.org", "password": "mantapa-lead-1", "provider": "sok_mantapa"},
+        ).status_code
+        == 200
+    )
+    res_bulk2 = client.post("/api/mantapa/sync").json()
+    assert res_bulk2["synced"] == 0
+    assert res_bulk2["failed"] == 1
+    assert "op1@sok.org" in res_bulk2["errors"][0]
+    assert not any(b["identifier"] == "sok.op1.pending" for b in mstate["books"].values())
+
+    # Even explicit claim=True cannot steal creation credit from another Mantapa operator
+    steal_attempt = client.post("/api/items/sok.op1.pending/mantapa-sync", json={"claim": True}).json()
+    assert steal_attempt["synced"] is False
+    assert steal_attempt["status"] == 409
+
+    # When op1 signs back in, sync succeeds cleanly under op1's own account!
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"username": "op1@sok.org", "password": "mantapa-pass-1", "provider": "sok_mantapa"},
+        ).status_code
+        == 200
+    )
+    res_op1 = client.post("/api/mantapa/sync").json()
+    assert res_op1["synced"] == 1
+    created_op1 = next(b for b in mstate["books"].values() if b["identifier"] == "sok.op1.pending")
+    assert created_op1["scanned_by_user_id"] == "user-op-1"

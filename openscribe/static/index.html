@@ -2731,10 +2731,16 @@ function bindBook() {
   });
   bind('syncMantapaBookBtn', async () => {
     try {
-      const r = await api('POST', `${base()}/mantapa-sync`);
+      let r = await api('POST', `${base()}/mantapa-sync`);
+      if (r.skipped && r.requires_claim) {
+        const msg = `This book belongs to local account "${r.owner || 'unknown'}". Pushing it to SOK Mantapa will record it under ${me?.username || 'your account'} with today's scan date. Continue?`;
+        if (!window.confirm(msg)) return;
+        r = await api('POST', `${base()}/mantapa-sync`, {claim: true});
+      }
       await reload();
       if (r.synced) say(`Synced to SOK Mantapa (${r.pages_scanned} pages).`);
-      else if (r.skipped) say('Scan at least one page before syncing to SOK Mantapa.');
+      else if (r.skipped && r.reason === 'no_pages_yet') say('Scan at least one page before syncing to SOK Mantapa.');
+      else if (r.skipped) say(r.error || 'Skipped SOK Mantapa sync.');
       else say(r.error || 'SOK Mantapa sync failed.', true);
     } catch (err) { say(err.message, true); }
   });

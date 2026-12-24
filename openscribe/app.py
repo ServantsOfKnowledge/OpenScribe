@@ -257,8 +257,9 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return station.mantapa.sync_pending(actor=op)
 
     @app.post("/api/items/{identifier}/mantapa-sync")
-    def mantapa_sync_book(identifier: str, op: dict = Depends(current_agent)):
-        return station.mantapa.sync_book(identifier, actor=op)
+    def mantapa_sync_book(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        allow_claim = bool(isinstance(body, dict) and body.get("claim"))
+        return station.mantapa.sync_book(identifier, actor=op, allow_claim=allow_claim)
 
     @app.post("/api/auth/setup")
     def auth_setup(body: Setup, response: Response):

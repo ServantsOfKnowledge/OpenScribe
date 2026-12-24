@@ -99,7 +99,8 @@ Added via `ITEM_MIGRATIONS` on `items`:
 - `sok_book_id`: Mantapa UUID returned by `POST /api/scanned-books` (or recovered via `GET /api/scanned-books/by-identifier/{identifier}`).
 - `sok_project_id`: Per-book Mantapa project override (`BOOK_FIELDS`, editable on New Book & Details).
 - `sok_synced_pages`, `sok_synced_identifier`, `sok_synced_at`, `sok_repub_pushed`, `sok_dirty`, `sok_last_error`.
-- Returned cleanly in API responses as `item["sok_sync"]` and shown as pills on the **Books** list & **Details** view (`Mantapa ✓`, `Mantapa …` pending, `Mantapa !` error + **Sync to Mantapa** retry button).
+- Returned cleanly in API responses as `item["sok_sync"]` and shown as pills on the **Books** list & **Details** view (`Mantapa ✓`, `Mantapa …` pending, `Mantapa !` error + **Sync to Mantapa** button).
+- **Strict owner isolation (no historical backfill)**: `sync_pending()` (`POST /api/mantapa/sync`) only processes books marked dirty during Mantapa-enabled scanning and **never** bulk-imports pre-Mantapa local/legacy books under whichever operator happened to sign in. Legacy local-owner books skip automatic sync cleanly unless an operator explicitly clicks **Sync to Mantapa** and confirms claiming that single book under their Mantapa account (`{"claim": true}`). Books owned by a Mantapa operator whose session expired never fall back to another user's `POST /api/scanned-books` token.
 
 ### Trigger Points & Non-Blocking Background Queue
 
@@ -132,21 +133,18 @@ Because a physical Scribe cradle is frequently shared across shifts, reliefs, an
 
 - **Operator records**: Keyed by Mantapa email in `station.db.operators`; each operator has an independent `password_hash`, `sok_user_id`, `sok_staff_id`, `sok_token`, and `sok_station_id`.
 - **Browser sessions**: Keyed by cookie hash in `sessions` (`SESSION_HOURS`, default 12h). Using **Switch agent** (or logging out) ends *only* the browser session (`auth.logout`), preserving `operators.sok_token` in SQLite so unattended background sync can still flush pending books.
-- **Book ownership**: `create_item()` records `items.operator = actor["username"]`. Each leaf records its own `leaves.operator`, while `MantapaLink.sync_book()` selects the token for `item["operator"]` first and only falls back to the current `actor` if `item["operator"]` has no `sok_token`.
+- **Book ownership**: `create_item()` records `items.operator = actor["username"]`. Each leaf records its own `leaves.operator`, while `MantapaLink.sync_book()` selects `item["operator"]`'s cached `sok_token`—and **never** substitutes another user's token when creating a brand-new Mantapa record (`POST /api/scanned-books`), preventing wrong attribution (`scanned_by_user_id` & `scan_date`). (Only `PUT` updates/Repub handoffs on an already-created `sok_book_id` may use a `manager`/`admin` actor's token if the original owner's token expired, because Mantapa preserves the original owner and `scan_date` on `PUT`.)
 
 ### Evaluated Multi-User Issues & Constraints
 
-#### 1. Mid-Book Handover Between Two Operators (Ownership Mismatch & Mantapa `403`)
+#### 1. Mid-Book Handover Between Two Operators (Owner Attribution & Mantapa `403` / Block)
 - **What happens**: Suppose Operator A (`role: user`) creates Book X and scans pages 1–50. Operator B (`role: user`) uses **Switch agent**, finishes pages 51–200 on Book X, edits metadata, and pushes to Repub.
 - **Observed behavior**:
   - `items.operator` stays Operator A (shooting spreads adds leaves under `leaves.operator = B`, without changing `items.operator`).
   - While A's cached `sok_token` is still valid in SQLite, `sync_book()` sends updates using **A's token**, so **Mantapa credits 100% of Book X's pages to A**.
-  - Conversely, if A's `sok_token` expired (`401` cleared it) or A created the book offline, `sync_book()` falls back to B's `sok_token`. However, `sok-remaster`'s `PUT /api/scanned-books/{book_id}` enforces:
-    ```python
-    if book["scanned_by_user_id"] != current_user["id"] and current_user["role"] not in [UserRole.ADMIN, UserRole.MANAGER]:
-        raise HTTPException(status_code=403, detail="Not authorized to update this record")
-    ```
-    So **Mantapa rejects Operator B's update with `403`** and leaves the book `sok_dirty = 1` until either Operator A logs back in on that station or a `manager`/`admin` triggers sync (`Sync to Mantapa` / `POST /api/mantapa/sync`).
+  - If A's `sok_token` expired (`401` cleared it) or A created the book without an active token:
+    - If Book X was **not yet created** on Mantapa (`sok_book_id == ""`), OpenScribe refuses to create it under Operator B (`synced: False`, waiting for A to sign in) rather than wrongly crediting B.
+    - If Book X **already has** `sok_book_id` and Operator B only has `user` role, `sync_book()` won't cross-post as B because `sok-remaster`'s `PUT /api/scanned-books/{book_id}` returns `403` unless the updater is the original owner or has `admin`/`manager` role. A supervisor with `manager`/`admin` role *can* `PUT`-update the existing `sok_book_id` while preserving A's credit.
 - **Contrast with `/pushed`**: `sok-remaster`'s `POST /api/scanned-books/{id}/pushed` permits any user in the **same centre**, so Operator B pushing A's book to Repub works cleanly as long as the `PUT` metadata/page sync succeeded.
 
 #### 2. Operator Moving Across Physical Scribe Stations (`user_station_sessions` Quirk)
