@@ -7,10 +7,12 @@ metadata/identifiers are edited, or packages are handed off to Repub.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 import time
+from pathlib import Path
 from urllib.parse import quote
 
 from .config import clean_mantapa_url as normalize_mantapa_url
@@ -154,6 +156,58 @@ class MantapaLink:
         self._client_url = ""
         self._client_obj: MantapaClient | None = None
         self._options_cache: dict = {}
+        self.state_file = Path(self.station.root) / "mantapa.json"
+        self._since = self._load_since()
+        self.refresh_config()
+
+    def _load_since(self) -> float:
+        if not self.state_file.exists():
+            return 0.0
+        try:
+            data = json.loads(self.state_file.read_text())
+            return max(0.0, float(data.get("enabled_since") or 0.0))
+        except Exception:
+            return 0.0
+
+    def _save_since(self, since: float) -> None:
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        if since <= 0:
+            self.state_file.unlink(missing_ok=True)
+            return
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"enabled_since": round(float(since), 6)}, indent=2))
+        tmp.replace(self.state_file)
+
+    def refresh_config(self) -> None:
+        """Reset cached options and maintain the Mantapa activation timestamp."""
+        self._options_cache = {}
+        if not self.enabled:
+            if self._since or self.state_file.exists():
+                self._since = 0.0
+                self._save_since(0.0)
+            return
+        if self._since <= 0:
+            self._since = self._load_since()
+        if self._since <= 0:
+            self._since = time.time()
+            self._save_since(self._since)
+
+    @property
+    def enabled_since(self) -> float:
+        if not self.enabled:
+            return 0.0
+        if self._since <= 0:
+            self.refresh_config()
+        return self._since
+
+    def _is_pre_mantapa(self, item: dict) -> bool:
+        if item.get("sok_book_id"):
+            return False
+        since = self.enabled_since
+        if since <= 0:
+            return False
+        created_at = float(item.get("created_at") or 0.0)
+        return created_at < since
 
     @property
     def enabled(self) -> bool:
@@ -229,6 +283,8 @@ class MantapaLink:
         if not item:
             return
         if not item.get("sok_book_id"):
+            if self._is_pre_mantapa(item):
+                return
             op_user = str(item.get("operator") or "").strip().lower()
             owner_op = store.get_operator_by_username(op_user) if op_user else None
             if not owner_op or owner_op.get("source") != "sok_mantapa":
@@ -391,6 +447,16 @@ class MantapaLink:
         owner_op = store.get_operator_by_username(op_user) if op_user else None
         actor_user = str((actor or {}).get("username") or "").strip().lower()
         sok_book_id = str(item.get("sok_book_id") or "").strip()
+
+        if not sok_book_id and not allow_claim and self._is_pre_mantapa(item):
+            store.set_sok_sync(uid, sok_dirty=0, sok_last_error="")
+            return {
+                "skipped": True,
+                "reason": "predates_mantapa",
+                "requires_claim": True,
+                "owner": op_user,
+                "error": "Book was created before SOK Mantapa was enabled — confirm manual sync to push it now.",
+            }
 
         op = None
         is_foreign_actor = False

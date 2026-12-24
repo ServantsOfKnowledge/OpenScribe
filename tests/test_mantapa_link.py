@@ -635,8 +635,27 @@ def test_mantapa_never_backfills_old_local_books_or_steals_operator_credit(tmp_p
     assert client.post("/api/items", json={"identifier": "sok.old.local", "title": "Old Local Book"}).status_code == 201
     assert client.post("/api/items/sok.old.local/shoot").status_code == 200
 
+    # Also pre-create a Portal/pre-Mantapa book under the SAME email op1@sok.org before Mantapa is enabled
+    st.store.create_operator(
+        username="op1@sok.org",
+        name="Asha Operator",
+        role="agent",
+        password_hash="x",
+        source="portal",
+        active=True,
+    )
+    old_same_user = st.create_item(
+        identifier="sok.old.sameuser",
+        title="Old Same-Operator Book",
+        actor={"username": "op1@sok.org"},
+    )
+    assert old_same_user["operator"] == "op1@sok.org"
+    st.shoot_spread("sok.old.sameuser", {"username": "op1@sok.org"})
+
     # Enable Mantapa and sign in as op1@sok.org
+    time.sleep(0.02)
     enable_mantapa(client)
+    assert st.mantapa.enabled_since > float(old_same_user["created_at"])
     client.cookies.clear()
     assert (
         client.post(
@@ -646,11 +665,23 @@ def test_mantapa_never_backfills_old_local_books_or_steals_operator_credit(tmp_p
         == 200
     )
 
-    # Sync pending must NOT backfill old local/pre-Mantapa books under op1@sok.org
+    # Touching the old pre-Mantapa book (even by its own operator) must NOT auto-sync it
+    assert client.post("/api/items/sok.old.sameuser/shoot").status_code == 200
+    assert client.patch("/api/items/sok.old.sameuser", json={"publisher": "Legacy Press"}).status_code == 200
+    assert client.get("/api/items/sok.old.sameuser").json()["sok_sync"]["dirty"] is False
+
+    # Creating & shooting a NEW book after Mantapa is enabled DOES queue & sync automatically
+    assert client.post("/api/items", json={"identifier": "sok.new.after", "title": "New Post-Mantapa Book"}).status_code == 201
+    assert client.post("/api/items/sok.new.after/shoot").status_code == 200
+
+    # Sync pending must ONLY sync the new book (neither sok.old.local nor sok.old.sameuser)
     bulk = client.post("/api/mantapa/sync").json()
-    assert bulk["synced"] == 0
+    assert bulk["synced"] == 1
     assert bulk["pending"] == 0
-    assert mstate["books"] == {}
+    assert list(b["identifier"] for b in mstate["books"].values()) == ["sok.new.after"]
+    # Clean up the new book from mock check before testing manual claim below
+    new_id = next(iter(mstate["books"]))
+    mstate["books"].pop(new_id)
 
     # Single-book sync without claim asks for confirmation on local-owner books instead of pushing silently
     unclaimed = client.post("/api/items/sok.old.local/mantapa-sync").json()

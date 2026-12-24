@@ -326,7 +326,7 @@ class Station:
         if "repub_url" in data or "repub_token" in data or "local_books_dir" in data:
             self.refresh_repub_client()
         if any(k.startswith("sok_portal_") for k in data) and getattr(self, "mantapa", None):
-            self.mantapa._options_cache = {}
+            self.mantapa.refresh_config()
         if self.s.worker_count() != old_workers:
             self.resize_pool()
         return self.station_settings()

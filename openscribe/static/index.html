@@ -2733,7 +2733,9 @@ function bindBook() {
     try {
       let r = await api('POST', `${base()}/mantapa-sync`);
       if (r.skipped && r.requires_claim) {
-        const msg = `This book belongs to local account "${r.owner || 'unknown'}". Pushing it to SOK Mantapa will record it under ${me?.username || 'your account'} with today's scan date. Continue?`;
+        const msg = r.reason === 'predates_mantapa'
+          ? `This book was created before SOK Mantapa was enabled on this station. Pushing it now will create it in SOK Mantapa under ${r.owner || me?.username || 'the operator'} with today's scan date. Continue?`
+          : `This book belongs to local account "${r.owner || 'unknown'}". Pushing it to SOK Mantapa will record it under ${me?.username || 'your account'} with today's scan date. Continue?`;
         if (!window.confirm(msg)) return;
         r = await api('POST', `${base()}/mantapa-sync`, {claim: true});
       }
