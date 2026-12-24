@@ -191,6 +191,24 @@ def make_mantapa_backend():
                 return doc
         raise HTTPException(status_code=404, detail="Scanned book not found")
 
+    @api.get("/api/scanned-books/search")
+    def search_books(q: str = "", field: str = "", exact: str = "", limit: int = 20, user: dict = Depends(current_user)):
+        term = (q or "").strip().lower()
+        docs = list(state["books"].values())
+        if not term:
+            return {"results": docs[:limit], "total_count": len(docs)}
+        hits = []
+        for doc in docs:
+            if field == "identifier":
+                val = str(doc.get("identifier") or "").lower()
+                ok = (val == term) if exact.lower() == "true" else val.startswith(term)
+            else:
+                hay = " ".join(str(doc.get(k) or "") for k in ("book_name", "title", "identifier", "author")).lower()
+                ok = term in hay
+            if ok:
+                hits.append(doc)
+        return {"results": hits[:limit], "total_count": len(hits)}
+
     @api.post("/api/scanned-books")
     def create_book(body: dict, user: dict = Depends(current_user)):
         state["create_calls"] += 1
@@ -733,3 +751,79 @@ def test_mantapa_never_backfills_old_local_books_or_steals_operator_credit(tmp_p
     assert res_op1["synced"] == 1
     created_op1 = next(b for b in mstate["books"].values() if b["identifier"] == "sok.op1.pending")
     assert created_op1["scanned_by_user_id"] == "user-op-1"
+
+
+def test_mantapa_earlier_books_check_skips_manual_and_syncs_missing(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    # Two books were already entered manually in Mantapa before integration:
+    mstate["books"]["mb-manual-id"] = {
+        "id": "mb-manual-id",
+        "book_name": "Early Manual By ID",
+        "pages_scanned": 120,
+        "identifier": "sok.early.manual.id",
+        "scan_date": "2026-12-10",
+        "scanned_by_user_id": "manual-staff",
+        "scanned_by_name": "Manual Staff",
+        "repub_pushed": False,
+        "ia_pushed": False,
+    }
+    mstate["books"]["mb-manual-title"] = {
+        "id": "mb-manual-title",
+        "book_name": "Mysore Gazetteer Vol 3",
+        "pages_scanned": 250,
+        "identifier": "manual.mysore.gaz.v3",
+        "scan_date": "2026-12-11",
+        "scanned_by_user_id": "manual-staff",
+        "scanned_by_name": "Manual Staff",
+        "repub_pushed": False,
+        "ia_pushed": False,
+    }
+
+    client, _ = make_station(tmp_path, mantapa_client)
+    for ident, title in (
+        ("sok.early.manual.id", "Early Manual By ID"),
+        ("sok.early.manual.title", "Mysore Gazetteer Vol 3"),
+        ("sok.early.missing", "Missing Historical Book"),
+    ):
+        assert client.post("/api/items", json={"identifier": ident, "title": title}).status_code == 201
+        assert client.post(f"/api/items/{ident}/shoot").status_code == 200
+
+    time.sleep(0.02)
+    enable_mantapa(client)
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"username": "op1@sok.org", "password": "mantapa-pass-1", "provider": "sok_mantapa"},
+        ).status_code
+        == 200
+    )
+
+    # 1. Dry check: identifies both manually entered books (by identifier & title) and only 1 missing book
+    preview = client.post("/api/mantapa/earlier-books", json={"check_only": True}).json()
+    assert preview["checked"] == 3
+    already_ids = {x["identifier"] for x in preview["already_on_mantapa"]}
+    assert already_ids == {"sok.early.manual.id", "sok.early.manual.title"}
+    assert [x["identifier"] for x in preview["to_sync"]] == ["sok.early.missing"]
+    assert mstate["create_calls"] == 0 and mstate["update_calls"] == 0
+
+    # 2. Explicit single-book claim on manual title match still refuses to overwrite/duplicate
+    single = client.post("/api/items/sok.early.manual.title/mantapa-sync", json={"claim": True}).json()
+    assert single["skipped"] is True
+    assert single["reason"] == "already_on_mantapa"
+    assert mstate["create_calls"] == 0 and mstate["update_calls"] == 0
+
+    # 3. Sync missing earlier books -> creates ONLY sok.early.missing; manual records remain untouched!
+    applied = client.post("/api/mantapa/earlier-books", json={"check_only": False}).json()
+    assert [x["identifier"] for x in applied["synced"]] == ["sok.early.missing"]
+    assert mstate["create_calls"] == 1
+    assert mstate["update_calls"] == 0
+    assert mstate["books"]["mb-manual-id"]["pages_scanned"] == 120
+    assert mstate["books"]["mb-manual-id"]["scan_date"] == "2026-12-10"
+    assert mstate["books"]["mb-manual-title"]["pages_scanned"] == 250
+    assert mstate["books"]["mb-manual-title"]["identifier"] == "manual.mysore.gaz.v3"
+    assert "sok.early.missing" in {b["identifier"] for b in mstate["books"].values()}
+
+    manual_item = client.get("/api/items/sok.early.manual.id").json()
+    assert manual_item["sok_sync"]["manual_id"] == "mb-manual-id"
+    assert manual_item["sok_sync"]["book_id"] == ""

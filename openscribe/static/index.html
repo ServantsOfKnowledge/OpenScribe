@@ -1251,6 +1251,7 @@ async function showBooks() {
     const ms = i.sok_sync;
     if (ms && ms.enabled) {
       if (ms.last_error) parts.push(`<span class="qa-pill warn" title="${esc(ms.last_error)}">Mantapa !</span>`);
+      else if (ms.manual_id) parts.push(`<span class="qa-pill ok" title="Already entered in SOK Mantapa (${ms.synced_pages} pages · manual entry preserved)">Mantapa · manual ✓</span>`);
       else if (ms.book_id && !ms.dirty) parts.push(`<span class="qa-pill ok" title="Synced to SOK Mantapa (${ms.synced_pages} pages${ms.repub_pushed ? ' · Repub ✓' : ''})">Mantapa ✓</span>`);
       else if ((i.page_count || 0) > 0 || ms.dirty) parts.push(`<span class="qa-pill" title="Queued for SOK Mantapa sync">Mantapa …</span>`);
     }
@@ -2430,13 +2431,13 @@ function detailsTab() {
             ${er.rights_statement ? `<dt>Rights tag</dt><dd class="small">${esc(er.rights_statement)}</dd>` : ''}
             <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
             <dt>Metadata</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
-            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${item.sok_sync.synced_pages} p${item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : '<span class="small muted">Syncs automatically as pages are scanned</span>'}</dd>` : ''}
+            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.manual_id ? `<span class="qa-pill ok">Already in Mantapa · manual entry preserved</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${item.sok_sync.synced_pages} p${item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : '<span class="small muted">Syncs new works automatically as pages are scanned</span>'}</dd>` : ''}
           </dl>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
             ${can ? `<button type="button" class="sm" id="reviewRightsBtn">${pend ? 'Review &amp; Confirm' : 'Review Technical &amp; Rights'}</button>` : ''}
             ${(po.length || item.unsynced_to_portal) ? `<button type="button" class="sm ico" id="retryOnlineBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Online &amp; Sync</span></button>` : ''}
-            ${(item.sok_sync && item.sok_sync.enabled && (item.page_count || 0) > 0) ? `<button type="button" class="sm ico" id="syncMantapaBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Sync to Mantapa</span></button>` : ''}
+            ${(item.sok_sync && item.sok_sync.enabled && !item.sok_sync.manual_id && (item.page_count || 0) > 0) ? `<button type="button" class="sm ico" id="syncMantapaBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Sync to Mantapa</span></button>` : ''}
           </div>`;
         })()}
       </div>
@@ -2741,6 +2742,7 @@ function bindBook() {
       }
       await reload();
       if (r.synced) say(`Synced to SOK Mantapa (${r.pages_scanned} pages).`);
+      else if (r.skipped && r.reason === 'already_on_mantapa') say(`Already entered in SOK Mantapa (${r.matched_by || 'matched'}) — kept existing manual record.`);
       else if (r.skipped && r.reason === 'no_pages_yet') say('Scan at least one page before syncing to SOK Mantapa.');
       else if (r.skipped) say(r.error || 'Skipped SOK Mantapa sync.');
       else say(r.error || 'SOK Mantapa sync failed.', true);
@@ -5758,6 +5760,16 @@ function mantapaSection() {
         <button type="button" id="m-sync-all" ${!enabled ? 'disabled' : ''}>Sync pending books now</button>
         <span class="small" id="m-msg"></span>
       </div>
+      ${m.enabled ? `<details class="more" style="margin-top:4px"><summary class="small">Check &amp; sync earlier pre-Mantapa books (skip manual Mantapa entries)</summary>
+        <p class="small muted" style="margin:6px 0 8px">Checks pre-Mantapa books against SOK Mantapa by identifier and title. Any book already entered manually on Mantapa is skipped without touching it; only missing books are synced.</p>
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+          <label class="f">From date<input type="date" id="m-early-from"></label>
+          <label class="f">To date<input type="date" id="m-early-to"></label>
+          <button type="button" id="m-earlier-check">Check Mantapa first</button>
+          <button type="button" class="primary" id="m-earlier-sync">Sync missing books</button>
+        </div>
+        <div class="small" id="m-earlier-out" style="margin-top:8px"></div>
+      </details>` : ''}
     </div>
   </section>`;
 }
@@ -6158,6 +6170,44 @@ function bindPortal() {
       await refresh();
       say(`Mantapa sync: ${r.synced || 0} synced, ${r.failed || 0} failed, ${r.pending || 0} pending.`);
     } catch (err) { mNote(err.message, true); }
+  };
+  const runEarlier = async checkOnly => {
+    const out = $('#m-earlier-out');
+    if (out) out.textContent = checkOnly ? 'Checking pre-Mantapa books against SOK Mantapa…' : 'Syncing missing pre-Mantapa books…';
+    try {
+      const r = await api('POST', '/api/mantapa/earlier-books', {
+        date_from: ($('#m-early-from')?.value || '').trim(),
+        date_to: ($('#m-early-to')?.value || '').trim(),
+        check_only: checkOnly,
+      });
+      if (out) {
+        const already = (r.already_on_mantapa || []).length;
+        const missing = checkOnly ? (r.to_sync || []).length : (r.synced || []).length;
+        const other = (r.skipped_other_owner || []).length;
+        const fail = (r.failed || []).length;
+        const lines = [
+          `<b>Checked ${r.checked || 0}</b> pre-Mantapa book(s): `,
+          `<span class="qa-pill ok">${already} already on Mantapa (skipped)</span> `,
+          checkOnly ? `<span class="qa-pill">${missing} missing (would sync)</span> ` : `<span class="qa-pill ok">${missing} newly synced</span> `,
+          other ? `<span class="qa-pill warn">${other} owned by other Mantapa operator</span> ` : '',
+          fail ? `<span class="qa-pill warn">${fail} failed</span>` : '',
+        ].join('');
+        const sample = (r.already_on_mantapa || []).slice(0, 5).map(x => `<li>Skipped <b>${esc(x.identifier)}</b> (${esc(x.title)}) — matched in Mantapa by ${esc(x.matched_by)}</li>`).join('');
+        const missingList = (checkOnly ? (r.to_sync || []) : (r.synced || [])).slice(0, 5).map(x => `<li>${checkOnly ? 'Missing' : 'Synced'} <b>${esc(x.identifier)}</b> (${esc(x.title)}, ${x.pages}p)</li>`).join('');
+        out.innerHTML = `${lines}${(sample || missingList) ? `<ul style="margin:6px 0 0;padding-left:18px">${sample}${missingList}</ul>` : ''}`;
+      }
+      if (!checkOnly) {
+        await refresh();
+        say(`Earlier books: ${(r.synced || []).length} synced, ${(r.already_on_mantapa || []).length} already on Mantapa (skipped).`);
+      }
+    } catch (err) {
+      if (out) { out.textContent = err.message; out.style.color = 'var(--bad)'; }
+    }
+  };
+  if ($('#m-earlier-check')) $('#m-earlier-check').onclick = () => runEarlier(true);
+  if ($('#m-earlier-sync')) $('#m-earlier-sync').onclick = () => {
+    if (!confirm('Check each earlier book against SOK Mantapa and sync ONLY books that are not already entered there?')) return;
+    runEarlier(false);
   };
 }
 function readStation() {

@@ -256,6 +256,16 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def mantapa_sync_all(op: dict = Depends(current_agent)):
         return station.mantapa.sync_pending(actor=op)
 
+    @app.post("/api/mantapa/earlier-books")
+    def mantapa_earlier_books(body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body if isinstance(body, dict) else {}
+        return station.mantapa.sync_earlier_books(
+            actor=op,
+            date_from=str(b.get("date_from") or ""),
+            date_to=str(b.get("date_to") or ""),
+            check_only=bool(b.get("check_only", True)),
+        )
+
     @app.post("/api/items/{identifier}/mantapa-sync")
     def mantapa_sync_book(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
         allow_claim = bool(isinstance(body, dict) and body.get("claim"))

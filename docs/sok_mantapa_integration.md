@@ -50,8 +50,9 @@ In **Station → Portal & Mantapa** (`#st-mantapa` in [openscribe/static/index.h
 | `POST /api/auth/login` | Public | Accepts `{"username", "password", "provider": "auto" \| "sok_mantapa" \| "local"}` |
 | `GET /api/mantapa/status` | Any signed-in agent | Returns `sok_portal` config, `pending_books` count, signed-in Mantapa operator session status |
 | `GET /api/mantapa/options` | Any signed-in agent | Calls Mantapa `/api/scan-stations` + `/api/projects`, computes `auto_matched_station` |
-| `POST /api/mantapa/sync` | Any signed-in agent | Runs `MantapaLink.sync_pending()` for all dirty or un-pushed scanned books |
-| `POST /api/items/{identifier}/mantapa-sync` | Any signed-in agent | Immediately syncs a single book (`MantapaLink.sync_book()`) |
+| `POST /api/mantapa/sync` | Any signed-in agent | Runs `MantapaLink.sync_pending()` for dirty new works |
+| `POST /api/mantapa/earlier-books` | Any signed-in agent | Audits pre-Mantapa books against Mantapa first (`check_only`), skipping any already entered manually (by identifier or title) and syncing only missing ones |
+| `POST /api/items/{identifier}/mantapa-sync` | Any signed-in agent | Syncs a single book (`{"claim": true}` checks Mantapa for duplicates first before pushing a pre-Mantapa book) |
 
 ---
 

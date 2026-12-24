@@ -142,6 +142,7 @@ ITEM_MIGRATIONS = {
     "sok_synced_identifier": "TEXT NOT NULL DEFAULT ''",
     "sok_synced_at": "REAL",
     "sok_repub_pushed": "INTEGER NOT NULL DEFAULT 0",
+    "sok_manual_id": "TEXT NOT NULL DEFAULT ''",
     "sok_dirty": "INTEGER NOT NULL DEFAULT 0",
     "sok_last_error": "TEXT NOT NULL DEFAULT ''",
 }
@@ -569,7 +570,7 @@ class Store:
 
     def set_sok_sync(self, item_id: str, **fields) -> None:
         allowed = {"sok_book_id", "sok_project_id", "sok_synced_pages", "sok_synced_identifier",
-                   "sok_synced_at", "sok_repub_pushed", "sok_dirty", "sok_last_error"}
+                   "sok_synced_at", "sok_repub_pushed", "sok_manual_id", "sok_dirty", "sok_last_error"}
         clean = {k: v for k, v in fields.items() if k in allowed}
         if not clean:
             return

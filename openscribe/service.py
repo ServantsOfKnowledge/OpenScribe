@@ -2106,6 +2106,7 @@ class Station:
         item["sok_sync"] = {
             "enabled": bool(getattr(self, "mantapa", None) and self.mantapa.enabled),
             "book_id": str(item.get("sok_book_id") or ""),
+            "manual_id": str(item.get("sok_manual_id") or ""),
             "project_id": str(item.get("sok_project_id") or ""),
             "synced_pages": int(item.get("sok_synced_pages") or 0),
             "synced_at": item.get("sok_synced_at"),

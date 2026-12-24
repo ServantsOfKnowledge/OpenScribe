@@ -12,8 +12,9 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from .config import clean_mantapa_url as normalize_mantapa_url
 
@@ -28,6 +29,10 @@ class MantapaError(RuntimeError):
 
 def _norm_name(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+
+def _norm_title(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", str(value or "").lower())).strip()
 
 
 def match_mantapa_station(
@@ -127,6 +132,20 @@ class MantapaClient:
                 return None
             raise
 
+    def search_books(self, token: str, q: str, *, field: str = "", exact: bool = False, limit: int = 20) -> list[dict]:
+        query_str = str(q or "").strip()
+        if not query_str:
+            return []
+        params: dict[str, str] = {"q": query_str, "limit": str(limit)}
+        if field:
+            params["field"] = field
+        if exact:
+            params["exact"] = "true"
+        data = self._request("GET", f"/api/scanned-books/search?{urlencode(params)}", token=token)
+        if isinstance(data, dict) and isinstance(data.get("results"), list):
+            return data["results"]
+        return data if isinstance(data, list) else []
+
     def create_scanned_book(self, token: str, payload: dict) -> dict:
         return self._request("POST", "/api/scanned-books", token=token, json_body=payload)
 
@@ -201,13 +220,46 @@ class MantapaLink:
         return self._since
 
     def _is_pre_mantapa(self, item: dict) -> bool:
-        if item.get("sok_book_id"):
+        if item.get("sok_book_id") or item.get("sok_manual_id"):
             return False
         since = self.enabled_since
         if since <= 0:
             return False
         created_at = float(item.get("created_at") or 0.0)
         return created_at < since
+
+    def _find_existing_book(self, client: MantapaClient, token: str, item: dict) -> tuple[dict | None, str]:
+        """Check whether an item was already entered manually in SOK Mantapa (by identifier or title)."""
+        ident = str(item.get("identifier") or "").strip()
+        if ident:
+            hit = client.get_book_by_identifier(token, ident)
+            if hit and hit.get("id"):
+                return hit, "identifier"
+            old_ident = str(item.get("sok_synced_identifier") or "").strip()
+            if old_ident and old_ident != ident:
+                hit = client.get_book_by_identifier(token, old_ident)
+                if hit and hit.get("id"):
+                    return hit, "identifier"
+            for row in client.search_books(token, ident, field="identifier", exact=True, limit=5):
+                if row.get("id") and str(row.get("identifier") or "").strip().lower() == ident.lower():
+                    return row, "identifier"
+        title = str(item.get("title") or "").strip()
+        norm_t = _norm_title(title)
+        if len(norm_t) >= 5:
+            norm_auth = _norm_title(item.get("creator") or "")
+            matches = [
+                row for row in client.search_books(token, title, limit=20)
+                if row.get("id") and _norm_title(row.get("book_name") or row.get("title") or "") == norm_t
+            ]
+            if norm_auth and len(matches) > 1:
+                auth_hits = [r for r in matches if _norm_title(r.get("author") or "") == norm_auth]
+                if auth_hits:
+                    matches = auth_hits
+            if len(matches) == 1:
+                return matches[0], "title"
+            if len(matches) > 1 and not norm_auth:
+                return matches[0], "title"
+        return None, ""
 
     @property
     def enabled(self) -> bool:
@@ -447,6 +499,16 @@ class MantapaLink:
         owner_op = store.get_operator_by_username(op_user) if op_user else None
         actor_user = str((actor or {}).get("username") or "").strip().lower()
         sok_book_id = str(item.get("sok_book_id") or "").strip()
+        sok_manual_id = str(item.get("sok_manual_id") or "").strip()
+
+        if sok_manual_id and not sok_book_id:
+            store.set_sok_sync(uid, sok_dirty=0, sok_last_error="")
+            return {
+                "skipped": True,
+                "reason": "already_on_mantapa",
+                "matched_by": "cached",
+                "existing": {"id": sok_manual_id, "identifier": item.get("sok_synced_identifier") or item["identifier"]},
+            }
 
         if not sok_book_id and not allow_claim and self._is_pre_mantapa(item):
             store.set_sok_sync(uid, sok_dirty=0, sok_last_error="")
@@ -502,6 +564,31 @@ class MantapaLink:
         payload = self._book_payload(item, op)
         try:
             client = self.client()
+            if not sok_book_id and allow_claim:
+                existing, matched_by = self._find_existing_book(client, token, item)
+                if existing and existing.get("id"):
+                    store.set_sok_sync(
+                        uid,
+                        sok_manual_id=str(existing["id"]),
+                        sok_synced_pages=int(existing.get("pages_scanned") or payload["pages_scanned"]),
+                        sok_synced_identifier=str(existing.get("identifier") or item["identifier"]),
+                        sok_synced_at=time.time(),
+                        sok_dirty=0,
+                        sok_last_error="",
+                    )
+                    return {
+                        "skipped": True,
+                        "reason": "already_on_mantapa",
+                        "matched_by": matched_by,
+                        "existing": {
+                            "id": str(existing["id"]),
+                            "identifier": str(existing.get("identifier") or ""),
+                            "book_name": str(existing.get("book_name") or existing.get("title") or ""),
+                            "pages_scanned": existing.get("pages_scanned"),
+                            "scan_date": existing.get("scan_date") or "",
+                            "scanned_by_name": existing.get("scanned_by_name") or "",
+                        },
+                    }
             if sok_book_id:
                 try:
                     client.update_scanned_book(token, sok_book_id, payload)
@@ -583,6 +670,119 @@ class MantapaLink:
                     errors.append(f"{row['identifier']}: {res['error']}")
         remaining = len(store.items_sok_dirty(limit=500))
         return {"enabled": True, "synced": synced, "failed": failed, "skipped": skipped, "pending": remaining, "errors": errors[:10]}
+
+    def sync_earlier_books(
+        self,
+        *,
+        actor: dict | None = None,
+        date_from: str = "",
+        date_to: str = "",
+        check_only: bool = True,
+    ) -> dict:
+        """Check pre-Mantapa books against Mantapa first; skip any already entered manually and sync only missing ones."""
+        if not self.enabled:
+            return {"enabled": False, "checked": 0, "already_on_mantapa": [], "to_sync": [], "synced": [], "skipped_other_owner": [], "failed": []}
+        if not actor or not actor.get("sok_token"):
+            raise MantapaError("Sign in with a SOK Mantapa account before checking or syncing earlier books.", 401)
+        token = str(actor["sok_token"])
+        actor_user = str(actor.get("username") or "").strip().lower()
+        d_from = str(date_from or "").strip()
+        d_to = str(date_to or "").strip()
+        store = self.station.store
+        client = self.client()
+
+        since = self.enabled_since
+        candidates = []
+        for row in store.list_items():
+            if row.get("sok_book_id") or int(row.get("page_count") or 0) < 1:
+                continue
+            created_ts = float(row.get("created_at") or 0.0)
+            if since > 0 and created_ts >= since and not row.get("sok_manual_id"):
+                continue
+            day_str = datetime.fromtimestamp(created_ts).strftime("%Y-%m-%d") if created_ts else ""
+            if d_from and day_str and day_str < d_from:
+                continue
+            if d_to and day_str and day_str > d_to:
+                continue
+            candidates.append(row)
+
+        already: list[dict] = []
+        to_sync: list[dict] = []
+        synced: list[dict] = []
+        skipped_owner: list[dict] = []
+        failed: list[dict] = []
+
+        for row in candidates:
+            entry_base = {
+                "id": row["id"],
+                "identifier": row["identifier"],
+                "title": row["title"],
+                "pages": int(row.get("page_count") or 0),
+                "operator": row.get("operator") or "",
+                "created_date": datetime.fromtimestamp(float(row.get("created_at") or 0)).strftime("%Y-%m-%d") if row.get("created_at") else "",
+            }
+            if row.get("sok_manual_id"):
+                already.append({
+                    **entry_base,
+                    "matched_by": "cached",
+                    "existing_id": row["sok_manual_id"],
+                    "existing_identifier": row.get("sok_synced_identifier") or row["identifier"],
+                })
+                continue
+            try:
+                existing, matched_by = self._find_existing_book(client, token, row)
+            except MantapaError as exc:
+                failed.append({**entry_base, "error": str(exc)})
+                continue
+            if existing and existing.get("id"):
+                store.set_sok_sync(
+                    row["id"],
+                    sok_manual_id=str(existing["id"]),
+                    sok_synced_pages=int(existing.get("pages_scanned") or entry_base["pages"]),
+                    sok_synced_identifier=str(existing.get("identifier") or row["identifier"]),
+                    sok_synced_at=time.time(),
+                    sok_dirty=0,
+                    sok_last_error="",
+                )
+                already.append({
+                    **entry_base,
+                    "matched_by": matched_by,
+                    "existing_id": str(existing["id"]),
+                    "existing_identifier": str(existing.get("identifier") or ""),
+                    "existing_scan_date": str(existing.get("scan_date") or ""),
+                    "existing_scanned_by": str(existing.get("scanned_by_name") or ""),
+                })
+                continue
+
+            op_user = str(row.get("operator") or "").strip().lower()
+            owner_op = store.get_operator_by_username(op_user) if op_user else None
+            if owner_op and owner_op.get("source") == "sok_mantapa" and op_user != actor_user and not owner_op.get("sok_token"):
+                skipped_owner.append({**entry_base, "reason": f"Owned by {op_user}"})
+                continue
+
+            if check_only:
+                to_sync.append(entry_base)
+            else:
+                res = self.sync_book(row["id"], actor=actor, allow_claim=True)
+                if res.get("synced"):
+                    synced.append({**entry_base, "sok_book_id": res.get("sok_book_id", "")})
+                elif res.get("reason") == "already_on_mantapa":
+                    already.append({**entry_base, "matched_by": res.get("matched_by", "identifier")})
+                elif res.get("status") == 409:
+                    skipped_owner.append({**entry_base, "reason": res.get("error", "")})
+                else:
+                    failed.append({**entry_base, "error": res.get("error") or res.get("reason") or "Sync failed"})
+
+        return {
+            "enabled": True,
+            "check_only": bool(check_only),
+            "checked": len(candidates),
+            "already_on_mantapa": already,
+            "to_sync": to_sync,
+            "synced": synced,
+            "skipped_other_owner": skipped_owner,
+            "failed": failed,
+        }
 
     def status(self, op: dict | None = None) -> dict:
         cfg = self.public_config()
