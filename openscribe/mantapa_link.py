@@ -439,10 +439,36 @@ class MantapaLink:
             return {**cfg, "stations": [], "projects": [], "signed_in": exc.status != 401, "error": str(exc)}
 
     # ---- Book scanning activity sync -----------------------------------------
+    @staticmethod
+    def stage_for_item(item: dict) -> tuple[str, str]:
+        """Map OpenScribe lifecycle state + destination to Mantapa scan stage code & label."""
+        state = str(item.get("state") or "").strip()
+        dest = str(item.get("destination") or "repub").strip().lower() or "repub"
+        repub_state = str(item.get("repub_state") or "").strip().lower()
+        if state == "ready_for_packaging":
+            return ("review", "In Review · Ready to package")
+        if state == "packaging":
+            return ("packaging", "Packaging")
+        if state == "packaging_completed":
+            return ("packaged", "Packaged · Ready for IA" if dest == "ia" else "Packaged · Ready for Repub")
+        if state == "under_correction":
+            return ("under_correction", "Under correction")
+        if state == "upload_queued":
+            if dest == "ia" or repub_state == "ia_staged":
+                return ("sent_ia", "Ready for Internet Archive")
+            if repub_state == "local_queued" or not item.get("repub_job_id"):
+                return ("staged_repub", "Staged locally · Repub / Research Desk")
+            return ("sent_repub", "Sent to Repub / Research Desk")
+        return (state or "scribing", "Scribing")
+
     def _book_payload(self, item: dict, op: dict | None) -> dict:
         page_count = int(item.get("page_count") or 0)
         leaf_count = int(item.get("leaf_count") or 0)
         pages = page_count if page_count > 0 else leaf_count
+        dest = str(item.get("destination") or "repub").strip().lower()
+        if dest not in ("repub", "ia"):
+            dest = "repub"
+        stage_code, stage_label = self.stage_for_item(item)
         proj_id = str(item.get("sok_project_id") or getattr(self.station.s, "sok_portal_project_id", "") or "").strip()
         station_id = str(
             (op or {}).get("sok_station_id")
@@ -460,7 +486,10 @@ class MantapaLink:
             "pages_scanned": max(1, pages),
             "identifier": str(item["identifier"]),
             "material_type": "book",
-            "destination": "repub",
+            "destination": dest,
+            "scribe_state": str(item.get("state") or ""),
+            "scan_stage": stage_code,
+            "scan_stage_label": stage_label,
         }
         for src_k, dst_k in (
             ("creator", "author"),
@@ -618,17 +647,32 @@ class MantapaLink:
                     else:
                         raise
 
+            dest = payload["destination"]
             repub_pushed = int(item.get("sok_repub_pushed") or 0)
+            ia_pushed = int(item.get("sok_ia_pushed") or 0)
             is_pushed_repub = bool(
-                item.get("repub_job_id")
-                or (item.get("state") == "upload_queued" and item.get("repub_state") not in ("", "local_queued"))
+                dest == "repub"
+                and (
+                    item.get("repub_job_id")
+                    or (item.get("state") == "upload_queued" and item.get("repub_state") not in ("", "local_queued", "ia_staged"))
+                )
+            )
+            is_pushed_ia = bool(
+                dest == "ia"
+                and item.get("state") == "upload_queued"
             )
             if sok_book_id and is_pushed_repub and not repub_pushed:
                 try:
                     client.mark_pushed(token, sok_book_id, target="repub", pushed=True)
                     repub_pushed = 1
                 except MantapaError as exc:
-                    log.debug("Mantapa mark_pushed skipped for %s: %s", item["identifier"], exc)
+                    log.debug("Mantapa mark_pushed(repub) skipped for %s: %s", item["identifier"], exc)
+            if sok_book_id and is_pushed_ia and not ia_pushed:
+                try:
+                    client.mark_pushed(token, sok_book_id, target="ia", pushed=True)
+                    ia_pushed = 1
+                except MantapaError as exc:
+                    log.debug("Mantapa mark_pushed(ia) skipped for %s: %s", item["identifier"], exc)
 
             now = time.time()
             store.set_sok_sync(
@@ -638,10 +682,18 @@ class MantapaLink:
                 sok_synced_identifier=item["identifier"],
                 sok_synced_at=now,
                 sok_repub_pushed=repub_pushed,
+                sok_ia_pushed=ia_pushed,
+                sok_synced_stage=payload["scan_stage"],
                 sok_dirty=0,
                 sok_last_error="",
             )
-            return {"synced": True, "sok_book_id": sok_book_id, "pages_scanned": payload["pages_scanned"]}
+            return {
+                "synced": True,
+                "sok_book_id": sok_book_id,
+                "pages_scanned": payload["pages_scanned"],
+                "destination": dest,
+                "scan_stage": payload["scan_stage"],
+            }
         except MantapaError as exc:
             if exc.status == 401 and op.get("id"):
                 store.update_operator_sok(op["id"], sok_token="")

@@ -45,7 +45,7 @@ def test_station_settings_save_to_the_data_folder(client, tmp_path):
     assert saved["cameras"]["insert"]["rotation"] == 180
     assert saved["cameras"]["left"]["rotation"] == -90  # untouched roles keep their values
     assert saved["book_defaults"] == {"language": "Kan", "collection_set": "ServantsOfKnowledge-Print",
-                                      "page_progression": "lr", "ppi": 400}
+                                      "page_progression": "lr", "ppi": 400, "destination": "repub"}
     reloaded = load_settings(path="/nonexistent.json", data_dir=tmp_path)
     assert reloaded.scanner == "ttscribe20.sok.archive.org" and reloaded.default_rotation("insert") == 180
 
@@ -57,6 +57,7 @@ def test_station_settings_save_to_the_data_folder(client, tmp_path):
     {"jp2_ratio": 0},
     {"book_defaults": {"ppi": 10}},
     {"book_defaults": {"collection_set": "Nope"}},
+    {"book_defaults": {"destination": "invalid_dest"}},
     {"scanner": "  "},
     {"title": "a book field is not a station setting"},
 ])

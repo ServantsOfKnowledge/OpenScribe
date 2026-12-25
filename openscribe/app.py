@@ -28,7 +28,7 @@ from pathlib import Path
 from . import auth, processor, updater
 from .auth import AuthError
 from .cameras import CameraError
-from .config import (APP_VERSION, CAMERA_BACKENDS, CENTRAL_KEYS, LICENSE_PRESETS, PAGE_PROGRESSIONS, PAGE_TYPES, RELEASE_CODENAME, RELEASE_LABEL,
+from .config import (APP_VERSION, CAMERA_BACKENDS, CENTRAL_KEYS, DESTINATIONS, LICENSE_PRESETS, PAGE_PROGRESSIONS, PAGE_TYPES, RELEASE_CODENAME, RELEASE_LABEL,
                      RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, CameraConfig, Settings, load_settings)
 from .portal_link import PortalError
 from .service import Station, WorkflowError
@@ -45,6 +45,7 @@ class NewItem(BaseModel):
     collection_set: str = ""
     page_progression: str = ""
     scan_mode: str = ""
+    destination: str = ""
     operator: str = ""
     ppi: int | None = None
     publisher: str = ""
@@ -367,6 +368,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "roles": ROLES,
             "scan_mode": s.scan_mode,
             "scan_modes": SCAN_MODES,
+            "destinations": DESTINATIONS,
             "active_roles": list(s.active_roles()),
             "camera_backends": CAMERA_BACKENDS,
             "page_progressions": PAGE_PROGRESSIONS,
@@ -818,7 +820,12 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/items/{identifier}/package-async")
     def package_async(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
         b = body or {}
-        return station.package_async(identifier, send_to_repub=bool(b.get("send_to_repub", False)), actor=op)
+        return station.package_async(
+            identifier,
+            send_to_repub=bool(b.get("send_to_repub", False)),
+            destination=b.get("destination"),
+            actor=op,
+        )
 
     @app.get("/api/items/{identifier}/package-status")
     def package_status(identifier: str, op: dict = Depends(current_agent)):
@@ -879,8 +886,9 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return Response(content=raw_bytes or b"", media_type=media, headers=headers)
 
     @app.post("/api/items/{identifier}/push")
-    def push(identifier: str, op: dict = Depends(current_agent)):
-        return station.queue_upload(identifier, op)
+    def push(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body if isinstance(body, dict) else {}
+        return station.queue_upload(identifier, op, destination=b.get("destination"))
 
     @app.post("/api/items/{identifier}/retry-push")
     def retry_push(identifier: str, op: dict = Depends(current_agent)):

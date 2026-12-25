@@ -101,29 +101,35 @@ flowchart TD
 Added via `ITEM_MIGRATIONS` on `items`:
 - `sok_book_id`: Mantapa UUID returned by `POST /api/scanned-books` (or recovered via `GET /api/scanned-books/by-identifier/{identifier}`).
 - `sok_project_id`: Per-book Mantapa project override (`BOOK_FIELDS`, editable on New Book & Details).
-- `sok_synced_pages`, `sok_synced_identifier`, `sok_synced_at`, `sok_repub_pushed`, `sok_dirty`, `sok_last_error`.
-- Returned cleanly in API responses as `item["sok_sync"]` and shown as pills on the **Books** list & **Details** view (`Mantapa ✓`, `Mantapa …` pending, `Mantapa !` error + **Sync to Mantapa** button).
+- `sok_synced_pages`, `sok_synced_identifier`, `sok_synced_at`, `sok_repub_pushed`, `sok_ia_pushed`, `sok_synced_stage`, `sok_dirty`, `sok_last_error`.
+- `destination`: `"repub"` (Repub / Research Desk, default) or `"ia"` (Internet Archive). Switchable at creation, during **2 Review** (`ready_for_packaging`), and after **3 Package** (`packaging_completed`) right before handoff.
+- Returned cleanly in API responses as `item["sok_sync"]` (including `scan_stage`, `scan_stage_label`, `destination`, `repub_pushed`, `ia_pushed`) and shown as pills on the **Books** list & **Details** view (`Mantapa ✓`, `Mantapa …` pending, `Mantapa !` error + **Sync to Mantapa** button).
 - **Strict owner & cutover isolation (new works only, no historical backfill)**: When SOK Mantapa is enabled on a station, OpenScribe records `enabled_since` in `<data>/mantapa.json`. Books created **before** `enabled_since` (without an existing `sok_book_id`) **never** auto-queue or auto-sync when operators log in, touch, edit, or click **Sync pending books now**—only **new works** created from `enabled_since` onward (plus already-linked Mantapa books) sync automatically. Pre-Mantapa or local-account books can still be pushed individually only if an operator clicks **Sync to Mantapa** and confirms claiming that single book (`{"claim": true}`). Books owned by a Mantapa operator whose session expired never fall back to another user's `POST /api/scanned-books` token.
 
 ### Trigger Points & Non-Blocking Background Queue
 
 A single daemon worker thread (`mantapa-sync` inside `MantapaLink`) drains `_pending_due` timestamps strictly **after capture finishes**, keeping mid-book camera capture free of external HTTP traffic:
 
-| OpenScribe Action | Sync Trigger | Reason |
+| OpenScribe Action / Lifecycle State | Sync Trigger | `scan_stage` Sent to Mantapa |
 | --- | --- | --- |
-| Mid-scan capture (`identifier_assigned` / `scribing`: shooting spreads, inserts, retakes, pre-finish edits) | None | Keeps capture focused; incomplete/abandoned scans never clutter Mantapa |
-| `Finish capture` (`finish` → `ready_for_packaging`) | Immediate (`delay_s = 0`) | Creates/updates the completed book in Mantapa with final page count & metadata |
-| Review / post-finish actions (`update_book`, `confirm_metadata`, post-finish retake/delete/retype) | Immediate / Debounced | Updates the existing Mantapa record (`PUT`) without creating duplicates |
-| `queue_upload`, `retry_upload`, `process_pending_online` | Immediate (`delay_s = 0`) | Updates Repub push status via `POST /api/scanned-books/{id}/pushed` |
+| Mid-scan capture (`identifier_assigned` / `scribing`) | None | Not pushed mid-scan so incomplete scans never clutter Mantapa |
+| `Finish capture` (`finish` → `ready_for_packaging`, **2 Review**) | Immediate (`delay_s = 0`) | `review` (`In Review · Ready to package`) + page count & metadata |
+| Review edits (`update_book`, `confirm_metadata`, retake/delete/retype, switching `destination`) | Immediate / Debounced | Keeps `pages_scanned`, `destination`, and metadata current on existing `sok_book_id` |
+| Packaging (`package` / `package_async` → `packaging` → `packaging_completed`, **3 Package**) | Immediate (`delay_s = 0`) | `packaging` → `packaged` (`Packaged · Ready for Repub` or `Packaged · Ready for IA`) |
+| Handoff to **Repub / Research Desk** (`queue_upload`, `retry_upload`, `process_pending_online`) | Immediate (`delay_s = 0`) | `staged_repub` if offline/local, or `sent_repub` + `POST .../pushed` `{"target":"repub","pushed":true}` |
+| Handoff to **Internet Archive** (`queue_upload` with `destination="ia"`) | Immediate (`delay_s = 0`) | Stages locally in `scribe_books/`, skips Repub, sends `sent_ia` + `POST .../pushed` `{"target":"ia","pushed":true}` |
+| Repub QA / Retakes (`sync_repub_status` → `under_correction`, `submit_corrections`) | Immediate (`delay_s = 0`) | `under_correction` while retaking flagged leaves; returns to `sent_repub` after submission |
 
 ### Sync Execution (`MantapaLink.sync_book`)
 
 1. **Zero-page guard**: If `page_count < 1` (book created before shooting pages), Mantapa sync skips without marking an error because `sok-remaster` rejects `pages_scanned = 0` with HTTP `400`.
-2. **Payload**: Maps OpenScribe fields to Mantapa fields (`title → book_name`, `page_count → pages_scanned`, `identifier`, `creator → author`, `publisher`, `date → published_year`, `isbn`, `language`, `notes`, `project_id`, `station_id`, `station_name`, `material_type="book"`, `destination="repub"`).
+2. **Payload**: Maps OpenScribe fields to Mantapa fields (`title → book_name`, `page_count → pages_scanned`, `identifier`, `creator → author`, `publisher`, `date → published_year`, `isbn`, `language`, `notes`, `project_id`, `station_id`, `station_name`, `material_type="book"`, `destination="repub"|"ia"`, `scribe_state`, `scan_stage`, `scan_stage_label`). *(Note: `sok-remaster`'s `PUT /api/scanned-books/{book_id}` ignores unknown keys gracefully today; persisting `scan_stage` / updated `destination` on `PUT` in Mantapa's UI requires matching columns/fields on `sok-remaster`.)*
 3. **Create vs. Update & Rename safety**:
    - If `sok_book_id` is already saved, sends `PUT /api/scanned-books/{sok_book_id}` so shooting more pages or renaming an identifier updates the **existing** Mantapa row instead of creating duplicates. If Mantapa returns `404` (deleted on server), clears `sok_book_id` and re-creates.
    - If `sok_book_id` is empty, calls `POST /api/scanned-books`. On HTTP `400` (`"already exists"`), fetches the existing doc via `GET /api/scanned-books/by-identifier/{identifier}` (or `sok_synced_identifier`), binds `sok_book_id`, and `PUT`s the update.
-4. **Repub handoff**: When the book has `repub_job_id` (or `state == "upload_queued"` with remote `repub_state != "local_queued"`) and `sok_repub_pushed == 0`, calls `POST /api/scanned-books/{sok_book_id}/pushed` with `{"target": "repub", "pushed": True}`.
+4. **Destination handoff (`/pushed`)**:
+   - When `destination == "repub"` and the book has a remote `repub_job_id` (or remote `repub_state` other than `local_queued`/`ia_staged`) and `sok_repub_pushed == 0`, calls `POST /api/scanned-books/{sok_book_id}/pushed` with `{"target": "repub", "pushed": True}`.
+   - When `destination == "ia"` and `state == "upload_queued"` and `sok_ia_pushed == 0`, calls `POST /api/scanned-books/{sok_book_id}/pushed` with `{"target": "ia", "pushed": True}`.
 5. **Failure & offline recovery**: Any `MantapaError` sets `sok_dirty = 1` and records `sok_last_error`. An HTTP `401` also clears the expired `sok_token` for that operator so stale tokens aren't retried blindly.
 
 ---

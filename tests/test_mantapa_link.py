@@ -239,6 +239,9 @@ def make_mantapa_backend():
             "station_id": body.get("station_id") or sess.get("station_id"),
             "station_name": body.get("station_name") or sess.get("station_name"),
             "destination": body.get("destination") or "repub",
+            "scribe_state": body.get("scribe_state") or "",
+            "scan_stage": body.get("scan_stage") or "",
+            "scan_stage_label": body.get("scan_stage_label") or "",
             "scanned_by_user_id": user["id"],
             "scanned_by_staff_id": user.get("staff_id"),
             "centre_id": user.get("centre_id"),
@@ -844,3 +847,92 @@ def test_mantapa_earlier_books_check_skips_manual_and_syncs_missing(tmp_path):
     manual_item = client.get("/api/items/sok.early.manual.id").json()
     assert manual_item["sok_sync"]["manual_id"] == "mb-manual-id"
     assert manual_item["sok_sync"]["book_id"] == ""
+
+
+def test_mantapa_stage_updates_and_destination_choice_ia_vs_repub(tmp_path):
+    mantapa_client, mstate = make_mantapa_backend()
+    repub_app, repub_state = fake_repub_app()
+    client, st = make_station(tmp_path, mantapa_client, repub_http=TestClient(repub_app))
+    enable_mantapa(client)
+
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"username": "op1@sok.org", "password": "mantapa-pass-1", "provider": "sok_mantapa"},
+        ).status_code
+        == 200
+    )
+
+    # 1. Book routed to Internet Archive instead of Repub:
+    ident_ia = "sok.ia.lifecycle.1"
+    assert client.post("/api/items", json={"identifier": ident_ia, "title": "IA Stage Book"}).status_code == 201
+    assert client.post(f"/api/items/{ident_ia}/shoot").status_code == 200
+    assert client.post(f"/api/items/{ident_ia}/shoot").status_code == 200
+    assert client.post(f"/api/items/{ident_ia}/finish").status_code == 200
+    st.mantapa.sync_pending()
+
+    doc_ia = next(b for b in mstate["books"].values() if b["identifier"] == ident_ia)
+    assert doc_ia["destination"] == "repub"
+    assert doc_ia["scan_stage"] == "review"
+    assert doc_ia["scribe_state"] == "ready_for_packaging"
+
+    # Choose Internet Archive while in review -> updates Mantapa destination
+    upd = client.patch(f"/api/items/{ident_ia}", json={"destination": "ia"})
+    assert upd.status_code == 200, upd.text
+    assert upd.json()["destination"] == "ia"
+    st.mantapa.sync_pending()
+    assert doc_ia["destination"] == "ia"
+
+    # Package -> updates Mantapa stage to packaged; switching destination back & forth works even when packaged
+    pkg = client.post(f"/api/items/{ident_ia}/package")
+    assert pkg.status_code == 200, pkg.text
+    st.mantapa.sync_pending()
+    assert doc_ia["scan_stage"] == "packaged"
+    assert doc_ia["scribe_state"] == "packaging_completed"
+
+    # Metadata edits remain locked while packaged, whereas destination switch stays unlocked
+    assert client.patch(f"/api/items/{ident_ia}", json={"title": "Blocked Rename"}).status_code == 409
+    assert client.patch(f"/api/items/{ident_ia}", json={"destination": "repub"}).json()["destination"] == "repub"
+    assert client.patch(f"/api/items/{ident_ia}", json={"destination": "ia"}).json()["destination"] == "ia"
+
+    # Push with destination=ia -> stages locally in scribe_books/, skips Repub upload, marks target="ia" pushed!
+    push_ia = client.post(f"/api/items/{ident_ia}/push")
+    assert push_ia.status_code == 200, push_ia.text
+    pj = push_ia.json()
+    assert pj["destination"] == "ia"
+    assert pj["repub_state"] == "ia_staged"
+    assert pj["staged_locally"] is True
+    assert (st.local_books_dir() / ident_ia / f"{ident_ia}_preimage.zip").exists()
+    assert len(repub_state["jobs"]) == 0
+    st.mantapa.sync_pending()
+    assert doc_ia["scan_stage"] == "sent_ia"
+    assert doc_ia["ia_pushed"] is True
+    assert doc_ia["repub_pushed"] is False
+    assert any(p["book_id"] == doc_ia["id"] and p["target"] == "ia" for p in mstate["pushed_calls"])
+
+    # 2. Book routed to Repub / Research Desk + under_correction stage update:
+    ident_repub = "sok.repub.lifecycle.1"
+    assert client.post("/api/items", json={"identifier": ident_repub, "title": "Repub Stage Book"}).status_code == 201
+    assert client.post(f"/api/items/{ident_repub}/shoot").status_code == 200
+    assert client.post(f"/api/items/{ident_repub}/shoot").status_code == 200
+    assert client.post(f"/api/items/{ident_repub}/finish").status_code == 200
+    assert client.post(f"/api/items/{ident_repub}/package").status_code == 200
+    push_repub = client.post(f"/api/items/{ident_repub}/push", json={"destination": "repub"})
+    assert push_repub.status_code == 200, push_repub.text
+    assert push_repub.json()["destination"] == "repub"
+    assert len(repub_state["jobs"]) == 1
+    st.mantapa.sync_pending()
+    doc_repub = next(b for b in mstate["books"].values() if b["identifier"] == ident_repub)
+    assert doc_repub["scan_stage"] == "sent_repub"
+    assert doc_repub["repub_pushed"] is True
+    assert doc_repub["ia_pushed"] is False
+
+    # Flag book under_correction on Repub -> syncs scan_stage="under_correction" to Mantapa
+    job_id = push_repub.json()["job_id"]
+    repub_state["jobs"][job_id]["status"] = "under_correction"
+    repub_state["jobs"][job_id]["correction_notes"] = {"2": "Blurry page"}
+    st.sync_repub_status(ident_repub)
+    st.mantapa.sync_pending()
+    assert doc_repub["scan_stage"] == "under_correction"
+    assert doc_repub["scribe_state"] == "under_correction"

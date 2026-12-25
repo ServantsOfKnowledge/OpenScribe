@@ -545,6 +545,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const STATE = {identifier_assigned:'Ready to shoot', scribing:'Scribing', ready_for_packaging:'Ready to package',
   packaging:'Packaging', packaging_completed:'Packaged', upload_queued:'Queued for Repub',
   under_correction:'Under correction'};
+const DEST_LABEL = {repub:'Repub / Research Desk', ia:'Internet Archive'};
+const DEST_SHORT = {repub:'Repub', ia:'IA'};
+const bookDest = (b = item) => (b && (b.destination === 'ia' || b.repub_state === 'ia_staged')) ? 'ia' : 'repub';
+const stateLabelFor = b => (b && b.state === 'upload_queued' && bookDest(b) === 'ia') ? 'Ready for IA' : (STATE[b && b.state] || (b && b.state) || '');
 const PT_VAR = {Normal:'--t-normal', Cover:'--t-cover', Title:'--t-title', Technical:'--t-technical', Index:'--t-index',
   Foldout:'--t-foldout', Map:'--t-map', Insert:'--t-insert'};
 const SIDE = {left:'Left', right:'Right', insert:'Insert'};
@@ -706,7 +710,7 @@ const ICONS = {
 };
 const ico = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 const IDENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{4,79}$/;
-const IDENT_PATTERN_ATTR = '[A-Za-z0-9][A-Za-z0-9._-]{4,79}';
+const IDENT_PATTERN_ATTR = '[A-Za-z0-9][A-Za-z0-9._\\-]{4,79}';
 async function saveBookIdentifier(newId) {
   if (!item) return null;
   const trimmed = String(newId || '').trim();
@@ -1096,7 +1100,7 @@ function openNewBookModal() {
     <form class="grid" id="new">
       <div class="two" style="grid-template-columns:165px 1fr">
         <label class="f">Identifier prefix<input name="id_prefix" value="${esc(savedPrefix)}" maxlength="40" placeholder="e.g. sok. or rkas.1265." autocomplete="off"><span class="hint">Remembered per station</span></label>
-        <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required minlength="5" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._-]{4,79}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm" id="editNewIdentBtn" title="Focus identifier to customize">Edit</button><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · or type custom ID directly.</span></label>
+        <label class="f">Identifier (auto-generated)<div style="display:flex;gap:6px"><input name="identifier" required minlength="5" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{4,79}" placeholder="Generated from title" autocomplete="off" style="flex:1"><button type="button" class="sm" id="editNewIdentBtn" title="Focus identifier to customize">Edit</button><button type="button" class="sm ico" id="regenIdentBtn" title="Generate a fresh unique identifier from Title + Prefix">${ico('refresh')}<span>New ID</span></button></div><span class="hint" id="newIdentHint">Enter Title first (Unicode transliterated automatically) · or type custom ID directly.</span></label>
       </div>
       <div class="two"><label class="f">Title<input name="title" required autofocus placeholder="Any language or Unicode script" autocomplete="off"></label>
         <label class="f">Creator<input name="creator"></label></div>
@@ -1106,7 +1110,8 @@ function openNewBookModal() {
         <label class="f">ISBN or ISSN<input name="isbn" placeholder="Optional"></label></div>
       <div class="two"><label class="f">Collection set<select name="collection_set">${options(sets, d.collection_set)}</select></label>
         <label class="f">Page progression<select name="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label></div>
-      <label class="f">Scanning type<select name="scan_mode"><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+      <div class="two"><label class="f">Scanning type<select name="scan_mode"><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+        <label class="f">Destination<select name="destination"><option value="repub" ${(d.destination || 'repub') === 'repub' ? 'selected' : ''}>Repub / Research Desk</option><option value="ia" ${d.destination === 'ia' ? 'selected' : ''}>Internet Archive</option></select></label></div>
       <label class="f" id="newMantapaProjWrap" ${mEnabled && mProjs.length ? '' : 'hidden'}>SOK Mantapa Project (optional)<select name="sok_project_id" id="newMantapaProjSelect"><option value="">None / Station default</option>${mProjs.map(p => `<option value="${esc(p.id)}" ${p.id === defProj ? 'selected' : ''}>${esc(p.name)}${p.code ? ` (${esc(p.code)})` : ''}</option>`).join('')}</select></label>
       <p class="small muted" style="margin:0">Operator: <b class="ident">${esc(me.name)}</b> (${esc(me.username)}) · Station PPI: <b class="num">${esc(d.ppi)}</b>${me.role === 'admin' ? ' (<a href="#/station/settings">station defaults</a>)' : ''}.</p>
       <div id="newmsg" class="msg" role="status"></div>
@@ -1248,12 +1253,15 @@ async function showBooks() {
     else if (i.kept_open) parts.push(`<span class="chip warn">Open · awaiting upload</span>`);
     if (i.local_staged) parts.push(`<span class="qa-pill">scribe_books</span>`);
     if (i.unsynced_to_portal) parts.push(`<span class="qa-pill warn">Unsynced</span>`);
+    if (i.destination === 'ia' || i.repub_state === 'ia_staged') parts.push(`<span class="qa-pill">IA</span>`);
     const ms = i.sok_sync;
     if (ms && ms.enabled) {
+      const stageTxt = ms.scan_stage_label || (ms.synced_stage || '');
+      const pushTxt = ms.ia_pushed ? ' · IA ✓' : (ms.repub_pushed ? ' · Repub ✓' : '');
       if (ms.last_error) parts.push(`<span class="qa-pill warn" title="${esc(ms.last_error)}">Mantapa !</span>`);
       else if (ms.manual_id) parts.push(`<span class="qa-pill ok" title="Already entered in SOK Mantapa (${ms.synced_pages} pages · manual entry preserved)">Mantapa · manual ✓</span>`);
-      else if (ms.book_id && !ms.dirty) parts.push(`<span class="qa-pill ok" title="Synced to SOK Mantapa (${ms.synced_pages} pages${ms.repub_pushed ? ' · Repub ✓' : ''})">Mantapa ✓</span>`);
-      else if ((i.page_count || 0) > 0 || ms.dirty) parts.push(`<span class="qa-pill" title="Queued for SOK Mantapa sync">Mantapa …</span>`);
+      else if (ms.book_id && !ms.dirty) parts.push(`<span class="qa-pill ok" title="Synced to SOK Mantapa (${ms.synced_pages} pages · ${esc(stageTxt)}${pushTxt})">Mantapa ✓${ms.ia_pushed ? ' IA' : ms.repub_pushed ? ' Repub' : ''}</span>`);
+      else if ((i.page_count || 0) > 0 || ms.dirty) parts.push(`<span class="qa-pill" title="Queued for SOK Mantapa sync (${esc(stageTxt)})">Mantapa …</span>`);
     }
     return parts.join(' ');
   };
@@ -1283,7 +1291,7 @@ async function showBooks() {
     if (tb) {
       tb.innerHTML = filtered.map(i => {
         const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
-        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(STATE[i.state] || i.state)}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(stateLabelFor(i))}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
         const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
@@ -1393,7 +1401,7 @@ function openRemoveBookModal(b, {onRemoved} = {}) {
   el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="max-width:480px">
     <div class="modal-head"><h2>Remove book from queue</h2><button class="icon sm" type="button" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <p style="margin:6px 0 8px">Remove <b class="ident">${esc(b.identifier)}</b> (${esc(b.title || 'Untitled')}) from this station queue?</p>
-    <p class="small muted" style="margin:0 0 10px">State: <b>${esc(STATE[b.state] || b.state)}</b> · ${leaves ? `${leaves} captured leaf${leaves === 1 ? '' : 'ves'} (${pages} book page${pages === 1 ? '' : 's'})` : 'No captured pages yet'}. This permanently deletes the item's local captures, logs, and staged package files on this station.</p>
+    <p class="small muted" style="margin:0 0 10px">State: <b>${esc(stateLabelFor(b))}</b> · ${leaves ? `${leaves} captured leaf${leaves === 1 ? '' : 'ves'} (${pages} book page${pages === 1 ? '' : 's'})` : 'No captured pages yet'}. This permanently deletes the item's local captures, logs, and staged package files on this station.</p>
     ${submittedRemote ? `<div class="notice err" style="margin:0 0 10px"><b>Warning:</b> This book was already submitted to Repub (job <code>${esc(b.repub_job_id)}</code>). Removing it here only deletes it from this local station queue and will not recall it from Repub.</div>` : ''}
     <div id="m-rm-msg" class="msg err" role="alert"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
@@ -1692,12 +1700,26 @@ function finishBtnHtml() {
   return `<button class="primary sm ico" id="finish" ${busy || item.leaves.length < (bookMode() === 'folio' ? 2 : 4) ? 'disabled' : ''} title="Types the last spread Cover and Color Card, then runs the checks (Shift+Enter)">${ico('check')}<span>Finish capture<kbd>⇧↵</kbd></span></button>`;
 }
 
+function destSelectorHtml() {
+  const d = bookDest();
+  const canSwitch = !busy && (item.state === 'ready_for_packaging' || item.state === 'packaging_completed');
+  return `<label class="small" style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--ink)" title="Choose whether this book goes to Repub / Research Desk or Internet Archive"><span>Target</span><select id="destSelect" ${canSwitch ? '' : 'disabled'} style="border:none;background:transparent;font-size:12.5px;font-weight:600;color:var(--ink);padding:2px 0"><option value="repub" ${d === 'repub' ? 'selected' : ''}>Repub / Research Desk</option><option value="ia" ${d === 'ia' ? 'selected' : ''}>Internet Archive</option></select></label>`;
+}
+
 function stageActionHtml() {
   if (isOpen()) return tab === 'capture' ? '' : finishBtnHtml();
-  if (item.state === 'ready_for_packaging') return `${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book now (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button><button class="ico" id="pkgBgBtn" ${busy ? 'disabled' : ''} title="Queue packaging + Repub upload in the background and immediately start the next book">${ico('upload')}<span>Package &amp; Next book</span></button>`;
+  const d = bookDest();
+  const dShort = DEST_SHORT[d];
+  const dLabel = DEST_LABEL[d];
+  if (item.state === 'ready_for_packaging') return `${destSelectorHtml()}${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book now (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button><button class="ico" id="pkgBgBtn" ${busy ? 'disabled' : ''} title="Queue packaging + ${esc(dLabel)} hand-off in the background and immediately start the next book">${ico('upload')}<span>Package &amp; Next book</span></button>`;
   if (item.state === 'packaging') return `<span class="chip">${esc((item.package_job && item.package_job.detail) || 'Packaging in background…')}</span> <a class="sm button" href="#/" style="text-decoration:none;border:1px solid var(--line2);padding:4px 9px;border-radius:7px;font-size:12.5px;color:var(--ink)">Start next book →</a>`;
-  if (item.state === 'packaging_completed') return `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to Repub (Shift+Enter)">${ico('upload')}<span>Send to Repub<kbd>⇧↵</kbd></span></button>`;
-  if (item.state === 'upload_queued') return `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture to fix or delete pages (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
+  if (item.state === 'packaging_completed') return `${destSelectorHtml()}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to ${esc(dLabel)} (Shift+Enter)">${ico('upload')}<span>Send to ${esc(dShort)}<kbd>⇧↵</kbd></span></button>`;
+  if (item.state === 'upload_queued') {
+    if (d === 'ia') {
+      return `<span class="small"><b>Internet Archive:</b> staged in <b>${esc((cfg.station?.local_books_dir) || 'scribe_books')}</b></span><button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture to fix or delete pages (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button>`;
+    }
+    return `<span class="small">${item.repub_job_id ? `Repub: <b>${esc(item.repub_state || 'queued')}</b>` : 'Kept open — stored locally in <b>' + esc((cfg.station?.local_books_dir) || 'scribe_books') + '</b>'}</span>${item.repub_job_id ? '' : `<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture to fix or delete pages (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="ico" id="retryPush" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Repub</span></button>`}<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button>`;
+  }
   if (item.state === 'under_correction') return `<button class="ico" id="repubStatus" ${busy ? 'disabled' : ''} title="Check Repub (C)">${ico('refresh')}<span>Check Repub<kbd>C</kbd></span></button><button class="primary ico" id="submitCorrections" ${busy || !(item.corrected_leaves || []).length ? 'disabled' : ''} title="Submit corrections (Shift+Enter)">${ico('upload')}<span>Submit (${(item.corrected_leaves || []).length})<kbd>⇧↵</kbd></span></button>`;
   return '';
 }
@@ -1706,11 +1728,12 @@ function steps() {
   const i = BOOK_STATES.indexOf(item.state);
   const progressAt = item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
   const curStep = activeStep || progressAt;
+  const d = bookDest();
   const list = [
     ['Capture', 'Shoot spreads and inserts'],
     ['Review', 'Check, retype, retake'],
     ['Package', 'JP2, scandata, metadata'],
-    ['Send to Repub', item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (item.repub_state || 'Queued') : 'Hand off the package']];
+    [`Send to ${DEST_SHORT[d]}`, item.state === 'under_correction' ? 'Corrections' : item.state === 'upload_queued' ? (d === 'ia' ? 'Staged for IA' : (item.repub_state || 'Queued')) : (d === 'ia' ? 'Prepare for Internet Archive' : 'Hand off the package')]];
   const action = stageActionHtml();
   return `<div class="steps" role="list">${list.map(([t, s], k) => {
     const n = k + 1, isNow = n === curStep, isDone = n < progressAt && !isNow;
@@ -1803,7 +1826,7 @@ function render() {
   const fsBadgeHref = (me && me.role === 'admin' && (fsUpd.update_available || fsUpd.restart_required)) ? '#/station/system' : '#/';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(STATE[item.state] || item.state)}</span>${item.scan_seconds != null && item.leaves.length ? `<span class="chip num" title="${esc(scanTimeTitle(item))}">Scan ${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}${item.scan_timing?.pages_per_min ? ` · ${esc(item.scan_timing.pages_per_min)} p/m` : ''}</span>` : ''}${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
+      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(stateLabelFor(item))}</span>${item.scan_seconds != null && item.leaves.length ? `<span class="chip num" title="${esc(scanTimeTitle(item))}">Scan ${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}${item.scan_timing?.pages_per_min ? ` · ${esc(item.scan_timing.pages_per_min)} p/m` : ''}</span>` : ''}${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
@@ -2370,7 +2393,7 @@ function detailsTab() {
     <form class="panel grid" id="book">
       <h2>Book details</h2>
       ${can ? '' : '<p class="notice warn" style="margin:0">Locked because the book is packaged. Reopen capture to edit.</p>'}
-      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" required minlength="5" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._-]{4,79}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}><button type="button" class="sm ico" id="detailCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button>${can ? `<button type="button" class="sm" id="detailEditIdentBtn" title="Focus &amp; edit book identifier">Edit</button><button type="button" class="sm primary" id="detailSaveIdentBtn" title="Save updated identifier immediately">Save ID</button><button type="button" class="sm ico" id="detailGenIdentBtn" title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 80 chars · Edit and click <b>Save ID</b> or <b>Save book details</b> to rename across folder, URL, output files &amp; portal.</span></label>
+      <label class="f">Identifier<div style="display:flex;gap:6px"><input name="identifier" value="${esc(item.identifier)}" required minlength="5" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{4,79}" autocomplete="off" style="flex:1" ${can ? '' : 'disabled'}><button type="button" class="sm ico" id="detailCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button>${can ? `<button type="button" class="sm" id="detailEditIdentBtn" title="Focus &amp; edit book identifier">Edit</button><button type="button" class="sm primary" id="detailSaveIdentBtn" title="Save updated identifier immediately">Save ID</button><button type="button" class="sm ico" id="detailGenIdentBtn" title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button>` : ''}</div><span class="hint"><span id="detailIdentLen">${(item.identifier || '').length}</span> / 80 chars · Edit and click <b>Save ID</b> or <b>Save book details</b> to rename across folder, URL, output files &amp; portal.</span></label>
       <div class="two">${f('title', 'Title', 'required')}${f('creator', 'Creator')}</div>
       <div class="two">${f('publisher', 'Publisher')}${f('date', 'Date')}</div>
       <div class="two">${f('language', 'Language')}<label class="f">ISBN or ISSN<div style="display:flex;gap:6px"><input name="isbn" value="${esc(item.isbn)}" ${can ? '' : 'disabled'} style="flex:1">${can ? `<button type="button" class="sm" id="pullIsbnBtn" ${busy ? 'disabled' : ''} title="Pull book metadata from Open Library &amp; Google Books using this ISBN">Pull ISBN</button>` : ''}</div></label></div>
@@ -2378,12 +2401,15 @@ function detailsTab() {
       <div class="two"><label class="f">Collection set<select name="collection_set" ${can ? '' : 'disabled'}>${options((cfg.collection_sets.some(c => c.name === item.collection_set) ? cfg.collection_sets.map(c => c.name) : [item.collection_set, ...cfg.collection_sets.map(c => c.name)]).filter(Boolean), item.collection_set)}</select></label>
         <label class="f">Scanning type<select name="scan_mode" ${can ? '' : 'disabled'}><option value="">Station default (${esc(SCAN_MODE_LABEL[cfg.scan_mode || 'book_folio'])})</option>${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${item.scan_mode === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
       <div class="two">${me.role === 'admin' ? f('operator', 'Operator') : `<label class="f">Operator<input value="${esc(item.operator)}" disabled><span class="hint">Set to the agent who created the book</span></label>`}${f('ppi', 'PPI', 'type="number" min="72" max="1200"')}</div>
-      ${(cfg && cfg.sok_portal && cfg.sok_portal.enabled) ? (() => {
-        const mProjs = (mantapaOpts && mantapaOpts.projects) || [];
-        const curProj = item.sok_project_id || '';
-        const hasOpt = curProj && !mProjs.some(p => p.id === curProj);
-        return `<label class="f">SOK Mantapa Project<select name="sok_project_id" ${can ? '' : 'disabled'}><option value="">${cfg.sok_portal.project_name ? `Station default (${esc(cfg.sok_portal.project_name)})` : 'None / Station default'}</option>${hasOpt ? `<option value="${esc(curProj)}" selected>${esc(curProj)}</option>` : ''}${mProjs.map(p => `<option value="${esc(p.id)}" ${curProj === p.id ? 'selected' : ''}>${esc(p.name)}${p.code ? ` (${esc(p.code)})` : ''}</option>`).join('')}</select></label>`;
-      })() : ''}
+      <div class="two">
+        <label class="f">Destination<select name="destination" ${can ? '' : 'disabled'}><option value="repub" ${bookDest() === 'repub' ? 'selected' : ''}>Repub / Research Desk</option><option value="ia" ${bookDest() === 'ia' ? 'selected' : ''}>Internet Archive</option></select><span class="hint">Choose Repub / Research Desk or Internet Archive</span></label>
+        ${(cfg && cfg.sok_portal && cfg.sok_portal.enabled) ? (() => {
+          const mProjs = (mantapaOpts && mantapaOpts.projects) || [];
+          const curProj = item.sok_project_id || '';
+          const hasOpt = curProj && !mProjs.some(p => p.id === curProj);
+          return `<label class="f">SOK Mantapa Project<select name="sok_project_id" ${can ? '' : 'disabled'}><option value="">${cfg.sok_portal.project_name ? `Station default (${esc(cfg.sok_portal.project_name)})` : 'None / Station default'}</option>${hasOpt ? `<option value="${esc(curProj)}" selected>${esc(curProj)}</option>` : ''}${mProjs.map(p => `<option value="${esc(p.id)}" ${curProj === p.id ? 'selected' : ''}>${esc(p.name)}${p.code ? ` (${esc(p.code)})` : ''}</option>`).join('')}</select></label>`;
+        })() : '<span></span>'}
+      </div>
       <div class="two">
         <label class="f">Copyright / Publishing Rights<select name="rights_status" ${can ? '' : 'disabled'}>
           <option value="" ${!item.rights_status ? 'selected' : ''}>Not reviewed (uses collection set)</option>
@@ -2431,7 +2457,7 @@ function detailsTab() {
             ${er.rights_statement ? `<dt>Rights tag</dt><dd class="small">${esc(er.rights_statement)}</dd>` : ''}
             <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
             <dt>Metadata</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
-            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.manual_id ? `<span class="qa-pill ok">Already in Mantapa · manual entry preserved</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${item.sok_sync.synced_pages} p${item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : '<span class="small muted">Syncs automatically when capture is finished</span>'}</dd>` : ''}
+            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.manual_id ? `<span class="qa-pill ok">Already in Mantapa · manual entry preserved</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${esc(item.sok_sync.scan_stage_label || item.sok_sync.synced_stage || '')} · ${item.sok_sync.synced_pages} p${item.sok_sync.ia_pushed ? ' · IA ✓' : item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : `<span class="small muted">${esc(item.sok_sync.scan_stage_label || 'Syncs automatically when capture is finished')}</span>`}</dd>` : ''}
           </dl>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
@@ -2720,8 +2746,19 @@ function bindBook() {
     if (!typed) { say('Enter an ISBN first to pull external book metadata.', true); $('#book input[name="isbn"]')?.focus(); return; }
     runMetadataExtract({isbn: typed, openModal: true});
   });
-  bind('push', () => run('push', 'push', 'Sending to Repub'));
-  bind('retryPush', () => run('retryPush', 'retry-push', 'Retrying push to Repub'));
+  bind('push', () => run('push', 'push', bookDest() === 'ia' ? 'Staging package for Internet Archive' : 'Sending to Repub', {destination: bookDest()}));
+  bind('retryPush', () => run('retryPush', 'retry-push', bookDest() === 'ia' ? 'Re-staging for Internet Archive' : 'Retrying push to Repub'));
+  if ($('#destSelect')) $('#destSelect').onchange = async e => {
+    const nextDest = e.target.value;
+    try {
+      item = await api('PATCH', base(), {destination: nextDest});
+      render();
+      say(`Destination set to ${DEST_LABEL[bookDest()]}.`);
+    } catch (err) {
+      say(err.message, true);
+      render();
+    }
+  };
   bind('retryOnlineBookBtn', async () => {
     try {
       const r = await api('POST', `${base()}/retry-online`);
@@ -3818,15 +3855,16 @@ async function handlePackageTrigger(inBackground = false) {
   if (!item || busy) return;
   const doPkg = async () => {
     if (!inBackground) return run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)');
-    busy = true; say('Queueing background Package & Repub hand-off…'); render();
+    const dLabel = DEST_LABEL[bookDest()];
+    busy = true; say(`Queueing background Package & ${dLabel} hand-off…`); render();
     try {
-      const r = await api('POST', `${base()}/package-async`, {send_to_repub: true});
+      const r = await api('POST', `${base()}/package-async`, {send_to_repub: true, destination: bookDest()});
       item = r.item;
       busy = false;
       render();
       watchJp2();
       pollPkgJobs(true);
-      say('Packaging & Repub upload queued in background — you can start the next book now (N) or open Books (#/).', false, {
+      say(`Packaging & ${dLabel} hand-off queued in background — you can start the next book now (N) or open Books (#/).`, false, {
         label: 'Books home (N)',
         onClick: () => { location.hash = '#/'; },
       });
@@ -5926,6 +5964,7 @@ function renderStation(res) {
             <label class="f">Default collection set<select data-d="collection_set">${options(sets.map(c => c.name), d.collection_set)}</select><span class="hint">Pre-selected on new books; operators can pick another allowed collection.</span></label>
             <label class="f">Page progression<select data-d="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
             <label class="f">PPI<input data-d="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"></label>
+            <label class="f">Default destination<select data-d="destination"><option value="repub" ${(d.destination || 'repub') === 'repub' ? 'selected' : ''}>Repub / Research Desk</option><option value="ia" ${d.destination === 'ia' ? 'selected' : ''}>Internet Archive</option></select></label>
             ${stManaged ? '' : `<label class="f">Default scanning type<select id="stDefaultScanMode">${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${(st.scan_mode || 'book_folio') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span class="hint">Applied automatically to new books so operators don&apos;t have to select it each time.</span></label>`}
           </div></section>
         ${stManaged ? '</fieldset>' : ''}

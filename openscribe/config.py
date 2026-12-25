@@ -39,6 +39,7 @@ LICENSE_URL_LABELS = {entry["url"]: entry["label"] for entry in LICENSE_PRESETS 
 ROTATIONS = [-90, 0, 90, 180, 270]
 ROLES = ("left", "right", "insert")
 SCAN_MODES = ("book", "folio", "book_folio")
+DESTINATIONS = ("repub", "ia")
 CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
@@ -119,7 +120,7 @@ def _default_cameras() -> dict[str, CameraConfig]:
 
 
 def _default_book() -> dict:
-    return {"language": "Eng", "collection_set": "ServantsOfKnowledge-Print", "page_progression": "lr", "ppi": 360}
+    return {"language": "Eng", "collection_set": "ServantsOfKnowledge-Print", "page_progression": "lr", "ppi": 360, "destination": "repub"}
 
 
 def _default_laser() -> dict:
@@ -268,6 +269,8 @@ class Settings:
         b = self.book_defaults
         if b.get("page_progression") not in PAGE_PROGRESSIONS:
             raise SettingsError("Default page progression must be lr or rl")
+        if b.get("destination", "repub") not in DESTINATIONS:
+            raise SettingsError("Default destination must be repub or ia")
         if not 72 <= int(b.get("ppi", 0)) <= 1200:
             raise SettingsError("Default ppi must be between 72 and 1200")
         all_sets = self.collection_sets()

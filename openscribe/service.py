@@ -34,7 +34,7 @@ from pathlib import Path
 from PIL import Image
 
 from .cameras import CameraRig, MobileCameraHub, build_rig
-from .config import LICENSE_URL_LABELS, PAGE_PROGRESSIONS, PAGE_TYPES, RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, Settings, SettingsError
+from .config import DESTINATIONS, LICENSE_URL_LABELS, PAGE_PROGRESSIONS, PAGE_TYPES, RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, Settings, SettingsError
 from . import auth, processor
 from .auth import AuthError
 from .diagnostics import StationLogBuffer
@@ -1621,6 +1621,14 @@ class Station:
                 value = "Eng"
             if key == "scan_mode" and value and value not in SCAN_MODES:
                 raise WorkflowError(f"scan_mode must be one of {', '.join(SCAN_MODES)}", 422)
+            if key == "destination":
+                dest_aliases = {
+                    "repub": "repub", "research_desk": "repub", "research desk": "repub",
+                    "ia": "ia", "internet_archive": "ia", "internet archive": "ia",
+                }
+                value = dest_aliases.get((value or "repub").lower(), (value or "repub").lower())
+                if value not in DESTINATIONS:
+                    raise WorkflowError("Destination must be repub or ia", 422)
             if key == "rights_status" and value not in RIGHTS_STATUSES:
                 raise WorkflowError(f"rights_status must be one of {', '.join(r or 'unset' for r in RIGHTS_STATUSES)}", 422)
             if key == "license_url" and value and not value.startswith(("http://", "https://")):
@@ -1769,7 +1777,10 @@ class Station:
         if "operator" in fields and actor and actor["role"] != "admin":
             raise WorkflowError("Only an admin can change a book's operator", 403)
         if item["state"] not in REVIEWING:
-            raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
+            if set(fields.keys()) <= {"destination"} and item["state"] in ("packaging_completed", "under_correction"):
+                pass
+            else:
+                raise WorkflowError("Book details are locked once the book is packaged. Reopen the book to edit them.")
         clean = self._check_book_fields(fields, current_collection_set=item.get("collection_set", ""))
         if not clean:
             raise WorkflowError("Nothing to change", 422)
@@ -2105,14 +2116,21 @@ class Station:
         item["local_staged"] = local_staged
         item["unsynced_to_portal"] = unsynced
         item["kept_open"] = bool(pending or item.get("repub_state") == "local_queued")
+        item["destination"] = str(item.get("destination") or "repub").strip().lower() or "repub"
+        stage_code, stage_label = MantapaLink.stage_for_item(item)
         item["sok_sync"] = {
             "enabled": bool(getattr(self, "mantapa", None) and self.mantapa.enabled),
             "book_id": str(item.get("sok_book_id") or ""),
             "manual_id": str(item.get("sok_manual_id") or ""),
             "project_id": str(item.get("sok_project_id") or ""),
+            "destination": item["destination"],
+            "scan_stage": stage_code,
+            "scan_stage_label": stage_label,
+            "synced_stage": str(item.get("sok_synced_stage") or ""),
             "synced_pages": int(item.get("sok_synced_pages") or 0),
             "synced_at": item.get("sok_synced_at"),
             "repub_pushed": bool(item.get("sok_repub_pushed")),
+            "ia_pushed": bool(item.get("sok_ia_pushed")),
             "dirty": bool(item.get("sok_dirty")),
             "last_error": str(item.get("sok_last_error") or ""),
         }
@@ -4506,14 +4524,21 @@ class Station:
             raise
         self._event(item, "packaging_completed", actor)
         self.store.set_state(item["id"], "packaging_completed")
+        self._notify_mantapa(item["id"], immediate=True)
         return summary
 
-    def package_async(self, identifier: str, *, send_to_repub: bool = False, actor: dict | None = None) -> dict:
-        """Queue packaging (and optional Repub upload) in a background worker so operator can start the next book."""
+    def package_async(self, identifier: str, *, send_to_repub: bool = False, destination: str | None = None, actor: dict | None = None) -> dict:
+        """Queue packaging (and optional destination handoff) in a background worker so operator can start the next book."""
         item = self._item(identifier)
         uid = item["id"]
         self._require_state(item, ("ready_for_packaging",), "package")
         self._wait_processing(uid)
+        if destination not in (None, ""):
+            dest = self._check_book_fields({"destination": destination})["destination"]
+            if dest != (item.get("destination") or "repub"):
+                self.store.update_item(uid, destination=dest)
+                item = self._item(uid)
+        dest_eff = str(item.get("destination") or "repub").strip().lower() or "repub"
         report = self.qc(uid)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
@@ -4526,6 +4551,7 @@ class Station:
                 "state": "running",
                 "phase": "packaging",
                 "send_to_repub": bool(send_to_repub),
+                "destination": dest_eff,
                 "started_at": time.time(),
                 "finished_at": None,
                 "error": "",
@@ -4534,6 +4560,7 @@ class Station:
             self._pkg_jobs[uid] = job
         self.store.set_state(uid, "packaging")
         self._event(item, "packaging_started", actor)
+        self._notify_mantapa(uid, immediate=True)
 
         def _worker() -> None:
             try:
@@ -4567,8 +4594,13 @@ class Station:
                 if send_to_repub:
                     with self._jobs_lock:
                         self._pkg_jobs[uid]["phase"] = "pushing"
-                        self._pkg_jobs[uid]["detail"] = "Sending to Repub / staging locally…"
+                        self._pkg_jobs[uid]["detail"] = (
+                            "Staging package for Internet Archive…" if dest_eff == "ia"
+                            else "Sending to Repub / staging locally…"
+                        )
                     upload_res = self.queue_upload(cur_ident, actor)
+                else:
+                    self._notify_mantapa(uid, immediate=True)
                 with self._jobs_lock:
                     self._pkg_jobs[uid].update({
                         "identifier": cur_ident,
@@ -4837,10 +4869,30 @@ class Station:
             shutil.copytree(raw_dir, target / "raw")
         return target
 
-    def queue_upload(self, identifier: str, actor: dict | None = None) -> dict:
+    def queue_upload(self, identifier: str, actor: dict | None = None, *, destination: str | None = None) -> dict:
         item = self._item(identifier)
         ident = item["identifier"]
         self._require_state(item, ("packaging_completed",), "queue the upload")
+        if destination not in (None, ""):
+            dest = self._check_book_fields({"destination": destination})["destination"]
+            if dest != (item.get("destination") or "repub"):
+                self.store.update_item(item["id"], destination=dest)
+                item = self._item(item["id"])
+        dest = str(item.get("destination") or "repub").strip().lower() or "repub"
+        if dest == "ia":
+            target = self._stage_local_book(ident)
+            self.store.set_repub_status(item["id"], repub_job_id="", repub_state="ia_staged")
+            self._clear_pending_online(item, "repub_upload")
+            self._event(item, "ia_staged", actor)
+            self._event(item, "upload_queued", actor)
+            self.store.set_state(item["id"], "upload_queued")
+            shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
+            self._notify_mantapa(item["id"], immediate=True)
+            return {
+                "submitted": True, "destination": "ia", "job_id": "", "repub_state": "ia_staged",
+                "staged_locally": True, "local_path": str(target), "kept_open": False,
+                "detail": f"Packaged for Internet Archive — ready in {target}.",
+            }
         pkg_dir = self._resolve_package_dir(item, staged_first=False)
         try:
             result = self.repub.submit(ident, pkg_dir, title=item["title"], language=item["language"])
@@ -4861,8 +4913,9 @@ class Station:
             self._event(item, "upload_queued", actor)
             self.store.set_state(item["id"], "upload_queued")
             shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
+            self._notify_mantapa(item["id"], immediate=True)
             return {
-                "submitted": False, "job_id": "", "repub_state": "local_queued",
+                "submitted": False, "destination": "repub", "job_id": "", "repub_state": "local_queued",
                 "staged_locally": True, "local_path": str(target), "kept_open": True,
                 "detail": f"Repub unreachable ({exc}) — saved locally in {target} and kept open until connection is restored.",
             }
@@ -4887,7 +4940,7 @@ class Station:
         self.store.set_state(item["id"], "upload_queued")
         shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
         self._notify_mantapa(item["id"], immediate=True)
-        return result
+        return {**result, "destination": "repub"}
 
     def _package_candidate_dirs(self, item_or_ident: dict | str, *, staged_first: bool = False) -> list[Path]:
         """Return deduplicated package/staging directories for a book in lookup priority order."""
@@ -5089,10 +5142,19 @@ class Station:
         return json.dumps(info["scandata"], indent=1).encode("utf-8"), None, "scandata.json", "application/json"
 
     def retry_upload(self, identifier: str, actor: dict | None = None) -> dict:
-        """Retry sending a packaged/locally-staged book to Repub."""
+        """Retry sending a packaged/locally-staged book to Repub (or re-stage for Internet Archive)."""
         item = self._item(identifier)
         ident = item["identifier"]
         self._require_state(item, ("upload_queued",), "retry upload")
+        if str(item.get("destination") or "repub").strip().lower() == "ia":
+            target = self._stage_local_book(ident)
+            self.store.set_repub_status(item["id"], repub_job_id="", repub_state="ia_staged")
+            self._notify_mantapa(item["id"], immediate=True)
+            return {
+                "submitted": True, "destination": "ia", "job_id": "", "repub_state": "ia_staged",
+                "staged_locally": True, "local_path": str(target), "kept_open": False,
+                "detail": f"Packaged for Internet Archive — ready in {target}.",
+            }
         if item.get("repub_job_id"):
             return self.sync_repub_status(ident, actor)
         pkg_dir = self._resolve_package_dir(item, staged_first=True)
@@ -5154,13 +5216,16 @@ class Station:
                 self.store.set_repub_status(item["id"], corrected_leaves="[]")
                 self.store.set_state(item["id"], "under_correction")
                 self._event(item, "corrections_requested", actor)
+                self._notify_mantapa(item["id"], immediate=True)
         elif repub_state:
             self.store.set_repub_status(item["id"], repub_job_id=job_id, repub_state=repub_state)
             if item["state"] == "under_correction":
                 self.store.set_repub_status(item["id"], correction_notes="{}", corrected_leaves="[]")
                 self.store.set_state(item["id"], "upload_queued")
+                self._notify_mantapa(item["id"], immediate=True)
             if repub_state != item.get("repub_state"):
                 self._event(item, f"repub_{repub_state}", actor)
+                self._notify_mantapa(item["id"], immediate=True)
         return self.get_item(identifier)
 
     def submit_corrections(self, identifier: str, actor: dict | None = None) -> dict:
@@ -5212,6 +5277,7 @@ class Station:
         self.store.set_state(item["id"], "upload_queued")
         self._event(item, "corrections_submitted", actor)
         shutil.rmtree(self.item_dir(identifier) / "upright", ignore_errors=True)
+        self._notify_mantapa(item["id"], immediate=True)
         return {**res, "leaves": corrected}
 
     def process_pending_online(self, identifier: str | None = None, *, actor: dict | None = None) -> dict:
