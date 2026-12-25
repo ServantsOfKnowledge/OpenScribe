@@ -54,7 +54,7 @@ pytest                        # 136 passing automated tests (after: pip install 
 - **Linux USB Drops / Port Shifts (`Error -53` / Changing `usb:BUS,DEV`):** Desktop `gvfs-gphoto2-volume-monitor` and Linux USB autosuspend can drop or re-number cameras across sessions. OpenScribe now binds cameras by **hardware serial number** (`serial`), auto-reattaches moved USB ports on detection/capture/reconnect (`POST /api/cameras/reconnect`), disables camera USB autosuspend via udev rules + mounts `/run/udev` in `docker-compose.usb.yml`, or lets you switch cleanly from Docker to native Linux + `systemd` with `sudo ./scripts/install-station.sh --to-native`.
 - **Offline Remote Stations:** External ISBN lookups and Repub uploads stay flagged **Open · awaiting internet**, stage cleanly in `./scribe_books/`, and sync/catch up automatically when the Portal returns.
 
-Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscribe_handbook.md](docs/openscribe_handbook.md) · Feature Handout (PDF): [docs/SOK_OpenScribe_Handout.pdf](docs/SOK_OpenScribe_Handout.pdf) · SOK Mantapa Integration: [docs/sok_mantapa_integration.md](docs/sok_mantapa_integration.md)
+Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscribe_handbook.md](docs/openscribe_handbook.md) · Feature Handout (PDF): [docs/SOK_OpenScribe_Handout.pdf](docs/SOK_OpenScribe_Handout.pdf) · SOK Mantapa Implementation ([Doc](docs/mantapa_implementation_plan.md) · [PDF](docs/SOK_OpenScribe_Mantapa_Implementation.pdf) · [Tech Ref](docs/sok_mantapa_integration.md))
 
 ![SOK OpenScribe V-Cradle Station Setup](openscribe/static/assets/handbook/10-scribe-vcradle-setup.png)
 

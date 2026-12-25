@@ -87,7 +87,9 @@ answer), `collection_sets.json` (sets from the portal).
 
 ## SOK Mantapa integration (`sok-remaster`, optional)
 
-OpenScribe can also sign staff in directly via **SOK Mantapa** (`https://mantapa.servantsofknowledge.in`) to record IST attendance, bind their scan-station session, and sync scanned books, metadata edits, identifier renames, and Repub handoffs automatically in the background. See **[SOK Mantapa Integration Guide & Multi-User Evaluation](sok_mantapa_integration.md)** for architecture, sync triggers, shared-station behavior, and local testing.
+OpenScribe can also sign staff in directly via **SOK Mantapa** (`https://mantapa.servantsofknowledge.in`) to record IST attendance, bind their scan-station session, and sync finished books, metadata edits, identifier renames, and Repub handoffs automatically in the background. See:
+- **[SOK Mantapa Need, Design & Rollout Implementation Document](mantapa_implementation_plan.md)** ([PDF](SOK_OpenScribe_Mantapa_Implementation.pdf)) — executive need, system boundaries, non-blocking lifecycle, built-in safeguards, shared-station SOPs, and rollout checklist.
+- **[SOK Mantapa Technical Reference & Multi-User Evaluation](sok_mantapa_integration.md)** — REST endpoints, SQLite columns, cutover rules, code paths, and local testing.
 
 ## Where each setting lives
 

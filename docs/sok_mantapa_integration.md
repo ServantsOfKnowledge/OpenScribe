@@ -1,6 +1,8 @@
 # SOK Mantapa (`sok-remaster`) Integration Guide & Multi-User Evaluation
 
-OpenScribe can authenticate operators directly against **SOK Mantapa** ([ServantsOfKnowledge/sok-remaster](https://github.com/ServantsOfKnowledge/sok-remaster), live by default at `https://mantapa.servantsofknowledge.in`) and continuously synchronize live scanning activity in the background—eliminating duplicate manual entry in Mantapa without slowing camera capture.
+OpenScribe can authenticate operators directly against **SOK Mantapa** ([ServantsOfKnowledge/sok-remaster](https://github.com/ServantsOfKnowledge/sok-remaster), live by default at `https://mantapa.servantsofknowledge.in`) and synchronize completed scans in the background—eliminating duplicate manual entry in Mantapa without slowing camera capture.
+
+> **Companion Operational & Rollout Document:** See **[SOK OpenScribe × SOK Mantapa — Need, Design & Rollout Implementation Document](mantapa_implementation_plan.md)** ([Printable PDF](SOK_OpenScribe_Mantapa_Implementation.pdf)) for the executive problem statement, safeguards, shared-cradle SOP, and center rollout checklist.
 
 ---
 
