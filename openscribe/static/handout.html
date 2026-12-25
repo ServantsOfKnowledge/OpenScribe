@@ -97,18 +97,13 @@
           <div style="font-size:12.5px;color:var(--text)">Open-Source Standalone Book &amp; Manuscript Capture Station</div>
         </div>
       </div>
-      <span class="pill">v0.3.0 · Nalanda · MIT License</span>
+      <span class="pill">Station v0.3.0 · Nalanda · MIT License</span>
     </div>
 
     <h1 class="cover-title">SOK OpenScribe</h1>
     <p class="cover-sub">A self-auditing, hardware-flexible, offline-resilient digitization workstation that turns DSLRs, overhead copy stands, webcams, or mobile phones into an archival-grade scanning station.</p>
 
-    <div style="display:grid;grid-template-columns:0.95fr 1.15fr;gap:10px;align-items:stretch;margin:10px 0 12px">
-      <div style="background:#f8f7f3;border:1px solid #d6d4cb;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between">
-        <img src="/assets/handbook/10-scribe-vcradle-setup.png" alt="SOK OpenScribe V-Cradle Digitization Station Isometric Illustration" style="width:100%;height:auto;display:block">
-        <div style="padding:4px 8px 6px;font-size:7.6pt;color:#434340;border-top:1px solid #e6e4db;background:#f4f3ec;text-align:center"><b>Scribe V-Cradle Rig:</b> Crossed L/R cameras, inverted-V glass platen, padded V-cradle &amp; ColorChecker</div>
-      </div>
-      <div style="display:flex;align-items:center"><svg viewBox="0 0 820 420" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
+    <div style="margin:10px 0 12px"><svg viewBox="0 0 820 420" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter,system-ui,sans-serif">
   <defs>
     <marker id="camArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#1b4d3e"/>
@@ -280,7 +275,6 @@
     <text x="601" y="401" fill="#171717">✓ Live Self-QA · JP2 + Searchable PDF</text>
   </g>
 </svg></div>
-    </div>
 
     <div class="cover-strip">
       <div class="stat"><b>Any Camera Rig</b><span>DSLR (gphoto2/PTP), UVC/USB, HTTP IP, or Phone browser</span></div>
@@ -365,10 +359,10 @@
       <div class="box">
         <h3>Operator Speed &amp; Station Policies</h3>
         <ul>
-          <li><b>Title-First New Book &amp; Edit-Locked IDs (<code>N</code>):</b> Cursor focuses <b>Title</b> first, transliterates Unicode scripts into unique IA <code>5–80</code> char IDs (remembered prefix), and locks Identifier until <b>Edit</b> across creation/Details/Metadata.</li>
-          <li><b>Books Traceability &amp; Cleanup:</b> Filter &amp; sort by <b>Date created</b> and <b>Last modified</b> with <b>Operator</b> attribution, plus safe <b>Remove from queue</b>.</li>
-          <li><b>High-Speed Continuous Shooting &amp; Spread Controls (<code>E</code>):</b> Full-Screen Mode + 4-step bar; <code>Space</code> / <code>F13</code> foot pedal; locked lasers skip redundant edge checks while isolated pools keep shooting non-blocking; <code>←</code>/<code>→</code> step by <b>spread</b> &amp; 1-click spread <b>Auto-crop / Auto-deskew</b>.</li>
-          <li><b>Embedded Scroll-Zoom Magnifier &amp; Keyboard Navigation:</b> 0-based page count from Cover, hands-free <code>10%–400%</code> corner magnifier (click 📌 to pin), Full View (<code>F</code>), laser guides (<code>L</code>), and flexible mid-book <b>Insert (<code>I</code>)</b>.</li>
+          <li><b>Title-First New Book &amp; Edit-Locked IDs (<code>N</code>):</b> Focus starts in <b>Title</b>; transliterates Unicode scripts into IA <code>5–80</code> char IDs stored in permanent <code>items/&lt;uuid&gt;/</code> workspaces; locked until <b>Edit</b> across creation/Details/Metadata with instant Portal <code>item_uuid</code> rename sync.</li>
+          <li><b>Books Traceability, Scan Pace &amp; Cleanup:</b> Sort &amp; filter by <b>Date created</b> / <b>Last modified</b>, track active <b>Scan time / pace</b> (excluding idle breaks &gt;10m), and safely <b>Remove from queue</b>.</li>
+          <li><b>Peak Speed &amp; Zero-Retake Laser Shift (<code>E</code>):</b> Full-Screen Mode + 4-step bar; <code>Space</code> / <code>F13</code> foot pedal; cached live-shell status, single-pass QA/OCR, lazy 24 MP magnifier/raw views, and shift-tolerant laser border adjustment without retaking shots.</li>
+          <li><b>Spread Keys, Magnifier &amp; Reopen:</b> 0-based page count from Cover, <code>←</code>/<code>→</code> spread navigation, 1-click spread crop/deskew, hands-free <code>10%–400%</code> magnifier, and <b>Reopen</b> for locally-queued books.</li>
         </ul>
       </div>
     </div>
@@ -380,7 +374,7 @@
         <tr><td><b>Blur &amp; Exposure Telemetry</b></td><td>Computes per-leaf Laplacian sharpness against configurable <code>blur_threshold</code> plus luminance diagnostics for <b>overexposed</b> (blown highlights) and <b>underexposed</b> frames.</td></tr>
         <tr><td><b>Lighting Uniformity, Glare &amp; Lamp Balance</b></td><td>Detects uneven top/bottom/side illumination gradients (<code>uneven_lighting</code>), specular glass glare hotspots (<code>glare_hotspot</code>), and &ge; 40-luma Left vs Right cradle mismatch (<code>lamp_imbalance</code>).</td></tr>
         <tr><td><b>Uninterrupted Alignment HUD &amp; Deskew</b></td><td>Continuous Hough-line <code>skew_angle</code> HUD shows <i>Aligned</i> vs <i>Book tilted</i> with optional baseline grid and audio chime without blocking shutter triggers; 1-click Auto-Deskew (<code>W</code>), manual <code>0.25°</code> skew, or optional <code>page_dewarp</code>.</td></tr>
-        <tr><td><b>Page Sequence Guard &amp; Scan Log Notes</b></td><td>Margin OCR watches printed <code>p. N</code> badges across turns to catch missing spreads (with 1-click <i>Insert spread</i>); <code>T</code> logs <b>Torn page</b> / <b>Tight gutter</b> / <b>Ink/Stain</b> notes straight into Scan Log &amp; <code>scandata.json</code>.</td></tr>
+        <tr><td><b>Page Sequence, <code>Missed Pages</code> &amp; Scan Log</b></td><td>Margin OCR watches printed <code>p. N</code> badges, flags skipped/out-of-order spreads under the <b>Missed Pages</b> filter with 1-click <i>Insert spread</i>, and logs <code>T</code> condition notes to <code>scandata.json</code>.</td></tr>
       </tbody>
     </table>
   </section>
@@ -401,8 +395,8 @@
         <tr><td><b>Publishing Rights &amp; IA Licensing Gate (<code>M</code>)</b></td><td>Always-visible <b>Metadata &amp; Rights (<code>M</code>)</b> button walks staff through Technical page review first, direct metadata editing, Copyright decision (<b>Public Domain</b>, <b>Permission to Publish</b>, <b>In Copyright</b>, or <b>Not Sure</b> &rarr; auto-applies <code>noindex</code> + <code>printdisabled</code>), Creative Commons / PD presets (<code>&lt;licenseurl&gt;</code>), and custom <code>&lt;rights&gt;</code>.</td></tr>
         <tr><td><b>Preimage ZIP, <code>opj_compress</code> &amp; Fixity</b></td><td>Uses <code>opj_compress</code> CLI fast path (2.5&times;–6&times; faster on 24 MP than Pillow) + background JP2 workers and parallel <code>ThreadPoolExecutor</code> digests to generate <code>&lt;id&gt;_preimage.zip</code> (<code>0000.jp2..NNNN.jp2</code> + <code>scandata.json</code>), Dublin Core <code>&lt;id&gt;_meta.xml</code>, and <code>&lt;id&gt;_checksums.json</code> (MD5, SHA1, SHA256, CRC32 for ZIP, XML &amp; members).</td></tr>
         <tr><td><b>On-Station Searchable PDF + Page-2 Transparent QR &amp; IA OCR</b></td><td>Optional single-pass Tesseract + PyMuPDF builds multi-page searchable <code>&lt;id&gt;.pdf</code>, <code>&lt;id&gt;_hocr.html.gz</code>, and <code>&lt;id&gt;_djvu.txt</code> supporting multi-script specs (e.g. <code>eng+kan+hin</code>). Opening &amp; closing <b>Color Cards are automatically excluded from deliverable PDFs</b> (staying in <code>raw/</code> &amp; JP2 ZIP), and Spread 2 Page 1 after Cover stamps a <b>transparent identifier QR badge</b> (<code>pdf_identifier_qr</code> / <code>pdf_qr_url_prefix</code>).</td></tr>
-        <tr><td><b>Offline Resilience (<code>scribe_books/</code>) &amp; Repub</b></td><td>Stages complete folders in <code>scribe_books/&lt;identifier&gt;/</code> when <code>repub_url</code> is blank or unreachable; queues internet-dependent ISBN/Repub tasks cleanly as <b>Kept open · awaiting internet</b> and catches up once online; handles full Repub <code>under_correction</code> retake round-trips.</td></tr>
-        <tr><td><b>Native <code>systemd</code>, Tray &amp; Remote Restart</b></td><td>Convert Docker to native Python + boot <code>systemd</code> (<code>--to-native --user &lt;user&gt;</code>) or tray autostart as root; inbuilt <b>Scribe Guide (<code>H</code>)</b>, <b>System Info → Restart service</b>, and Portal fleet update + remote restart sync.</td></tr>
+        <tr><td><b>Offline Mode, Local Reopen &amp; Repub</b></td><td>Stages complete folders in <code>scribe_books/&lt;identifier&gt;/</code> when <code>repub_url</code> is blank or offline; queues internet tasks as <b>Kept open · awaiting internet</b>; allows <b>Reopen</b> of locally-queued books for fixes and handles full Repub <code>under_correction</code> round-trips.</td></tr>
+        <tr><td><b>SOK Mantapa, Native <code>systemd</code> &amp; Remote Updates</b></td><td>Direct <b>SOK Mantapa</b> (<code>mantapa.servantsofknowledge.in</code>) staff login, IST attendance, finish-triggered sync (new works only, duplicate-checking earlier books), native <code>systemd</code> / tray autostart, and Portal fleet update + remote restart.</td></tr>
       </tbody>
     </table>
 
@@ -426,7 +420,7 @@
       <div class="why-item"><b>2. Raw Masters Never Compromised (100% Archival Safety)</b><span>Automated 1:1 crop trims waste margins with zero pixel resampling while keeping untouched <code>raw/</code> JPEGs alongside working outputs and a 10-step Undo stack—eliminating irreversible operator errors.</span></div>
       <div class="why-item"><b>3. Fix Problems Before Turning the Page, Not Weeks Later</b><span>Catch focus blur, blown highlights, unequal cradle lamps, tilted spines, invalid Color Cards, and missing printed page numbers live at the cradle rather than discovering rejected spreads after teardown.</span></div>
       <div class="why-item"><b>4. Built for Real Reading Rooms — Even Without Internet</b><span>Field archives, rural libraries, and air-gapped vaults capture, OCR, verify rights, build searchable PDFs + QR badges, and stage complete archival packages locally in <code>scribe_books/</code> with zero connectivity required.</span></div>
-      <div class="why-item"><b>5. Open Formats, Open Standards, Open Source (MIT)</b><span>Outputs standard JPEG 2000, Internet Archive <code>scandata.json</code>, Dublin Core XML, hOCR, PDF, and SHA-256 checksums—no proprietary vendor lock-in on your heritage collections, backed by 105 station + 22 Portal automated tests.</span></div>
+      <div class="why-item"><b>5. Open Formats, Open Standards, Open Source (MIT)</b><span>Outputs standard JPEG 2000, Internet Archive <code>scandata.json</code>, Dublin Core XML, hOCR, PDF, and SHA-256 checksums—no proprietary vendor lock-in on your heritage collections, backed by 136 station + 29 Portal automated tests.</span></div>
     </div>
 
     <h2>5. Who Should Adopt OpenScribe?</h2>

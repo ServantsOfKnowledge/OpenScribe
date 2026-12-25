@@ -20,7 +20,7 @@
 | **Publisher & Developed By** | [Servants of Knowledge](https://servantsofknowledge.in) (`servantsofknowledge.in`) |
 | **Architecture & Author** | Omshivaprakash (Lead Architect & Maintainer) |
 | **Source Repositories** | `github.com/ServantsOfKnowledge/OpenScribe` · `github.com/ServantsOfKnowledge/OpenScribe-Portal` |
-| **Automated Verification** | 127 passing automated tests (105 OpenScribe Station + 22 OpenScribe-Portal) |
+| **Automated Verification** | 165 passing automated tests (136 OpenScribe Station + 29 OpenScribe-Portal) |
 | **Target Audience** | Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers, and System Administrators |
 
 ### Intellectual Property & Licensing
@@ -182,9 +182,9 @@ $$\text{FOV}_{\text{long}} = S_{\text{mm}} \times \frac{D_{\text{mm}} - f_{\text
 
 | Component | Module | Architecture & Responsibility |
 | :--- | :--- | :--- |
-| **CLI, App & Launchers** | `openscribe/__main__.py` | HTTP/HTTPS Uvicorn startup, Chromium/WebView `app` window, desktop launcher & tray applet (`install-desktop --tray --autostart --user <user>`), CLI `update [--check]`, `add-admin` / `reset-password` |
-| **Station Web & API** | `openscribe/app.py` | FastAPI routes, cookie auth, `X-OpenScribe: 1` CSRF middleware, mobile pairing, mid-book insert/recapture, undo, OCR/PDF & metadata extraction, `/api/station/updates*`, `/guide` & `/handbook` |
-| **Workflow Engine** | `openscribe/service.py` | Book lifecycle state machine, Book/Folio calibration baselines, 0-based book page count (Cover = 0), Prep → Spread 1 Laser Lock (plus saved preset reuse) → single-decode in-memory CV pipeline + 1/4 DCT previews + hardlinks, `/progress` delta polling, `O(1)` append + 10-step undo, background `package_async` & JP2/OCR pools |
+| **CLI, App & Launchers** | `openscribe/__main__.py` | HTTP/HTTPS Uvicorn startup, Chromium/WebView `app` window, desktop launcher & tray applet (`install-desktop --tray --autostart --user <user>`), CLI `update [--check]`, `migrate-uuid-dirs`, `add-admin` / `reset-password` |
+| **Station Web & API** | `openscribe/app.py` | FastAPI routes, cookie auth, `X-OpenScribe: 1` CSRF middleware, mobile pairing, mid-book insert/recapture, undo, OCR/PDF & metadata extraction, `/api/mantapa/*`, `/api/station/updates*`, `/guide` & `/handbook` |
+| **Workflow Engine** | `openscribe/service.py` | Book lifecycle state machine (permanent `items/<uuid>/` workspaces), Book/Folio calibration, 0-based page count (Cover = 0), Prep → Spread 1 Laser Lock (plus shift-tolerant zero-retake adjust) → single-decode 24 MP CV pipeline + lazy magnifier/raw previews + cached live-shell status + `/progress` polling, scan duration/pace tracking, `reopen` for `local_queued` books, finish-time Mantapa sync |
 | **Image Processing** | `openscribe/processor.py` | Lossless 1:1 pixel slicing (`crop_image`), grayscale contour & dark-edge border detection, `minAreaRect` skew measurement, affine deskew, optional `page_dewarp` |
 | **Metadata & ISBN** | `openscribe/metadata_extract.py` | Runs/reuses Tesseract OCR on `Title` and `Technical` pages, parses bibliographic fields & checksum-verified ISBNs, pulls Open Library & Google Books, builds staff confirmation proposals |
 | **On-Station OCR & PDF** | `openscribe/ocr_pdf.py` | Single-pass per-leaf Tesseract (`pdf`, `hocr`, `txt`) + PyMuPDF multi-page PDF merger (excludes Color Cards from PDF, stamps transparent identifier QR on Spread 2 Page 1) |
@@ -193,7 +193,7 @@ $$\text{FOV}_{\text{long}} = S_{\text{mm}} \times \frac{D_{\text{mm}} - f_{\text
 | **Packager & Fixity** | `openscribe/packager.py` | Archival JPEG 2000 Part 1 encoding (`opj_compress` CLI fast path + Pillow fallback), `scandata.json` (calibrated PPI & bibliographic dimensions), Dublin Core `*_meta.xml`, `*_preimage.zip`, parallel `ThreadPoolExecutor` MD5/SHA1/SHA256/CRC32 digests |
 | **Repub & Outbox** | `openscribe/repub.py` | `RepubApiClient` submission/polling, `under_correction` retake ZIP upload, and `OutboxClient` / `scribe_books/` offline staging |
 | **Diagnostics & Parity** | `openscribe/diagnostics.py` | Multi-bus camera discovery, live widget pull/write, automated archival optimization (ISO/f/8/WB/shutter/JPEG), cross-camera parity check & sync, log ring buffer |
-| **Portal Sync Client** | `openscribe/portal_link.py` | One-code station enrollment + 30 s incremental sync pushing camera health, diagnostics, changed books, and status events while pulling `CENTRAL_KEYS`, sets & operators |
+| **Portal & Mantapa Sync** | `openscribe/portal_link.py`, `openscribe/mantapa_link.py` | `PortalLink`: 30 s delta sync + instant `item_uuid` rename/delete sync; `MantapaLink`: direct `mantapa.servantsofknowledge.in` staff auth (IST attendance + station bind), automatic finish-time sync for new works, and pre-sync earlier-books check |
 | **Persistence & Config** | `openscribe/store.py`, `config.py` | Serialized SQLite store (contiguous 0..N−1 renumber, mid-book shift, atomic snapshot restore) and layered `station.json` / `openscribe.json` configuration |
 | **Station UI / PWA** | `openscribe/static/index.html`, `camera.html`, `sw.js` | Single-screen workstation + Service Worker offline cache, floating edge QA stack, `Insert...`/`Confirm Metadata`/`Calibrate` dialogs, dual `cm`/`in` canvas rulers, 10–200% lens |
 | **Central Fleet Portal** | `OpenScribe-Portal/portal/*` | [servantsofknowledge.in](https://servantsofknowledge.in) central portal server managing scanning centers, enrollment, agents, policy locks, remote hardware diagnostics, and fleet ledger |
@@ -223,11 +223,11 @@ identifier_assigned  ──(shoot first spread / folio)──>  scribing
 <data_dir>/
 ├── station.json & openscribe.json   # Local station settings & bootstrap seed
 ├── station.db                       # SQLite ledger (items, leaves, operators, sessions, status_history)
-├── portal.json / portal_config.json / collection_sets.json
+├── portal.json / portal_config.json / mantapa.json / collection_sets.json
 ├── camera_token & ssl/              # Mobile /camera pairing secret + self-signed SAN cert/key
 ├── scribe_books/<identifier>/       # Complete offline/local deliverables + raw/ master mirror
 ├── outbox/<identifier>/             # Local Repub staging folder when repub_url is blank
-└── items/<identifier>/
+└── items/<uuid>/                    # Permanent UUID workspace (unchanged on identifier rename)
     ├── raw/       0000.jpg ...      # Untouched camera masters (preserved permanently)
     ├── originals/ 0000.jpg ...      # Pre-crop/skew reset copy (for "Restore Raw")
     ├── capture/   0000.jpg ...      # Active working images used for preview, OCR & JP2
@@ -334,6 +334,7 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
 | `OPENSCRIBE_HTTPS_PORT` | *(unset)* | Optional HTTPS port enabling browser camera permissions on LAN phones |
 | `OPENSCRIBE_SSL_CERT` / `KEY` | *(unset)* | Custom TLS cert/key paths (overrides auto self-signed SAN LAN cert) |
 | `OPENSCRIBE_REPUB_URL` / `TOKEN` | *(unset)* | Override Repub upload URL and DRF authentication token |
+| `OPENSCRIBE_SOK_PORTAL_URL` / `ENABLED` | `https://mantapa.servantsofknowledge.in` / `0` | Configure and enable optional SOK Mantapa (`sok-remaster`) staff sign-in & finish sync |
 
 ---
 
@@ -432,9 +433,9 @@ Mount the **Front LED Bar** (operator side) and **Rear LED Bar** (behind the sca
 *Figure 4: Books home view showing the live Book/Folio rig calibration banner, search filter (`/`), New book shortcut (`N`), and volume state chips.*
 
 ### 9.2 Capture, Tagging & Metadata Confirmation Workflow
-1. **Books Queue Traceability, Date Filters & Cleanup**: The Books home screen displays **Date created** and **Last modified** timestamps (with relative recency and exact local times on hover), clickable column header sorting, **Modified / Created date** range filters (`From` / `To`), and a **Remove from queue** (`Trash`) action for cleaning up test items cleanly.
-2. **Start Book (`N`) — Title-First Focus, Unicode Transliteration & Identifier Lock**: Cursor opens directly in **Title**; typing in Latin/English or any non-Latin Unicode script (Kannada, Devanagari/Hindi, Tamil, Telugu, Malayalam, Bengali, Arabic, CJK, etc.) transliterates cleanly on the fly into a unique Internet Archive identifier (`5–80` characters) using a remembered station prefix (`id_prefix`). Fill `Creator`, `Publisher`, `Date`, and `ISBN` directly in the popup (`PPI` & `Scanning type` inherit automatically). Once created, **Identifier** stays **locked (`readonly`) until `Edit` is clicked** across New Book, **Book Details**, and **Metadata & Rights (`M`)** so title edits never accidentally rename folders or deliverable filenames.
-3. **Opening Spread (`Space` / `F13`), Full-Screen Workspace (`E`), Continuous Shooting & Spread Controls**: Opening Capture pre-warms persistent `gphoto2 --shell` sessions (with periodic idle keep-alive so DSLRs don't sleep mid-book). **Capture** and **Pages** open directly in **Full-Screen Scribing Mode** (`E` toggles normal view; **OS fullscreen** hides browser bars) while keeping the 4-stage pipeline bar visible and placing the compact **`Finish capture` (`⇧↵`)** button below the pages after `Auto-crop leaf`. Place the physical **Color Card on Left** and **Cover on Right**, then press **`Space`** (or **`F13` USB foot pedal**). OpenScribe types Leaf 0 `Color Card` and Leaf 1 `Cover` (book page counts start at **`0` for Cover**), then on **Spread 1** lets you lock the laser border outline (or click **Reuse last laser preset**), which automatically detects **physical book size** from the laser frame. Locked laser borders skip redundant per-spread edge detection (and keep Left/Right pages equal in width and height across all subsequent spreads as well as in the assembled PDF) while isolated capture & processing pools keep the shutter responsive for continuous spread-to-spread shooting (~14.4 s/spread wait saved on 24 MP spreads). Use **`←` / `→` arrow keys** to step cleanly by **spread** (unless an individual leaf is chosen), and apply **Auto-crop (`K`)** or **Auto-deskew (`W`)** to **both spread leaves in 1 click** unless a single leaf is selected.
+1. **Books Queue Traceability, Duration & Cleanup**: The Books home screen displays **Date created**, **Last modified**, and active **Scan time / pace** (excluding idle breaks >10 minutes), clickable column sorting, **Modified / Created date** range filters, and **Remove from queue** (`Trash`) for cleaning up test items cleanly. Because items are stored in permanent UUID directories (`items/<uuid>/`), renaming an identifier never collides with directories and syncs cleanly to Portal.
+2. **Start Book (`N`) — Title-First Focus, Unicode Transliteration & Identifier Lock**: Cursor opens directly in **Title**; typing in Latin/English or any non-Latin Unicode script transliterates cleanly on the fly into a unique Internet Archive identifier (`5–80` characters) using a remembered station prefix (`id_prefix`). Fill `Creator`, `Publisher`, `Date`, `ISBN`, and optional **SOK Mantapa Project** directly in the popup (`PPI` & `Scanning type` inherit automatically). Once created, **Identifier** stays **locked (`readonly`) until `Edit` is clicked** across New Book, **Book Details**, and **Metadata & Rights (`M`)**.
+3. **Opening Spread (`Space` / `F13`), Full-Screen Workspace (`E`), Continuous Shooting & Zero-Retake Laser Shift**: Opening Capture pre-warms persistent `gphoto2 --shell` sessions (using cached live-shell health + idle keep-alive so USB polling never stalls). **Capture** and **Pages** open directly in **Full-Screen Scribing Mode** (`E` toggles normal view) while keeping the 4-stage pipeline bar visible and placing the compact **`Finish capture` (`⇧↵`)** button below the pages. Place **Color Card on Left** and **Cover on Right**, then press **`Space`** (or **`F13` USB foot pedal**). On **Spread 1**, lock the laser border outline (or click **Reuse last laser preset**), which automatically detects **physical book size**; if the volume shifts slightly mid-book, **adjust the laser border outline directly on future spreads instead of retaking captures**. Single-pass QA/OCR, isolated pools, and lazy 24 MP magnifier/raw views keep continuous spread shooting responsive while **`←` / `→`** steps by **spread** and **Auto-crop (`K`)** / **Auto-deskew (`W`)** process both spread leaves in 1 click.
 
 ![Capture Workspace](../openscribe/static/assets/handbook/03-capture-view.png)
 *Figure 5: Live Capture workspace with Left Color Card + Right Cover, dual cm/in rulers, 24-patch reference bar, `0% DPI loss · 360 PPI` Crop Activity indicator, quick Title/Tech/Index tags, and floating bottom-right lighting check alert.*
@@ -451,7 +452,7 @@ Mount the **Front LED Bar** (operator side) and **Rear LED Bar** (behind the sca
 4. **Mid-Book Edits, Real-Time Scanning Assistance & 10-Step Undo**:
    - **Uninterrupted Book Straightness Hint**: Capture displays a non-blocking **Alignment HUD** showing current spread `skew_angle` (e.g. `Aligned · max 0.4°` vs `Book tilted · +3.4°`) and tilt streaks across spreads, plus an **Align grid** baseline overlay and optional **Tone** chime — never interrupting `Space` shutter flow.
    - **Torn-Page & Physical Condition Notes to Scan Log (`T`)**: Press **`T`** (or click **`+ Torn page`**, **`+ Tight gutter`**, **`+ Ink/Stain`**, **`+ Damaged`**, or **`+ Scan note…`**) to flag physical damage without blocking packaging. Notes append directly to the book's **Scan Log** drawer (`status_history`), leaf `qa_notes`, and `scandata.json` (`bookData.conditionNotes` and per-leaf `qaNotes`).
-   - **Continuous Page-Number & Missing-Page Guard**: Top/bottom margin OCR continuously observes printed page numbers (`p. N` chips on leaves and tiles), smooths single-leaf OCR noise, alerts immediately on **missing in-between pages**, duplicate numbers, or out-of-order turns, and offers 1-click **Insert spread after Leaf X**.
+   - **Continuous Page-Number & `Missed Pages` Guard**: Top/bottom margin OCR continuously observes printed page numbers (`p. N` chips on leaves and tiles), highlights missing or out-of-order pages under the **`Missed Pages`** QA filter & `Missing/out-of-order` strip, and offers 1-click **Insert spread after Leaf X**.
    - **Mid-Book Capture & 10-Step Undo**: Pressing **`Space`** while viewing an earlier spread opens a confirmation prompt: **Recapture in place**, **Insert new spread after Spread X**, or **Append at end**. Press **`I`** to insert a standalone **Page**, **Spread**, or **Color Card** anywhere.
    - In **Pages** (or Capture), use the **embedded hands-free scroll-zoom corner magnifier** (`10%–400%`, stays visible without holding the mouse; click any word to lock 📌 `pin` and scroll to inspect sharp serif text — also embedded directly on **Rig Calibration** previews with live rotation!), Full View (`F`), Auto-Deskew (`W`), Auto-Crop (`K`), Manual Crop (`X`), **Restore Raw**, single/spread/batch Delete (`Del` / `⇧Del` — available in Capture too!), or **`U` / `Ctrl/⌘+Z`** (10-step per-book Undo).
 
@@ -461,9 +462,13 @@ Mount the **Front LED Bar** (operator side) and **Rear LED Bar** (behind the sca
 5. **Interactive 4-Step Pipeline (`Capture` → `Review` → `Package` → `Send to Repub`) (`⇧↵`)**:
    - **Step 1 -> Step 2 (Finish Capture)**: Close with Cover + Color Card and click the compact **Finish capture (`Shift+Enter`)** button below the pages; OpenScribe validates QC and opens **2 Review** (**Pages** tab) automatically.
    - **Step 3 (Package / Async `Package & Next book`) & Searchable PDF**: Builds `<id>_preimage.zip` (via `opj_compress` fast path when installed + parallel `ThreadPoolExecutor` checksums), `_meta.xml`, `_checksums.json`, and optional Searchable PDF / OCR files (Figure 1). Click **Package & Next book** to queue packaging, PDF/OCR, and Repub upload in the background (monitored via the top **Bg Packaging** pill) while immediately pressing **`N`** to shoot the next volume. Deliverable `<id>.pdf` excludes opening and closing **Color Card** pages (while keeping them in `raw/` and `<id>_preimage.zip`) and stamps a **transparent** book identifier QR code on Spread 2 Page 1 (after Cover, configurable with `pdf_qr_url_prefix`).
-   - **Step 4 (Send to Repub)**: Click **`4 Send to Repub`** (highlighted active step) to push directly to Repub or stage locally in `scribe_books/<identifier>/`.
+   - **Step 4 (Send to Repub & Local Reopen)**: Click **`4 Send to Repub`** (highlighted active step) to push directly to Repub or stage locally in `scribe_books/<identifier>/`. Locally-queued books (`local_queued` without a remote Repub `job_id`) can also be **Reopened** cleanly to insert pages, re-crop, or fix counts.
 
-### 9.3 Complete Operator Keyboard Shortcuts
+### 9.3 SOK Mantapa Staff Login & Automatic Scan Tracking (`mantapa.servantsofknowledge.in`)
+1. **Direct Sign-In & Attendance**: When enabled under **Station → Portal & Mantapa**, operators sign in using the **SOK Mantapa** login toggle with their Mantapa email & password—automatically marking IST attendance and binding their active scan-station session on Mantapa (with offline cached password fallback).
+2. **Finish-Triggered Sync (New Works Only)**: Mid-scan shutter captures stay silent so incomplete scans never clutter Mantapa. Clicking **`Finish capture`** (`ready_for_packaging`) immediately creates/updates the Mantapa record with final page counts and metadata; post-finish metadata edits, identifier renames, and Repub handoffs update the same record (`Mantapa ✓` badge). Only works created after `enabled_since` (`mantapa.json`) auto-sync; pre-Mantapa works stay untouched unless audited via **Check & sync earlier pre-Mantapa books**, which skips any record already entered manually in Mantapa by identifier or title. See [docs/sok_mantapa_integration.md](sok_mantapa_integration.md) for multi-user station guidelines.
+
+### 9.4 Complete Operator Keyboard Shortcuts
 
 | Context | Key | Action | Context | Key | Action |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -513,7 +518,7 @@ Authenticated endpoints require a session cookie; mutating requests require head
 
 | Area | Endpoints | Purpose |
 | :--- | :--- | :--- |
-| **Auth & Portal** | `GET /api/auth/status`, `POST /api/auth/{setup,login,logout,password,enroll}`, `POST /api/portal/{enroll,sync,disconnect}` | Setup, shift login, portal enrollment & sync |
+| **Auth, Portal & Mantapa** | `GET /api/auth/status`, `POST /api/auth/{setup,login,logout,password,enroll}`, `POST /api/portal/{enroll,sync,disconnect}`, `GET/POST /api/mantapa/{status,options,sync,earlier-books}`, `POST /api/items/{id}/mantapa-sync` | Setup, local/Portal/Mantapa login, portal sync, finish-sync & earlier-books check |
 | **Station & Hardware** | `GET /api/config`, `GET/PATCH /api/station`, `POST /api/station/{calibrate,laser,capture-pipeline,release-usb,restart}`, `GET/POST /api/station/updates{,/check,/apply}` | Config, Book/Folio calibration, laser, USB lock release, graceful service restart, release auto-updater |
 | **Camera Diagnostics & Previews** | `GET /api/station/cameras/detect`, `GET /api/station/diagnostics`, `POST /api/station/cameras/{test,config,config/set,check-parity,sync-config,optimize}`, `POST /api/cameras/{role}/preview` | Camera discovery, rotated test shots, calibration sample previews, widget parity, archival optimization |
 | **Books & Capture** | `GET/POST/DELETE /api/items{,/suggest-identifier}`, `GET /api/items/{id}/progress`, `POST /api/items/{id}/{shoot,shoot-insert,insert,undo,finish,reopen,package,package-async}`, `GET /api/package-jobs` | Book CRUD, transliterated ID suggestions, queue cleanup, `/progress` delta polling, capture, 10-step undo, async Package + Repub queue |
@@ -572,9 +577,9 @@ Authenticated endpoints require a session cookie; mutating requests require head
 | **Mobile Phone Browser Camera (`/camera`)** | Ch. 6 · App. B |
 | **Offline Mode (`scribe_books/`, `pending_online`, Cached Auth)** | Preface · Ch. 1 · Ch. 10 |
 | **On-Station Searchable PDF (Color Cards Excluded, Page-2 Identifier QR), `hOCR` & `djvu.txt`** | Ch. 3 · Ch. 4 · Ch. 9.2 |
-| **OpenScribe-Portal Fleet Management & 30s Sync** | Ch. 1 · Ch. 5 · Ch. 11 |
-| **Page Sequence Guard & Missing In-Between Page Detection** | Ch. 9.2 |
+| **OpenScribe-Portal (`item_uuid`) & SOK Mantapa (`mantapa.servantsofknowledge.in`)** | Ch. 1 · Ch. 5 · Ch. 9.3 · Ch. 11 |
+| **Page Sequence, `Missed Pages` & Zero-Retake Laser Shift** | Ch. 9.2 |
 | **Raw Master Preservation (`raw/`, `originals/`, Restore Raw)** | Ch. 2.2 · Ch. 4 · Ch. 9.2 |
-| **Repub Submission & `under_correction` Round-Trip** | Ch. 1 · Ch. 10 |
+| **Repub Submission, `local_queued` Reopen & `under_correction`** | Ch. 1 · Ch. 9.2 · Ch. 10 |
 | **REST API Endpoints** | App. A |
 | **Undo Stack (10-Step `.undo/`, `Ctrl/⌘+Z`)** | Ch. 4 · Ch. 9.2 |

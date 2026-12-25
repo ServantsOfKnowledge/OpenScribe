@@ -6624,8 +6624,8 @@ async function showGuide(section) {
           <div class="guide-card" data-gsearch>
             <h3>4. Page Sequence Guard &amp; Mid-Book Inserts</h3>
             <ul>
-              <li>Header/footer OCR watches printed page numbers (<span class="pnum-chip ok">p. 14</span> badges) for skipped turns or out-of-order spreads.</li>
-              <li>If pages are skipped, click <b>Insert spread after L&lt;N&gt;</b> from the alert bar, or click <span class="pnum-chip">p.?</span> to correct a number. Press <kbd>I</kbd> anytime to insert a single page, spread, or Color Card.</li>
+              <li>Header/footer OCR watches printed page numbers (<span class="pnum-chip ok">p. 14</span> badges) for skipped turns or out-of-order spreads and flags missing pages cleanly under <b>Missed Pages</b>.</li>
+              <li>If pages are skipped, click <b>Insert spread after L&lt;N&gt;</b> from the alert bar, or click <span class="pnum-chip">p.?</span> to correct a number. If a book shifts slightly under the laser line, adjust the laser border once instead of retaking captures. Press <kbd>I</kbd> anytime to insert a single page, spread, or Color Card.</li>
             </ul>
           </div>
           <div class="guide-card" data-gsearch>
@@ -6633,7 +6633,7 @@ async function showGuide(section) {
             <ul>
               <li>Mark <kbd>3</kbd> <b>Title</b>, <kbd>4</kbd> <b>Technical</b>, and <kbd>5</kbd> <b>Index</b> cleanly during capture.</li>
               <li>Press <kbd>M</kbd> (or click header <b>Metadata &amp; Rights</b> anytime) to edit metadata, reconcile OCR + ISBN lookups, and choose <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (<code>noindex</code> &amp; <code>printdisabled</code>).</li>
-              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; auto-open <b>Pages</b> review (book page counts start from <code>0</code> at Cover, omitting Color Cards), click <b>3 Package</b> (deliverable PDF excludes Color Cards and stamps a transparent identifier QR on Spread 2 Page 1), then click <b>4 Send to Repub</b>.</li>
+              <li>Close with Cover + Color Card, press <kbd>⇧↵</kbd> to Finish &amp; auto-open <b>Pages</b> review (book page counts start from <code>0</code> at Cover, omitting Color Cards; automatically syncs completed new works to <b>SOK Mantapa</b> when signed in), click <b>3 Package</b> (deliverable PDF excludes Color Cards and stamps a transparent identifier QR on Spread 2 Page 1), then click <b>4 Send to Repub</b> (locally-queued books can still be <b>Reopened</b> for fixes).</li>
             </ul>
           </div>
         </div>
@@ -6718,7 +6718,8 @@ async function showGuide(section) {
               <tr data-gsearch><td><b>Market Comparison Study</b></td><td><a href="/guide#compare" target="_blank" rel="noopener">Docs ↗</a></td><td>Feature comparison vs BookDrive, IA Scribe, ScanTailor &amp; OmniScan</td></tr>
               <tr data-gsearch><td><b>Metadata OCR &amp; ISBN Lookup</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Title/Technical OCR extraction + Open Library / Google Books</td></tr>
               <tr data-gsearch><td><b>Offline Mode (<code>scribe_books/</code>)</b></td><td><a href="#/guide/alerts">QA Playbook</a></td><td>Local packaging, cached sign-in &amp; <code>pending_online</code> sync</td></tr>
-              <tr data-gsearch><td><b>Page Sequence &amp; Skipped-Turn Guard</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Margin OCR <code>p. N</code> tracking &amp; 1-click Insert spread</td></tr>
+              <tr data-gsearch><td><b>Page Sequence, Missed Pages &amp; Scan Pace</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Margin OCR <code>p. N</code> tracking, <b>Missed Pages</b> filter, zero-retake laser adjust &amp; per-book scan pace</td></tr>
+              <tr data-gsearch><td><b>SOK Mantapa Attendance &amp; Finish Sync</b></td><td><a href="#/guide/usage">Workflow</a></td><td>Sign in with Mantapa email, IST attendance, automatic sync on <b>Finish capture</b>, and earlier-books duplicate check</td></tr>
               <tr data-gsearch><td><b>Undo Stack (10-Step)</b></td><td><a href="#/guide/usage">Workflow</a></td><td><code>Ctrl/⌘+Z</code> recovery across capture, crop, delete &amp; edits</td></tr>
             </tbody>
           </table>

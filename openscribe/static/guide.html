@@ -67,7 +67,7 @@
     <div class="hero">
       <img src="/assets/sok-logo.png" alt="Servants of Knowledge">
       <div>
-        <span class="pill">Live Documentation · v0.3.0 · Nalanda · 121 Station + 26 Portal Tests Verified</span>
+        <span class="pill">Live Documentation · v0.3.0 · Nalanda · 136 Station + 29 Portal Tests Verified</span>
         <h1>SOK OpenScribe — Product &amp; System Architecture</h1>
         <p>Open-source archival digitization station (<code>openscribe</code>) paired with central fleet governance (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener"><code>OpenScribe-Portal · servantsofknowledge.in</code></a>), engineered for offline resilience, zero-loss image pipelines, and automated Self-QA.</p>
       </div>
@@ -126,8 +126,8 @@
           <text x="282" y="242" font-size="10.5" fill="#4c4c4a">&lt;id&gt;_preimage.zip · scandata.json · _meta.xml · _checksums.json · [opt] .pdf, _hocr.html.gz, _djvu.txt</text>
 
           <rect x="272" y="268" width="205" height="42" rx="7" fill="#fff" stroke="#b9d0c3"/>
-          <text x="282" y="288" font-size="11.5" font-weight="600">PortalLink (30s Sync)</text>
-          <text x="282" y="302" font-size="10.5" fill="#4c4c4a">Diagnostics, Agents, Ledger</text>
+          <text x="282" y="288" font-size="11.5" font-weight="600">Portal &amp; Mantapa Sync</text>
+          <text x="282" y="302" font-size="10.5" fill="#4c4c4a">30s Fleet + Finish Attendance</text>
 
           <rect x="495" y="268" width="208" height="42" rx="7" fill="#fff" stroke="#b9d0c3"/>
           <text x="505" y="288" font-size="11.5" font-weight="600">Repub / Outbox Client</text>
@@ -190,12 +190,12 @@
           <p><code>ocr_pdf.py</code> outputs <code>&lt;id&gt;.pdf</code>, <code>_hocr.html.gz</code>, and <code>_djvu.txt</code> alongside <code>_preimage.zip</code>—automatically excluding opening/closing Color Cards from PDF deliverables while stamping a transparent identifier QR code on Spread 2 Page 1 after Cover.</p>
         </div>
         <div class="card-mini">
-          <b>Full-Screen Scribing, Background Pipeline &amp; Auto-Updater</b>
-          <p><b>Capture</b> &amp; <b>Pages</b> open in a full-screen workspace (<code>E</code>) while keeping the 4-stage bar visible and placing a compact <b>Finish capture (<code>⇧↵</code>)</b> button below pages; shoots via pre-warmed <code>gphoto2 --shell</code> + active idle keep-alive, <code>Space</code> / <code>F13</code> USB foot pedal, single-decode 24 MP in-memory CV, 1/4 DCT thumbnails, <code>opj_compress</code> JP2 fast path, <code>Reuse last laser preset</code>, <code>/progress</code> delta polling, <b>Package &amp; Next book</b> queue (~14.4 s/spread wait saved), and <b>Portal Fleet Sync</b> updates.</p>
+          <b>Full-Screen Scribing, Bottleneck-Free Pipeline &amp; Auto-Updater</b>
+          <p><b>Capture</b> &amp; <b>Pages</b> open in a full-screen workspace (<code>E</code>) while keeping the 4-stage bar visible and placing a compact <b>Finish capture (<code>⇧↵</code>)</b> button below pages; shoots via pre-warmed <code>gphoto2 --shell</code> + cached live status + idle keep-alive, <code>Space</code> / <code>F13</code> USB foot pedal, single-pass QA/OCR, lazy 24 MP magnifier/raw views, shift-tolerant laser border adjustment, <b>Missed Pages</b> detection, active scan duration/pace tracking, <code>reopen</code> for locally-queued books, <b>Package &amp; Next book</b> queue, and <b>Portal Fleet Sync</b> updates.</p>
         </div>
         <div class="card-mini">
-          <b>Direct New Book &amp; Metadata &amp; Rights (M)</b>
-          <p>Enter <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> directly in <b>New book</b> (station PPI &amp; scanning type inherit automatically), click always-visible <b>Metadata &amp; Rights (M)</b> or tag <code>Title</code>/<code>Technical</code>/<code>Index</code> for OCR + ISBN lookup, and apply <code>noindex</code> / <code>printdisabled</code> + IA licenses cleanly.</p>
+          <b>Direct New Book, Metadata &amp; SOK Mantapa Sync</b>
+          <p>Enter <code>Publisher</code>, <code>Date</code>, and <code>ISBN</code> directly in <b>New book</b> (Title-first transliterated IDs, locked until <b>Edit</b>), press <b>Metadata &amp; Rights (M)</b> for OCR + ISBN + copyright presets, and sign in via <b>SOK Mantapa</b> (<code>mantapa.servantsofknowledge.in</code>) to mark daily attendance and sync completed new scans automatically on <b>Finish capture</b>.</p>
         </div>
       </div>
     </div>
@@ -235,8 +235,8 @@
           <p>Runs locally via browser PWA, macOS <code>.app</code>, Linux <code>.desktop</code>, or standalone Python app window; writes complete archival packages and untouched raw masters straight into <code>scribe_books/</code>.</p>
         </div>
         <div class="card-mini">
-          <b>Multi-Station Fleet with OpenScribe-Portal (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener">servantsofknowledge.in</a>)</b>
-          <p>Bind dozens of stations via one enrollment code to centralize operators, collection policies, settings locks, hardware parity checks, and live production status across centers.</p>
+          <b>OpenScribe-Portal + SOK Mantapa (<a href="https://servantsofknowledge.in" target="_blank" rel="noopener">servantsofknowledge.in</a>)</b>
+          <p>Enroll stations into <b>OpenScribe-Portal</b> for central policies, instant <code>item_uuid</code> rename/delete sync, and batch updates—and optionally enable <b>SOK Mantapa</b> (<code>mantapa.servantsofknowledge.in</code>) so staff logins mark attendance and finished scans update Mantapa automatically.</p>
         </div>
       </div>
     </div>
@@ -336,8 +336,9 @@ PPI           = (25.4 * W_px) / FOV_long</pre>
           <tr><td><b>Market &amp; Feature Comparison</b></td><td><a href="#compare" onclick="document.querySelector('[data-tab=compare]').click()">#compare</a> · <a href="/handbook#ch1">Handbook Ch. 1.2</a></td><td>OpenScribe vs Atiz BookDrive, IA Scribe3, ScanTailor, OmniScan, LIMB &amp; ScanGate.</td></tr>
           <tr><td><b>Metadata OCR, ISBN Lookup &amp; Searchable PDF</b></td><td><a href="#arch" onclick="document.querySelector('[data-tab=arch]').click()">#arch</a> · <a href="/handbook#ch9">Handbook Ch. 9</a></td><td>Title/Technical OCR, Open Library / Google Books lookup, <code>.pdf</code>, <code>hOCR</code>, <code>djvu.txt</code>.</td></tr>
           <tr><td><b>Offline Mode, Books Audit &amp; Remote Restart</b></td><td><a href="#brochure" onclick="document.querySelector('[data-tab=brochure]').click()">#brochure</a> · <a href="/handbook#ch10">Handbook Ch. 9–11</a></td><td>Books <b>Date created / Last modified</b> + filters, <code>scribe_books/</code> local staging, 30s Portal sync, and remote/local <b>Restart service</b>.</td></tr>
-          <tr><td><b>Page Sequence &amp; Missing-Page Guard</b></td><td><a href="/#/guide/usage">Scribe Guide</a> · <a href="/handbook#ch9">Handbook Ch. 9</a></td><td>Continuous margin OCR watching printed <code>p. N</code> numbers for skipped turns.</td></tr>
+          <tr><td><b>Page Sequence, Missed Pages &amp; Scan Pace</b></td><td><a href="/#/guide/usage">Scribe Guide</a> · <a href="/handbook#ch9">Handbook Ch. 9</a></td><td>Continuous margin OCR watching printed <code>p. N</code> numbers, <b>Missed Pages</b> filter pill, and active per-book scan duration/pace tracking.</td></tr>
           <tr><td><b>Product Overview &amp; Brochure</b></td><td><a href="#brochure" onclick="document.querySelector('[data-tab=brochure]').click()">#brochure</a></td><td>Executive summary, 4-stage workflow &amp; institutional value proposition.</td></tr>
+          <tr><td><b>SOK Mantapa Attendance &amp; Finish Sync</b></td><td><a href="/#/guide/usage">Scribe Guide</a> · <a href="/handbook#ch9">Handbook Ch. 9.4</a></td><td>Direct Mantapa email sign-in, IST attendance, finish-time scan sync (new works only), and earlier-books duplicate audit.</td></tr>
         </tbody>
       </table>
     </div>
