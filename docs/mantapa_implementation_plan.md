@@ -39,6 +39,9 @@ Because Mantapa settings (`sok_portal_*`) are stored per station **outside Porta
 
 ## 3. End-to-End Operational Lifecycle
 
+![SOK OpenScribe V-Cradle Digitization Station](../openscribe/static/assets/handbook/10-scribe-vcradle-setup.png)
+*Each physical SOK OpenScribe V-cradle station binds automatically to its corresponding scan station session in SOK Mantapa upon operator login.*
+
 ```mermaid
 flowchart LR
     S1["1. Operator Login\n(SOK Mantapa toggle)"] -->|"Marks IST attendance\n& binds scan station"| S2["2. Book Prep & Capture\n(Space / F13 pedal)"]
