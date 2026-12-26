@@ -47,17 +47,17 @@ flowchart LR
     S1["1. Operator Login\n(SOK Mantapa toggle)"] -->|"Marks IST attendance\n& binds scan station"| S2["2. Book Prep & Capture\n(Space / F13 pedal)"]
     S2 -->|"Zero network chatter\nwhile scribing"| S3["3. Finish Capture\n(Shift+Enter)"]
     S3 -->|"New work >= enabled_since\nPOST /api/scanned-books"| M1[("SOK Mantapa\nscanned_books")]
-    S3 --> S4["4. Review, Metadata (M)\n& Rename Identifier"]
-    S4 -->|"PUT same sok_book_id\n(no duplicate row)"| M1
-    S4 --> S5["5. Package & Send to Repub"]
-    S5 -->|"POST /pushed\n{target: repub, pushed: true}"| M1
+    S3 --> S4["4. Review, Metadata (M)\n& Target (Repub vs IA)"]
+    S4 -->|"PUT same sok_book_id\n(scan_stage + destination)"| M1
+    S4 --> S5["5. Package & Send to Repub or IA"]
+    S5 -->|"POST /pushed\n{target: repub|ia, pushed: true}"| M1
 ```
 
 ### Step-by-Step Behavior
 1. **Sign-In (`SOK Mantapa` or `auto`)**: Operator signs in with their `@servantsofknowledge` / Mantapa email & password. OpenScribe authenticates against `https://mantapa.servantsofknowledge.in`, marks IST attendance, matches the physical cradle to Mantapa's scan stations (`sok_portal_station_id` or `scanner` hostname), calls `/api/user-station/select`, and caches a PBKDF2 hash locally for mid-shift offline unlock resilience.
 2. **Continuous Capture (Silent Locally)**: While `state` is `identifier_assigned` or `scribing`, zero Mantapa API calls occur—so shutter speed is never affected and abandoned drafts never pollute Mantapa.
-3. **Finish Capture (Automatic Sync)**: Transitioning to `ready_for_packaging` triggers an immediate background sync via the daemon `mantapa-sync` worker, creating the Mantapa `scanned_books` entry (or updating `sok_book_id` if reopened and re-finished) with exact post–Color-Card `pages_scanned` and bibliographic metadata.
-4. **Post-Finish Review & Repub Push**: Metadata updates, identifier renames, and Repub submissions automatically `PUT` updates to the same `sok_book_id` and set `repub_pushed = true` via `/pushed`.
+3. **Finish Capture (Automatic Sync)**: Transitioning to `ready_for_packaging` (**2 Review**) triggers an immediate background sync via the daemon `mantapa-sync` worker, creating the Mantapa `scanned_books` entry (or updating `sok_book_id` if reopened and re-finished) with `scan_stage="review"`, exact post–Color-Card `pages_scanned`, and bibliographic metadata.
+4. **Post-Finish Review, Packaging & Destination Handoff**: Operators can switch destination (**Repub / Research Desk** vs **Internet Archive**) during **2 Review** or **3 Packaged**. Packaging (`packaging` → `packaging_completed`) syncs `scan_stage="packaged"`; pushing to Repub or staging for IA marks `{"target": "repub" | "ia", "pushed": true}` via `/pushed` (IA books skip Repub upload and stage cleanly in `scribe_books/`). Any Repub correction request syncs `scan_stage="under_correction"`.
 
 ---
 
