@@ -222,10 +222,12 @@ def create_desktop_shortcut(
 ) -> Path:
     """Create a one-click desktop launcher (.app on macOS or .desktop on Linux) for Station, Portal, or Tray."""
     plat = platform_name or sys.platform
-    project_root = Path(__file__).resolve().parent.parent
-    icon_src = Path(__file__).resolve().parent / "static" / "assets" / "sok-logo-512.png"
+    pkg_dir = Path(__file__).resolve().parent
+    project_root = pkg_dir.parent
+    work_root = project_root if (project_root / ".git").exists() else (home_dir / "OpenScribe")
+    icon_src = pkg_dir / "static" / "assets" / "sok-logo-512.png"
     py = shlex.quote(sys.executable)
-    wd = shlex.quote(str(project_root))
+    wd = shlex.quote(str(work_root))
     home_dir, pw_info = _resolve_target_user(user)
 
     app_name = name.strip() or ("SOK OpenScribe Tray" if tray else "SOK OpenScribe")
@@ -293,7 +295,7 @@ def create_desktop_shortcut(
         "Type=Application\n"
         f"Name={app_name}\n"
         f"Comment={app_name} for Servants of Knowledge\n"
-        f"Path={project_root}\n"
+        f"Path={work_root}\n"
         f"Exec={py} -m openscribe {subcmd}\n"
         f"Icon={icon_src}\n"
         "Terminal=false\n"
@@ -322,7 +324,9 @@ def _parse_flag(args: list[str], flag: str, default: str = "") -> tuple[str, lis
     return val, out
 
 
-def main(argv: list[str]) -> None:
+def main(argv: list[str] | None = None) -> None:
+    if argv is None:
+        argv = sys.argv[1:]
     if not argv:
         uvicorn, app, host, port, kwargs = _run_server_and_config()
         uvicorn.run(app, host=host, port=port, **kwargs)

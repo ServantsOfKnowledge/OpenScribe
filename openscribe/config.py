@@ -182,12 +182,13 @@ class Settings:
     data_dir: Path = Path("data")
     collection_sets_file: Path = DEFAULT_COLLECTION_SETS
     managed: bool = False               # True while a central portal sets the CENTRAL_KEYS
+    require_approved_auth: bool = False # True to block open first-run local admin setup (require Mantapa or Portal enroll)
     portal_sync_seconds: int = 30       # 0 turns the background sync off (tests)
     auto_update: bool = False           # automatically update when Portal advertises a newer release
 
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
                 "background_jp2", "background_process", "generate_pdf_ocr", "background_ocr", "ocr_language",
-                "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update",
+                "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update", "require_approved_auth",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",
                 "auto_crop_on_capture", "auto_deskew_on_capture", "auto_qa", "require_same_camera_config",
@@ -482,5 +483,7 @@ def load_settings(path: str | None = None, data_dir: str | Path | None = None) -
             s.sok_portal_enabled = True
     if os.environ.get("OPENSCRIBE_SOK_PORTAL_ENABLED") is not None:
         s.sok_portal_enabled = os.environ["OPENSCRIBE_SOK_PORTAL_ENABLED"].strip().lower() not in ("", "0", "false", "no", "off")
+    if os.environ.get("OPENSCRIBE_REQUIRE_APPROVED_AUTH") is not None:
+        s.require_approved_auth = os.environ["OPENSCRIBE_REQUIRE_APPROVED_AUTH"].strip().lower() not in ("", "0", "false", "no", "off")
     s.validate()
     return s

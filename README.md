@@ -7,7 +7,26 @@ Archival book capture station — developed by [Servants of Knowledge (servantso
 - **OpenScribe (this repo)** **must run on the station machine connected to the cameras** (installed natively or via Docker on Linux) because cameras attach via local USB (`gphoto2` / `v4l2` / `ptp`), images/JP2s are processed locally at high bandwidth, and offline scanning keeps working seamlessly when internet drops.
 - **OpenScribe-Portal** runs on your **main server** at a remote HTTPS domain (`./scripts/install-portal.sh --domain portal.servantsofknowledge.in`), tracks outdated stations, and pushes 1-click or automatic software updates.
 
-## Quick Deploy, Tray Launcher & Auto-Updater
+## Quick Deploy, Distributable Installers & Auto-Updater
+
+### Turnkey Quick Installer (Zero Git Clone — Linux, macOS, Windows)
+Approved remote digitization centers can install OpenScribe in one command (using DSLRs, USB webcams, HTTP IP cameras, or Smartphone LAN cameras):
+
+```bash
+# Linux / macOS (fetches package from your Portal using an issued one-time code, installs deps + service + tray):
+curl -fsSL "https://portal.servantsofknowledge.in/packages/install.sh?code=ABCD-EFGH-JKLM" | \
+  bash -s -- --portal https://portal.servantsofknowledge.in --code ABCD-EFGH-JKLM --station-name mycenter01.local --require-approved-auth
+
+# Debian / Ubuntu .deb workstation package:
+sudo apt update && sudo apt install -y ./openscribe_0.3.0_all.deb
+
+# Build all distribution artifacts (.whl, portable bundle .tar.gz, .deb, installers) and sync to Portal:
+./scripts/build-dist.sh --sync-portal ../OpenScribe-Portal/portal/static/packages
+```
+
+Guides: **[Remote Center Quick Start (For Anyone)](docs/remote_station_quick_start.md)** ([PDF](docs/SOK_OpenScribe_Remote_Quick_Start.pdf)) · **[Packaging & Access Control Reference](docs/packaging_and_distribution.md)** · Windows PowerShell installer: [scripts/install.ps1](scripts/install.ps1)
+
+### Git Station Deployment & Docker-to-Native Conversion
 
 ```bash
 # Linux workstation with USB DSLRs (auto-detects Ubuntu deps, adds local /etc/hosts entry, passes /dev/bus/usb):

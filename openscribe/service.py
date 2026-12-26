@@ -5371,7 +5371,13 @@ class Station:
 
     # ---- scan agents --------------------------------------------------------
     def setup_needed(self) -> bool:
-        """A new station: not connected to a portal and no agents yet."""
+        """A new standalone station: not connected to a portal, not locked to approved auth, and no agents yet."""
+        if getattr(self.s, "require_approved_auth", False):
+            return False
+        return not self.portal.enrolled and self.store.count_operators() == 0
+
+    def enroll_allowed(self) -> bool:
+        """Whether first-run Portal enrollment is open (also allowed when require_approved_auth blocks local setup)."""
         return not self.portal.enrolled and self.store.count_operators() == 0
 
     def _managed_agents(self) -> None:
@@ -5397,8 +5403,13 @@ class Station:
         self.portal.disconnect()
 
     def setup_admin(self, username: str, name: str, password: str) -> tuple[dict, str]:
-        """Create the first admin on a new station and sign them in. Refused once any agent exists
-        or once the station is connected to a portal."""
+        """Create the first admin on a new station and sign them in. Refused once any agent exists,
+        once the station is connected to a portal, or when require_approved_auth is enabled."""
+        if getattr(self.s, "require_approved_auth", False):
+            raise AuthError(
+                "This station requires an approved SOK Mantapa account or OpenScribe Portal enrollment code.",
+                403,
+            )
         if not self.setup_needed():
             raise AuthError("This station is already set up. Sign in instead.", 409)
         op = self._new_agent(username, name, "admin", password)

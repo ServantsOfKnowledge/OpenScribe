@@ -28,6 +28,9 @@ NO_START=0
 CONVERT_FROM_DOCKER=0
 INSTALL_SYSTEMD="auto" # auto | 1 | 0
 RUN_USER=""
+ENABLE_MANTAPA=0
+MANTAPA_URL=""
+REQUIRE_APPROVED_AUTH=0
 
 usage() {
   cat <<'EOF'
@@ -44,6 +47,9 @@ Options:
   --no-systemd                 Run native mode in the foreground instead of installing a systemd boot service
   --portal <url>               Central OpenScribe-Portal URL (optional auto-enroll on first run)
   --code <enroll-code>         One-time enrollment code from Portal (requires --portal)
+  --mantapa                    Enable SOK Mantapa staff sign-in & live scan-activity sync
+  --mantapa-url <url>          Override SOK Mantapa server URL (default: https://mantapa.servantsofknowledge.in)
+  --require-approved-auth      Disable open first-run local admin setup (require Mantapa or Portal enrollment)
   --port <port>                HTTP station UI port (default: 8001)
   --https-port <port>          LAN HTTPS port for mobile phone cameras (default: 8443)
   --data-dir <path>            Persistent station data folder (default: ./data)
@@ -69,6 +75,9 @@ while [[ $# -gt 0 ]]; do
     --no-systemd) INSTALL_SYSTEMD=0; shift ;;
     --portal) PORTAL_URL="${2:-}"; shift 2 ;;
     --code) ENROLL_CODE="${2:-}"; shift 2 ;;
+    --mantapa) ENABLE_MANTAPA=1; shift ;;
+    --mantapa-url) ENABLE_MANTAPA=1; MANTAPA_URL="${2:-}"; shift 2 ;;
+    --require-approved-auth) REQUIRE_APPROVED_AUTH=1; shift ;;
     --port) PORT="${2:-8001}"; shift 2 ;;
     --https-port) HTTPS_PORT="${2:-8443}"; shift 2 ;;
     --data-dir) DATA_DIR="${2:-./data}"; shift 2 ;;
@@ -388,6 +397,9 @@ OPENSCRIBE_BOOKS_DIR=${BOOKS_DIR}
 OPENSCRIBE_SCANNER=${STATION_NAME}
 OPENSCRIBE_BUILD_SHA=${BUILD_SHA}
 OPENSCRIBE_BUILD_DATE=${BUILD_DATE}
+OPENSCRIBE_SOK_PORTAL_ENABLED=${ENABLE_MANTAPA}
+OPENSCRIBE_SOK_PORTAL_URL=${MANTAPA_URL}
+OPENSCRIBE_REQUIRE_APPROVED_AUTH=${REQUIRE_APPROVED_AUTH}
 EOF
 
 if [[ "${MODE}" == "native" ]]; then
@@ -456,6 +468,9 @@ Environment=OPENSCRIBE_SCANNER=${STATION_NAME}
 Environment=OPENSCRIBE_HOST=0.0.0.0
 Environment=OPENSCRIBE_PORT=${PORT}
 Environment=OPENSCRIBE_HTTPS_PORT=${HTTPS_PORT}
+Environment=OPENSCRIBE_SOK_PORTAL_ENABLED=${ENABLE_MANTAPA}
+Environment=OPENSCRIBE_SOK_PORTAL_URL=${MANTAPA_URL}
+Environment=OPENSCRIBE_REQUIRE_APPROVED_AUTH=${REQUIRE_APPROVED_AUTH}
 ExecStart=${VENV_DIR}/bin/python -m openscribe
 Restart=always
 RestartSec=3
@@ -482,8 +497,16 @@ WantedBy=multi-user.target
       echo "Native service did not respond within 30s. Check: sudo journalctl -u openscribe -n 50" >&2
       exit 1
     fi
+    if [[ -n "${PORTAL_URL}" && -n "${ENROLL_CODE}" ]]; then
+      echo "Attempting first-run enrollment with Portal ${PORTAL_URL} ..."
+      curl -fsS -X POST "http://127.0.0.1:${PORT}/api/auth/enroll" \
+        -H "Content-Type: application/json" -H "X-OpenScribe: 1" \
+        -d "{\"url\":\"${PORTAL_URL}\",\"code\":\"${ENROLL_CODE}\"}" \
+        && echo "" && echo "Enrolled with portal successfully!" \
+        || echo "Note: Auto-enroll skipped (station may already be set up or code expired). Connect in Station -> Central portal." >&2
+    fi
     echo ""
-    echo "SOK OpenScribe Station converted to native mode cleanly!"
+    echo "SOK OpenScribe Station ready in native systemd mode!"
     echo "  Systemd service  : systemctl status openscribe"
     echo "  Logs             : journalctl -u openscribe -f"
     echo "  Local Station URL: http://${STATION_NAME}:${PORT} (or http://127.0.0.1:${PORT})"
@@ -495,6 +518,9 @@ WantedBy=multi-user.target
   exec env OPENSCRIBE_DATA="${DATA_ABS}" OPENSCRIBE_LOCAL_BOOKS="${BOOKS_ABS}" \
     OPENSCRIBE_SCANNER="${STATION_NAME}" \
     OPENSCRIBE_HOST=0.0.0.0 OPENSCRIBE_PORT="${PORT}" OPENSCRIBE_HTTPS_PORT="${HTTPS_PORT}" \
+    OPENSCRIBE_SOK_PORTAL_ENABLED="${ENABLE_MANTAPA}" \
+    OPENSCRIBE_SOK_PORTAL_URL="${MANTAPA_URL}" \
+    OPENSCRIBE_REQUIRE_APPROVED_AUTH="${REQUIRE_APPROVED_AUTH}" \
     "${VENV_DIR}/bin/python" -m openscribe
 fi
 

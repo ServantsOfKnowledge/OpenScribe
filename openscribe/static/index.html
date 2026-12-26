@@ -6858,27 +6858,28 @@ function signedIn(agent) {
     showSignIn('Signed out. The next agent can sign in.', false, null, sokCfg);
   };
 }
-function showFirstRun(station) {
+function showFirstRun(station, opts = {}) {
   me = null; item = null; clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
+  const approvedOnly = Boolean(opts && opts.requireApprovedAuth);
   $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
   if ($('#reconnectUsbBtn')) $('#reconnectUsbBtn').hidden = true;
   if ($('#pkgJobsBtn')) $('#pkgJobsBtn').hidden = true;
   if ($('#rigCalibBtn')) $('#rigCalibBtn').hidden = true;
   if ($('#helpBtn')) $('#helpBtn').hidden = true;
   renderEdgeNotices();
-  $('#view').innerHTML = `<div class="signin" style="max-width:860px"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>Set up this station</h1><p>${esc(station ? station.scanner : '')}</p></div></div></div>
-    <div class="choices">
+  $('#view').innerHTML = `<div class="signin" style="max-width:${approvedOnly ? '460px' : '860px'}"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>Set up this station</h1><p>${esc(station ? station.scanner : '')}</p></div></div></div>
+    <div class="choices" ${approvedOnly ? 'style="grid-template-columns:1fr;max-width:460px"' : ''}>
       <form id="enroll" class="panel"><h2>Connect to a central portal</h2>
-        <p class="small" style="margin:0">For stations run by a scanning center. Agents, collection sets and station settings come from the portal; scanning goes on if the network drops.</p>
+        <p class="small" style="margin:0">${approvedOnly ? 'This build requires Portal enrollment (or SOK Mantapa sign-in) for approved remote digitization centers.' : 'For stations run by a scanning center. Agents, collection sets and station settings come from the portal; scanning goes on if the network drops.'}</p>
         <label class="f">Portal address<input name="url" required placeholder="https://portal.servantsofknowledge.in" autocomplete="url"></label>
         <label class="f">Enrollment code<input name="code" required placeholder="ABCD-EFGH-JKLM" autocomplete="off"><span class="hint">An admin gets it in the portal under Stations.</span></label>
         <button class="primary" type="submit">Connect</button><div id="enrollmsg" class="msg" role="status"></div></form>
-      <form id="setupform" class="panel"><h2>Run on its own</h2>
+      ${approvedOnly ? '' : `<form id="setupform" class="panel"><h2>Run on its own</h2>
         <p class="small" style="margin:0">For a single station. Create its first admin here; that admin adds the scan agents. You can connect to a portal later.</p>
         <label class="f">Your name<input name="name" required autocomplete="name"></label>
         <label class="f">Username<input name="username" required autocomplete="username"></label>
         <label class="f">Password<input name="password" type="password" required minlength="8" autocomplete="new-password"><span class="hint">At least 8 characters</span></label>
-        <button type="submit">Create admin and sign in</button><div id="setupmsg" class="msg" role="status"></div></form></div>`;
+        <button type="submit">Create admin and sign in</button><div id="setupmsg" class="msg" role="status"></div></form>`}</div>`;
   $('#enroll').onsubmit = async e => {
     e.preventDefault();
     $('#enrollmsg').textContent = 'Connecting…'; $('#enrollmsg').className = 'msg';
@@ -6887,14 +6888,14 @@ function showFirstRun(station) {
       showSignIn(`Connected to ${p.url} as ${p.station}. Sign in with your portal account.`, false, {scanner: p.station});
     } catch (err) { $('#enrollmsg').textContent = err.message; $('#enrollmsg').className = 'msg err'; }
   };
-  $('#setupform').onsubmit = async e => {
+  if ($('#setupform')) $('#setupform').onsubmit = async e => {
     e.preventDefault();
     try { const res = await api('POST', '/api/auth/setup', Object.fromEntries(new FormData(e.target))); await enter(res.agent); }
     catch (err) { $('#setupmsg').textContent = err.message; $('#setupmsg').className = 'msg err'; }
   };
 }
-function showSignIn(note = '', setup = false, station = null, sokPortal = null) {
-  if (setup) return showFirstRun(station);
+function showSignIn(note = '', setup = false, station = null, sokPortal = null, extraOpts = {}) {
+  if (setup) return showFirstRun(station, extraOpts);
   me = null; item = null; clearInterval(jp2Timer); clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
   $('#mainnav').hidden = true; $('#agent').hidden = true; $('#cams').innerHTML = ''; $('#portalind').hidden = true;
   if ($('#reconnectUsbBtn')) $('#reconnectUsbBtn').hidden = true;
@@ -6949,6 +6950,9 @@ async function enter(agent) {
   const status = await api('GET', '/api/auth/status');
   releaseMeta = status.station || null; renderReleasePill();
   if (status.setup_needed) return showSignIn('', true, status.station, status.sok_portal);
+  if (status.require_approved_auth && status.enroll_needed && !(status.sok_portal && status.sok_portal.enabled)) {
+    return showSignIn('', true, status.station, status.sok_portal, {requireApprovedAuth: true});
+  }
   if (!status.agent) return showSignIn(status.portal.enrolled ? (status.portal.online ? 'Sign in with your portal account.' : 'Sign in with your portal account. The portal cannot be reached right now; agents who were synced before can still sign in.') : '', false, status.station, status.sok_portal);
   await enter(status.agent);
 })();

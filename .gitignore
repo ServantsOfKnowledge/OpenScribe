@@ -3,6 +3,10 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+*.egg-info/
+.venv/
+build/
+dist/
 .pytest_cache/
 .coverage
 htmlcov/

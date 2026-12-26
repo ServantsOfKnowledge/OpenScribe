@@ -212,7 +212,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def auth_status(request: Request):
         op = station.session_agent(request.cookies.get(auth.COOKIE))
         p = station.portal.status()
-        return {"setup_needed": station.setup_needed(), "agent": auth.public(op),
+        return {"setup_needed": station.setup_needed(),
+                "enroll_needed": station.enroll_allowed(),
+                "require_approved_auth": bool(getattr(station.s, "require_approved_auth", False)),
+                "agent": auth.public(op),
                 "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center, "software": f"openscribe-{APP_VERSION}", "release": RELEASE_LABEL, "codename": RELEASE_CODENAME, "update": updater.public_update_summary(station.root)},
                 "portal": {"enrolled": p["enrolled"], "url": p["url"], "online": p["online"]},
                 "sok_portal": station.mantapa.public_config()}
@@ -220,7 +223,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/auth/enroll")
     def auth_enroll(body: Enrollment):
         """First run: connect a new station to a portal. Refused once the station has agents or a portal."""
-        if not station.setup_needed():
+        if not station.enroll_allowed():
             raise AuthError("This station is already set up. Sign in as a station admin to change its portal.", 409)
         return station.portal_enroll(body.url, body.code)
 

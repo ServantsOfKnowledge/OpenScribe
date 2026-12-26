@@ -231,3 +231,16 @@ def test_operator_scribe_check_allows_agents_without_admin_secrets(client):
     assert "camera_parity" in body and "tools" in body and "pipeline" in body
     assert "logs" not in body and "repub_url" not in body
 
+
+def test_require_approved_auth_blocks_open_local_setup(tmp_path):
+    """Approved remote builds disable open first-run local admin setup while preserving enrollment."""
+    c = fresh(tmp_path, require_approved_auth=True)
+    st = c.get("/api/auth/status").json()
+    assert st["setup_needed"] is False
+    assert st["enroll_needed"] is True
+    assert st["require_approved_auth"] is True
+    r = c.post("/api/auth/setup", json=ADMIN)
+    assert r.status_code == 403
+    assert c.app.state.station.store.count_operators() == 0
+    assert c.app.state.station.enroll_allowed() is True
+
