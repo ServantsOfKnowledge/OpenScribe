@@ -13,8 +13,20 @@ OpenScribe uses standard Python packaging ([pyproject.toml](../pyproject.toml)) 
 | `openscribe-0.3.0-py3-none-any.whl` | `pip wheel --no-deps` | Cross-platform install via `pip` / `install.sh` / `install.ps1` | `openscribe/` Python modules, `collection_sets.json`, `static/` HTML/JS/assets, console entry point `openscribe = openscribe.__main__:main` |
 | `openscribe-0.3.0-bundle.tar.gz` | `build-dist.sh` | Offline / air-gapped remote installations | `pyproject.toml`, `requirements.txt`, `openscribe/`, `scripts/install.sh`, `scripts/install.ps1` |
 | `openscribe_0.3.0_all.deb` | `dpkg-deb` | Turnkey Ubuntu / Debian stations (`apt install ./openscribe_0.3.0_all.deb`) | Wheel + venv bootstrap in `/opt/openscribe`, Debian `Depends:` (`gphoto2`, `tesseract-ocr`, `libopenjp2-tools`, `v4l-utils`, `openssl`), USB `udev` power-on rules, `openscribe.service` unit, `/usr/local/bin/openscribe-station` wrapper |
+| `SOK-OpenScribe-0.3.0-macOS-<arch>.dmg` | `build-desktop.sh` (`PyInstaller` + `hdiutil`) | Double-click macOS desktop app | Signed/ad-hoc `SOK OpenScribe.app` (bundled FastAPI, Uvicorn, OpenCV, PyMuPDF, static UI) writing data to `~/Library/Application Support/SOK OpenScribe/data` |
+| `SOK-OpenScribe-0.3.0-Windows-x64.exe` | `build-desktop.ps1` (`PyInstaller`) | Double-click Windows desktop app | Standalone `.exe` launching OpenScribe server (`:8001` & `:8443`), Mobile Phone LAN Camera + Webcams, writing data to `%LOCALAPPDATA%\SOK OpenScribe\data` |
 | `install.sh` & `install.ps1` | Authored scripts | Zero-clone 1-command bootstrapper on any Linux, macOS, or Windows box | Fetches `.whl`/bundle, installs OS packages (`apt` / `brew` / `winget`), sets up `.venv`, service (`systemd` / `LaunchAgent` / Windows Shortcut), desktop tray, and auto-enrolls with Portal |
 | `SHA256SUMS.txt` | `shasum -a 256` | Package integrity verification | Checksums for all release artifacts |
+
+### Automated GitHub Actions Release Pipeline & Live Portal Sync
+
+1. Pushing any tag `v*` (or triggering `.github/workflows/release.yml` manually via **Run workflow**) runs `pytest -q` and builds **Ubuntu (`.deb`, `.whl`, `.tar.gz`), macOS (`.dmg`), Windows (`.exe`)**, plus `SHA256SUMS.txt` in one GitHub Release.
+2. On your Portal host, sync all published release assets straight into live `<portal-data>/packages/` (without rebuilding Docker):
+   ```bash
+   ./scripts/sync-release-packages.sh --release v0.3.0
+   # or from a local build checkout:
+   ./scripts/sync-release-packages.sh --from-dist ../OpenScribe/dist
+   ```
 
 ### Building & Syncing Packages into OpenScribe-Portal
 

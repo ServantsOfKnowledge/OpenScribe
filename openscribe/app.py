@@ -29,11 +29,11 @@ from . import auth, processor, updater
 from .auth import AuthError
 from .cameras import CameraError
 from .config import (APP_VERSION, CAMERA_BACKENDS, CENTRAL_KEYS, DESTINATIONS, LICENSE_PRESETS, PAGE_PROGRESSIONS, PAGE_TYPES, RELEASE_CODENAME, RELEASE_LABEL,
-                     RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, CameraConfig, Settings, load_settings)
+                     RIGHTS_STATUSES, ROLES, ROTATIONS, SCAN_MODES, CameraConfig, Settings, load_settings, resource_root)
 from .portal_link import PortalError
 from .service import Station, WorkflowError
 
-STATIC = Path(__file__).with_name("static")
+STATIC = resource_root() / "static"
 
 
 class NewItem(BaseModel):

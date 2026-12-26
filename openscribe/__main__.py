@@ -327,6 +327,8 @@ def _parse_flag(args: list[str], flag: str, default: str = "") -> tuple[str, lis
 def main(argv: list[str] | None = None) -> None:
     if argv is None:
         argv = sys.argv[1:]
+    if getattr(sys, "frozen", False) and not argv:
+        argv = ["app"]
     if not argv:
         uvicorn, app, host, port, kwargs = _run_server_and_config()
         uvicorn.run(app, host=host, port=port, **kwargs)
@@ -336,6 +338,17 @@ def main(argv: list[str] | None = None) -> None:
         title, rest = _parse_flag(rest, "--title", "SOK OpenScribe")
         if rest:
             sys.exit(__doc__)
+        if getattr(sys, "frozen", False) and not url:
+            os.environ.setdefault("OPENSCRIBE_HOST", "0.0.0.0")
+            os.environ.setdefault("OPENSCRIBE_PORT", "8001")
+            os.environ.setdefault("OPENSCRIBE_HTTPS_PORT", "8443")
+            chk_port = int(os.environ.get("OPENSCRIBE_PORT", "8001"))
+            try:
+                with socket.create_connection(("127.0.0.1", chk_port), timeout=0.35):
+                    launch_client_window(f"http://127.0.0.1:{chk_port}/", title)
+                    return
+            except OSError:
+                pass
         launch_app_mode(url=url, title=title)
         return
     if argv[0] == "tray":

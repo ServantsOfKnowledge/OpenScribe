@@ -18,8 +18,29 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+
+
+def resource_root() -> Path:
+    """Resolve packaged data directory (supports normal checkouts, wheels, and PyInstaller bundles)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        cand = Path(meipass) / "openscribe"
+        if cand.exists():
+            return cand
+    return Path(__file__).resolve().parent
+
+
+def default_user_data_dir() -> Path:
+    """Return a writable OS-standard data directory when running as a frozen desktop bundle."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "SOK OpenScribe" / "data"
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return base / "SOK OpenScribe" / "data"
+    return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "openscribe" / "data"
 
 # Provisional list: the full list still has to come from Scribe3's page type menu.
 PAGE_TYPES = ["Normal", "Cover", "Title", "Technical", "Index", "Color Card", "Foldout", "Map", "Insert"]
@@ -58,7 +79,7 @@ def clean_mantapa_url(url: str) -> str:
     return clean
 RELEASE_CODENAME = "Nalanda"
 RELEASE_LABEL = f"v{APP_VERSION} · {RELEASE_CODENAME}"
-DEFAULT_COLLECTION_SETS = Path(__file__).with_name("collection_sets.json")
+DEFAULT_COLLECTION_SETS = resource_root() / "collection_sets.json"
 STATION_FILE = "station.json"
 # Set in the central portal when the station is connected to one; cameras stay local.
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
@@ -464,6 +485,8 @@ def load_settings(path: str | None = None, data_dir: str | Path | None = None) -
         _apply_file(s, json.loads(Path(path).read_text()), path)
     if data_dir or os.environ.get("OPENSCRIBE_DATA"):
         s.data_dir = Path(data_dir or os.environ["OPENSCRIBE_DATA"])
+    elif getattr(sys, "frozen", False):
+        s.data_dir = default_user_data_dir()
     local_sets = s.data_dir / "collection_sets.json"
     if local_sets.exists():
         s.collection_sets_file = local_sets

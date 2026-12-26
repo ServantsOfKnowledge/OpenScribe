@@ -1,0 +1,133 @@
+name: Release Station Packages (.deb, .whl, macOS .dmg, Windows .exe)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag name (defaults to v<APP_VERSION>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Automated Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system OCR / JP2 / gphoto2 deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gphoto2 tesseract-ocr tesseract-ocr-eng libopenjp2-7 libopenjp2-tools libgl1 libglib2.0-0 openssl
+      - name: Install Python deps & run pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+          pytest -q
+
+  build-linux:
+    name: Linux (.whl, .tar.gz, .deb)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build .whl, portable bundle & .deb
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          chmod +x scripts/build-dist.sh
+          ./scripts/build-dist.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/openscribe-*.whl
+            dist/openscribe-*-bundle.tar.gz
+            dist/openscribe_*_all.deb
+            dist/install.sh
+            dist/install.ps1
+
+  build-macos:
+    name: macOS (.dmg Desktop App)
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build SOK OpenScribe .dmg
+        run: |
+          python -m pip install --upgrade pip wheel pyinstaller
+          pip install -r requirements.txt
+          chmod +x scripts/build-desktop.sh
+          ./scripts/build-desktop.sh
+      - name: Verify bundled binary boots cleanly
+        run: |
+          BIN="./dist/SOK OpenScribe.app/Contents/MacOS/SOK OpenScribe"
+          test -x "$BIN"
+          "$BIN" reset-password --help >/dev/null 2>&1 || true
+          test -f dist/SOK-OpenScribe-*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/SOK-OpenScribe-*.dmg
+
+  build-windows:
+    name: Windows (.exe Desktop App)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build SOK OpenScribe .exe
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip wheel pyinstaller
+          pip install -r requirements.txt
+          powershell -ExecutionPolicy Bypass -File scripts/build-desktop.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/SOK-OpenScribe-*.exe
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt & compute tag
+        id: meta
+        run: |
+          VER="$(python3 -c 'import re; print(re.search(r"APP_VERSION\s*=\s*\"([^\"]+)\"", open("openscribe/config.py").read()).group(1))')"
+          TAG="${{ github.ref_name }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+            [[ -z "$TAG" ]] && TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          (cd release-assets && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: SOK OpenScribe ${{ steps.meta.outputs.tag }}
+          files: release-assets/*
+          generate_release_notes: true

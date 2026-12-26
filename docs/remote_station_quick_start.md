@@ -41,9 +41,10 @@ Both methods automatically install `gphoto2`, `tesseract-ocr`, OpenJPEG (`JP2`),
 
 ---
 
-### Option B — macOS *(Laptops, USB Webcams, Phone Cameras, or Homebrew DSLRs)*
+### Option B — macOS *(Double-Click `.dmg` App OR 1-Command Terminal)*
 
-Paste the Portal install command in **Terminal** (requires Python 3.11+ or Homebrew):
+- **Easiest (Webcams & Mobile Phone Cameras):** Download **`SOK-OpenScribe-0.3.0-macOS-arm64.dmg`** (or `-x64.dmg` for Intel) from Portal **Guides**, drag **SOK OpenScribe.app** to Applications, and double-click it.
+- **Full DSLR + LaunchAgent Background Service (Terminal):** Paste the Portal install command (requires Python 3.11+ or Homebrew):
 
 ```bash
 curl -fsSL "https://PORTAL_HOST/packages/install.sh?code=YOUR-CODE" | \
@@ -56,9 +57,10 @@ curl -fsSL "https://PORTAL_HOST/packages/install.sh?code=YOUR-CODE" | \
 
 ---
 
-### Option C — Windows 10 / 11 *(PowerShell — Ideal for Webcams & Mobile Phone Cameras)*
+### Option C — Windows 10 / 11 *(Double-Click `.exe` OR PowerShell)*
 
-Open **PowerShell** and run the command copied from your Portal Admin:
+- **Easiest (Webcams & Mobile Phone Cameras):** Download **`SOK-OpenScribe-0.3.0-Windows-x64.exe`** from Portal **Guides** and run it directly — no Python setup needed.
+- **Automated Center Setup (PowerShell):** Open PowerShell and run the command copied from your Portal Admin:
 
 ```powershell
 irm "https://PORTAL_HOST/packages/install.ps1?code=YOUR-CODE" -OutFile install.ps1

@@ -20,8 +20,9 @@ curl -fsSL "https://portal.servantsofknowledge.in/packages/install.sh?code=ABCD-
 # Debian / Ubuntu .deb workstation package:
 sudo apt update && sudo apt install -y ./openscribe_0.3.0_all.deb
 
-# Build all distribution artifacts (.whl, portable bundle .tar.gz, .deb, installers) and sync to Portal:
+# Build Ubuntu .deb + .whl + bundle, OR build standalone desktop .dmg / .exe:
 ./scripts/build-dist.sh --sync-portal ../OpenScribe-Portal/portal/static/packages
+./scripts/build-desktop.sh   # macOS .app + .dmg (CI workflow .github/workflows/release.yml builds Linux/macOS/Windows)
 ```
 
 Guides: **[Remote Center Quick Start (For Anyone)](docs/remote_station_quick_start.md)** ([PDF](docs/SOK_OpenScribe_Remote_Quick_Start.pdf)) · **[Packaging & Access Control Reference](docs/packaging_and_distribution.md)** · Windows PowerShell installer: [scripts/install.ps1](scripts/install.ps1)
