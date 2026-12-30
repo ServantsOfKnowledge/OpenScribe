@@ -209,7 +209,7 @@ def current_build_info(
             pass
 
     return {
-        "version": tag or code_ver or fallback_version,
+        "version": code_ver or tag or fallback_version,
         "commit": commit,
         "full_commit": full_commit or commit,
         "branch": branch,
@@ -245,17 +245,44 @@ def load_update_state(data_dir: Path) -> dict:
         except Exception:
             pass
     base["pending_request"] = req_p.exists() or restart_req_p.exists()
+    repo_dir = Path(__file__).resolve().parent.parent
+    try:
+        cur_info = current_build_info(repo_dir, data_dir)
+    except Exception:
+        cur_info = {}
+    cur_commit = str(cur_info.get("commit") or "").strip()
     if (
         base.get("state") in ("updated_restart_required", "restarting")
         and base.get("process_boot_id")
         and base.get("process_boot_id") != _PROCESS_BOOT_ID
         and not base["pending_request"]
     ):
-        commit = str(base.get("latest_commit") or "").strip()
+        commit = cur_commit or str(base.get("latest_commit") or "").strip()
         base["state"] = "up_to_date"
         base["update_available"] = False
         base["process_boot_id"] = _PROCESS_BOOT_ID
+        base["latest_version"] = str(cur_info.get("version") or base.get("latest_version") or "")
+        base["latest_commit"] = commit
         base["message"] = f"Service restarted cleanly{f' at {commit}' if commit else ''}."
+        try:
+            save_update_state(data_dir, base)
+        except Exception:
+            pass
+    elif (
+        cur_commit
+        and base.get("state") in ("up_to_date", "idle")
+        and not base.get("update_available")
+        and not base["pending_request"]
+        and base.get("latest_commit")
+        and not _commits_match(cur_commit, str(base.get("latest_commit") or ""))
+        and base.get("process_boot_id") != _PROCESS_BOOT_ID
+    ):
+        base["state"] = "up_to_date"
+        base["latest_version"] = str(cur_info.get("version") or "")
+        base["latest_commit"] = cur_commit
+        base["latest_full_commit"] = str(cur_info.get("full_commit") or cur_commit)
+        base["process_boot_id"] = _PROCESS_BOOT_ID
+        base["message"] = f"Up to date: {base['latest_version']} ({cur_commit})"
         try:
             save_update_state(data_dir, base)
         except Exception:
@@ -390,7 +417,7 @@ def check_remote_release(
             pass
 
     cur_full = current.get("full_commit") or current.get("commit") or ""
-    up_ver = latest_tag or remote_code_ver or latest_short or current.get("version", "")
+    up_ver = remote_code_ver or latest_tag or latest_short or current.get("version", "")
     if latest_full:
         avail = bool(cur_full and not _commits_match(cur_full, latest_full))
         state_name = "update_available" if avail else "up_to_date"
@@ -454,6 +481,39 @@ def apply_update(
 
     # Inside Docker without .git: write host-watched update-request.json cleanly
     if not (repo_dir / ".git").exists():
+        if _deploy_mode(repo_dir) == "package":
+            pkg_dir = Path(__file__).resolve().parent
+            if os.access(pkg_dir, os.W_OK) and target_commit:
+                url = f"https://github.com/{DEFAULT_GITHUB_REPO}/archive/{target_commit}.tar.gz"
+                pip_res = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--upgrade", "--no-deps", url],
+                    capture_output=True, text=True, timeout=180,
+                )
+                if pip_res.returncode == 0:
+                    st = {
+                        **load_update_state(data_dir),
+                        "state": "updated_restart_required",
+                        "latest_commit": target_commit[:7],
+                        "latest_full_commit": target_commit,
+                        "last_checked": now,
+                        "last_updated": now,
+                        "update_available": False,
+                        "process_boot_id": _PROCESS_BOOT_ID,
+                        "message": f"Updated package to {target_commit[:7]}. Restart station to load new code.",
+                    }
+                    save_update_state(data_dir, st)
+                    if restart:
+                        schedule_service_restart(
+                            data_dir, repo_dir=repo_dir, env_prefix=env_prefix,
+                            requested_by=requested_by, trigger=trigger, delay_s=1.0,
+                        )
+                        st = load_update_state(data_dir)
+                    return {"ok": True, "changed": True, "previous_commit": cur.get("commit", ""), "build": cur, "update_state": st}
+            msg = "Standalone package install cannot pull git; upgrade via pip/installer or Portal /packages/."
+            st = {**load_update_state(data_dir), "state": "error", "message": msg}
+            save_update_state(data_dir, st)
+            return {"ok": False, "changed": False, "error": msg, "build": cur, "update_state": st}
+
         req_file = data_dir / "update-request.json"
         req_payload = {
             "requested_at": now,
@@ -584,6 +644,30 @@ def schedule_service_restart(
             return
         if disabled:
             return
+        in_docker = Path("/.dockerenv").exists()
+        under_systemd = bool(os.environ.get("INVOCATION_ID") or os.environ.get("NOTIFY_SOCKET"))
+        if not in_docker and not under_systemd and sys.argv:
+            relaunch = (
+                "import os, subprocess, sys, time; "
+                "pid = int(sys.argv[1]); cmd = sys.argv[2:]; "
+                "deadline = time.time() + 12.0;\n"
+                "while time.time() < deadline:\n"
+                "    try:\n"
+                "        os.kill(pid, 0)\n"
+                "    except ProcessLookupError:\n"
+                "        break\n"
+                "    except Exception:\n"
+                "        break\n"
+                "    time.sleep(0.2)\n"
+                "subprocess.Popen(cmd, start_new_session=True)"
+            )
+            try:
+                subprocess.Popen(
+                    [sys.executable, "-c", relaunch, str(os.getpid()), sys.executable, *sys.argv],
+                    close_fds=True,
+                )
+            except Exception:
+                pass
         try:
             os.kill(os.getpid(), signal.SIGTERM)
         except Exception:

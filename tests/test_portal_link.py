@@ -441,6 +441,26 @@ def test_portal_remote_service_restart_and_boot_reconciliation(portal, tmp_path,
     assert local_r.status_code == 200 and local_r.json()["ok"] is True
     assert updater.load_update_state(st.root)["state"] == "restarting"
 
+    # Stale up_to_date state from an older commit reconciles onto current running commit on new boot
+    updater.save_update_state(st.root, {
+        "state": "up_to_date",
+        "latest_version": "0123456",
+        "latest_commit": "0123456",
+        "update_available": False,
+        "process_boot_id": "olderboot99",
+    })
+    st_reconciled = updater.load_update_state(st.root)
+    assert st_reconciled["latest_commit"] != "0123456"
+    assert "Takshashila" in st_reconciled["latest_version"]
+
+    # Package deploy mode without writable pip source fails cleanly instead of queuing Docker rebuild
+    pkg_dir = tmp_path / "pkg_install_no_git"
+    pkg_dir.mkdir()
+    monkeypatch.setattr(updater, "_deploy_mode", lambda _rd: "package")
+    pkg_res = updater.apply_update(pkg_dir, st.root)
+    assert pkg_res["ok"] is False
+    assert "Docker" not in pkg_res["error"]
+
 
 def test_station_identifier_rename_and_delete_propagate_to_portal(portal, tmp_path):
     import threading

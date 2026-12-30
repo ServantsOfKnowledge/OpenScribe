@@ -30,6 +30,10 @@ openscribe = "openscribe.__main__:main"
 [tool.setuptools.packages.find]
 include = ["openscribe*"]
 
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
 [tool.setuptools.package-data]
 openscribe = [
     "collection_sets.json",
