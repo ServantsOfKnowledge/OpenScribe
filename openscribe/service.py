@@ -42,6 +42,7 @@ from .metadata_extract import build_metadata_suggestion, suggestion_signature
 from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
 from .pagination import analyze_page_sequence, extract_printed_page_number
 from .portal_link import PortalError, PortalLink
+from .archive_sync import ArchiveSyncError, ArchiveSyncWorker, sha256_file
 from .mantapa_link import MantapaError, MantapaLink
 from .repub import RepubApiClient, RepubClient, RepubError, build_repub_client
 from .identifier_gen import IDENTIFIER_ERR, IDENTIFIER_MAX, IDENTIFIER_RE, clean_prefix, compose_identifier, random_uid, transliterate_text
@@ -101,6 +102,7 @@ class Station:
         self.last_camera_configs: dict | None = None
         self.migrate_uuid_storage(dry_run=False)
         self.portal = PortalLink(self, http=portal_http)
+        self.archive_sync = ArchiveSyncWorker(self, http=portal_http)
         self.mantapa = MantapaLink(self, http=mantapa_http)
 
     def _load_camera_token(self) -> str:
@@ -115,6 +117,8 @@ class Station:
 
     def close(self) -> None:
         self.portal.stop()
+        if hasattr(self, "archive_sync"):
+            self.archive_sync.stop()
         self.mantapa.stop()
         try:
             self.rig.close()
@@ -2088,6 +2092,15 @@ class Station:
         item["technical_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Technical"]
         item["index_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Index"]
         item["effective_rights"] = self.effective_rights(item)
+        item["archive"] = {
+            "sync_state": item.get("archive_sync_state") or "",
+            "verified_at": item.get("archive_verified_at"),
+            "backups_count": int(item.get("archive_backups_count") or 0),
+            "last_error": item.get("archive_last_error") or "",
+            "raw_pruned_at": item.get("raw_pruned_at"),
+            "local_pruned_at": item.get("local_pruned_at"),
+            "files": self._decode_json_field(item.get("archive_files_json"), {}),
+        }
         self._attach_online_state(item)
         return item
 
@@ -4446,6 +4459,14 @@ class Station:
         self.store.set_state(item["id"], "ready_for_packaging")
         self._event(item, "ready_for_packaging", actor)
         self._notify_mantapa(item["id"], immediate=True)
+        if self.s.auto_package_on_finish:
+            try:
+                pkg_res = self.package_async(item["id"], send_to_repub=False, actor=actor)
+                report["auto_packaged"] = True
+                report["package_job"] = pkg_res.get("package_job")
+            except Exception as exc:
+                report["auto_packaged"] = False
+                report["auto_package_error"] = str(exc)
         return report
 
     def reopen(self, identifier: str, actor: dict | None = None) -> dict:
@@ -4525,6 +4546,9 @@ class Station:
         self._event(item, "packaging_completed", actor)
         self.store.set_state(item["id"], "packaging_completed")
         self._notify_mantapa(item["id"], immediate=True)
+        if self.s.archive_sync_enabled and self.portal.enrolled:
+            self.store.set_archive_sync(item["id"], archive_sync_state="pending", archive_last_error="")
+            self.archive_sync.wake()
         return summary
 
     def package_async(self, identifier: str, *, send_to_repub: bool = False, destination: str | None = None, actor: dict | None = None) -> dict:
@@ -4590,6 +4614,9 @@ class Station:
                     )
                 self._event(cur, "packaging_completed", actor)
                 self.store.set_state(uid, "packaging_completed")
+                if self.s.archive_sync_enabled and self.portal.enrolled:
+                    self.store.set_archive_sync(uid, archive_sync_state="pending", archive_last_error="")
+                    self.archive_sync.wake()
                 upload_res = None
                 if send_to_repub:
                     with self._jobs_lock:
@@ -5012,6 +5039,7 @@ class Station:
             return active_dir / fname
 
         zip_path = _find_out(f"{identifier}_preimage.zip")
+        orig_raw_zip_path = _find_out(f"{identifier}_orig_raw.zip")
         meta_path = _find_out(f"{identifier}_meta.xml")
         chk_path = _find_out(f"{identifier}_checksums.json")
         pdf_path = _find_out(f"{identifier}.pdf")
@@ -5081,6 +5109,16 @@ class Station:
             "raw_dir": str(raw_dir) if raw_files else "",
             "raw_count": len(raw_files),
             "raw_bytes": raw_bytes,
+            "orig_raw_zip": (
+                {
+                    "kind": "orig_raw_zip",
+                    "name": orig_raw_zip_path.name,
+                    "size": orig_raw_zip_path.stat().st_size,
+                    "path": str(orig_raw_zip_path),
+                }
+                if orig_raw_zip_path.is_file()
+                else None
+            ),
             "zip_members": zip_members,
             "meta_xml": meta_xml,
             "meta_is_preview": meta_is_preview,
@@ -5088,11 +5126,211 @@ class Station:
             "scandata_is_preview": scandata_is_preview,
             "checksums": checksums_obj,
             "djvu_txt_preview": djvu_txt_preview,
+            "archive": {
+                "sync_state": item.get("archive_sync_state") or "",
+                "verified_at": item.get("archive_verified_at"),
+                "backups_count": int(item.get("archive_backups_count") or 0),
+                "last_error": item.get("archive_last_error") or "",
+                "raw_pruned_at": item.get("raw_pruned_at"),
+                "local_pruned_at": item.get("local_pruned_at"),
+            },
         }
+
+    def sync_archive(self, identifier: str, actor: dict | None = None) -> dict:
+        item = self._item(identifier)
+        res = self.archive_sync.sync_item(item["id"])
+        self._event(item, f"archive_synced ({res.get('files', 0)} files)", actor)
+        return res
+
+    def verify_archive(self, identifier: str) -> dict:
+        item = self._item(identifier)
+        uid = item["id"]
+        deliverables = self.archive_sync.collect_deliverables(item, refresh_history=False)
+        expected = {
+            f["filename"]: f["sha256"]
+            for f in deliverables
+            if not f["filename"].endswith("_status_history.log")
+        }
+        res = self.archive_sync.verify_remote(item, expected_files=expected, verify_hashes=True)
+        summary = res.get("book_archive") or {}
+        tiers_ok = sum(1 for k in ("primary_ok", "secondary_ok", "tertiary_ok") if summary.get(k))
+        state = "verified" if res.get("safe_to_delete") else (item.get("archive_sync_state") or "synced_unverified")
+        self.store.set_archive_sync(
+            uid,
+            archive_sync_state=state,
+            archive_verified_at=res.get("verified_at") or time.time(),
+            archive_backups_count=tiers_ok,
+            archive_last_error="; ".join(res.get("errors") or [])[:400],
+        )
+        self.store.add_archive_log(
+            item_id=uid,
+            identifier=item["identifier"],
+            action="manual_verify",
+            status="ok" if res.get("safe_to_delete") else "warn",
+            detail={"safe_to_delete": res.get("safe_to_delete"), "errors": res.get("errors", []), "summary": summary},
+        )
+        return res
+
+    def prune_verified_local(self, identifier: str, *, mode: str = "raw_only", actor: dict | None = None) -> dict:
+        """Delete local raw/work files ONLY after live verification of local checksums AND Portal + all backup folders."""
+        if mode not in ("raw_only", "full_local"):
+            raise WorkflowError("Prune mode must be 'raw_only' or 'full_local'", 422)
+        item = self._item(identifier)
+        uid = item["id"]
+        ident = item["identifier"]
+        item_dir = self.item_dir(uid)
+        pkg_dir, staged_dir = self._package_locations(ident)
+
+        # Ensure background processing or packaging is not running right now
+        self._wait_processing(uid)
+        with self._jobs_lock:
+            pjob = self._pkg_jobs.get(uid) or {}
+            if pjob.get("state") == "running":
+                raise WorkflowError("Packaging is currently running; wait until it finishes and syncs.", 409)
+
+        pre_zip = pkg_dir / f"{ident}_preimage.zip"
+        chk_path = pkg_dir / f"{ident}_checksums.json"
+        if not (pre_zip.is_file() and chk_path.is_file()):
+            self.store.add_archive_log(
+                item_id=uid, identifier=ident, action="prune_blocked", status="error",
+                detail={"mode": mode, "reason": "Local package (_preimage.zip + _checksums.json) missing"},
+            )
+            raise WorkflowError("Cannot prune local files: packaged deliverables are missing.", 409)
+
+        raw_dir = item_dir / "raw"
+        has_local_raw = raw_dir.is_dir() and any(p.is_file() for p in raw_dir.iterdir())
+        orig_zip = pkg_dir / f"{ident}_orig_raw.zip"
+        if has_local_raw and self.s.include_orig_raw_zip and not orig_zip.is_file():
+            self.store.add_archive_log(
+                item_id=uid, identifier=ident, action="prune_blocked", status="error",
+                detail={"mode": mode, "reason": f"{orig_zip.name} missing while untouched raw files exist"},
+            )
+            raise WorkflowError(f"Cannot delete raw files before {orig_zip.name} is packaged and archived.", 409)
+
+        # Verify local package SHA-256 matches recorded checksums before comparing with Portal
+        try:
+            chk_data = json.loads(chk_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise WorkflowError(f"Corrupt local checksums manifest: {exc}", 409) from exc
+        recorded_files = chk_data.get("files") or {}
+        for fname in (pre_zip.name, f"{ident}_meta.xml", orig_zip.name if orig_zip.is_file() else ""):
+            if not fname:
+                continue
+            p = pkg_dir / fname
+            if not p.is_file():
+                raise WorkflowError(f"Missing local archive deliverable: {fname}", 409)
+            rec = recorded_files.get(fname) or {}
+            exp_sha = str(rec.get("sha256") or "").lower()
+            actual_sha = sha256_file(p)
+            if exp_sha and actual_sha != exp_sha:
+                self.store.add_archive_log(
+                    item_id=uid, identifier=ident, action="prune_blocked", status="error", filename=fname,
+                    detail={"mode": mode, "reason": "Local SHA-256 mismatch against checksums.json"},
+                )
+                raise WorkflowError(f"Local archive checksum mismatch on {fname}; refusing to delete.", 409)
+
+        deliverables = self.archive_sync.collect_deliverables(item, refresh_history=False)
+        expected = {
+            f["filename"]: f["sha256"]
+            for f in deliverables
+            if not f["filename"].endswith("_status_history.log")
+        }
+        try:
+            verify = self.archive_sync.verify_remote(item, expected_files=expected, verify_hashes=True)
+        except Exception as exc:
+            self.store.add_archive_log(
+                item_id=uid, identifier=ident, action="prune_blocked", status="error",
+                detail={"mode": mode, "reason": f"Portal verification unavailable: {exc}"},
+            )
+            raise WorkflowError(f"Cannot delete local files until Portal archive is reachable and verified: {exc}", 409) from exc
+
+        if not verify.get("safe_to_delete"):
+            errs = "; ".join(verify.get("errors") or []) or "Primary or required backup folder is not verified"
+            self.store.add_archive_log(
+                item_id=uid, identifier=ident, action="prune_blocked", status="error",
+                detail={"mode": mode, "reason": errs, "verify": verify},
+            )
+            raise WorkflowError(f"Refusing delete — archive verification failed: {errs}", 409)
+
+        targets: list[Path] = []
+        if mode == "raw_only":
+            targets.extend([item_dir / "raw", item_dir / "originals", item_dir / "jp2", staged_dir / "raw"])
+        else:
+            targets.extend([
+                item_dir / "raw", item_dir / "originals", item_dir / "jp2",
+                item_dir / "capture", item_dir / "thumb", item_dir / "small",
+                item_dir / "package", staged_dir,
+            ])
+
+        deleted_paths: list[str] = []
+        deleted_files = 0
+        freed_bytes = 0
+        for t in targets:
+            if not t.exists():
+                continue
+            for root, _dirs, fnames in os.walk(t):
+                for fn in fnames:
+                    fp = Path(root) / fn
+                    try:
+                        freed_bytes += fp.stat().st_size
+                        deleted_files += 1
+                        deleted_paths.append(str(fp))
+                    except OSError:
+                        pass
+            shutil.rmtree(t, ignore_errors=True)
+
+        now = time.time()
+        updates = {
+            "archive_verified_at": verify.get("verified_at") or now,
+            "raw_pruned_at": now,
+        }
+        if mode == "full_local":
+            updates["local_pruned_at"] = now
+        self.store.set_archive_sync(uid, **updates)
+
+        op_name = (actor or {}).get("username") or (actor or {}).get("name") or ""
+        report_payload = {
+            "identifier": ident,
+            "item_uuid": uid,
+            "mode": mode,
+            "operator": op_name,
+            "deleted_files": deleted_files,
+            "freed_bytes": freed_bytes,
+            "deleted_paths": deleted_paths,
+            "verified_tiers": verify.get("book_archive") or {},
+            "status": "ok",
+        }
+        self.store.add_archive_log(
+            item_id=uid,
+            identifier=ident,
+            action=f"prune_{mode}",
+            status="ok",
+            bytes_count=freed_bytes,
+            detail=report_payload,
+        )
+        self._event(item, f"local_pruned ({mode}: {deleted_files} files, {freed_bytes} B verified safe)", actor)
+        try:
+            self.archive_sync.report_prune(item, report_payload)
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "mode": mode,
+            "deleted_files": deleted_files,
+            "freed_bytes": freed_bytes,
+            "verified_tiers": verify.get("book_archive") or {},
+            "item": self.get_item(uid),
+        }
+
+    def archive_logs(self, identifier: str = "", limit: int = 100) -> list[dict]:
+        iid = ""
+        if identifier:
+            iid = self._item(identifier)["id"]
+        return self.store.list_archive_logs(item_id=iid, limit=limit)
 
     def output_download(self, identifier: str, kind: str) -> tuple[bytes | None, Path | None, str, str]:
         """Return packaged file (Path) or generated preview bytes for archival derivatives."""
-        if kind not in ("zip", "meta", "checksums", "scandata", "pdf", "hocr", "hocr_gz", "txt"):
+        if kind not in ("zip", "orig_raw_zip", "meta", "checksums", "scandata", "pdf", "hocr", "hocr_gz", "txt"):
             raise WorkflowError(f"Unknown output kind: {kind}", 404)
         info = self.inspect_output(identifier)
         candidates = [d for d in self._package_candidate_dirs(identifier, staged_first=False) if d.exists()]
@@ -5102,6 +5340,12 @@ class Station:
                 if p.exists():
                     return None, p, p.name, "application/zip"
             raise WorkflowError("Book is not packaged yet — finish capture and click Package first.", 404)
+        if kind == "orig_raw_zip":
+            for d in candidates:
+                p = d / f"{identifier}_orig_raw.zip"
+                if p.exists():
+                    return None, p, p.name, "application/zip"
+            raise WorkflowError("Untouched raw master archive (_orig_raw.zip) has not been generated for this book.", 404)
         if kind == "meta":
             for d in candidates:
                 p = d / f"{identifier}_meta.xml"

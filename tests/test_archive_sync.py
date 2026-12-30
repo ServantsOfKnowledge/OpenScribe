@@ -1,0 +1,173 @@
+"""End-to-end tests for impromptu auto-packaging, _orig_raw.zip, Portal multi-tier sync & verified safe cleanup."""
+
+import json
+import os
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+PORTAL_SRC = Path(os.environ["OPENSCRIBE_PORTAL_SRC"]) if os.environ.get("OPENSCRIBE_PORTAL_SRC") else next(
+    (p for p in (ROOT / "openscribe-portal", ROOT / "OpenScribe-Portal") if p.exists()),
+    ROOT / "openscribe-portal",
+)
+if PORTAL_SRC.exists() and str(PORTAL_SRC) not in sys.path:
+    sys.path.append(str(PORTAL_SRC))
+portal_app = pytest.importorskip("portal.app", reason="openscribe-portal not found next to this repo")
+
+from openscribe.app import create_app  # noqa: E402
+from openscribe.config import Settings  # noqa: E402
+from openscribe.service import Station, WorkflowError  # noqa: E402
+
+H = {"X-OpenScribe": "1"}
+URL = "http://testserver"
+PORTAL_ADMIN = {
+    "username": "om@sok.in",
+    "name": "Om",
+    "password": "portal-pass-1",
+    "center_code": "tt_sok",
+    "center_name": "SoK Bengaluru",
+}
+
+
+def _wait_package_done(st: Station, identifier: str, timeout: float = 15.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = st.package_job_status(identifier)
+        if job.get("state") in ("done", "error"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"Background packaging timed out for {identifier}: {st.package_job_status(identifier)}")
+
+
+def test_auto_package_orig_raw_sync_and_verified_prune(tmp_path):
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+
+    # Configure Primary + Secondary + Tertiary archive folders on Portal
+    primary = tmp_path / "srv_primary"
+    secondary = tmp_path / "srv_secondary"
+    tertiary = tmp_path / "srv_tertiary"
+    cfg_res = portal.put("/api/archive/settings", json={
+        "primary_dir": str(primary),
+        "secondary_dir": str(secondary),
+        "tertiary_dir": str(tertiary),
+        "require_all_backups_before_delete": True,
+    })
+    assert cfg_res.status_code == 200, cfg_res.text
+
+    # Add station + enroll code, enable auto_package_on_finish centrally on Portal
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "arch-scribe1.local", "center_id": cid}).json()
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={
+        "auto_package_on_finish": True,
+        "include_orig_raw_zip": True,
+        "archive_sync_enabled": True,
+    }).status_code == 200
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        sim_size=(400, 300),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+        auto_crop_on_capture=True,
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        assert station.s.auto_package_on_finish is True
+        assert station.s.include_orig_raw_zip is True
+        assert station.s.archive_sync_enabled is True
+
+        actor = {"id": 1, "username": "om@sok.in", "name": "Om", "role": "admin"}
+        item = station.create_item(
+            identifier="arch_sync_test_book",
+            title="Archive Sync Test Book",
+            collection_set="ServantsOfKnowledge-Print",
+            actor=actor,
+        )
+        uid = item["id"]
+
+        station.shoot_spread(uid, actor=actor)
+        station.shoot_spread(uid, actor=actor)
+
+        # Ensure raw/ untouched camera JPEGs exist for every leaf
+        raw_dir = station.item_dir(uid) / "raw"
+        raw_files = sorted(raw_dir.glob("*.jpg"))
+        assert len(raw_files) == 4
+        raw_first_bytes = raw_files[0].read_bytes()
+
+        # Finish triggers background auto-packaging immediately without blocking operator
+        fin = station.finish(uid, actor=actor)
+        assert fin.get("auto_packaged") is True
+        assert fin.get("package_job", {}).get("state") in ("running", "done")
+
+        job = _wait_package_done(station, uid)
+        assert job["state"] == "done", job
+        assert station._item(uid)["state"] == "packaging_completed"
+
+        pkg_dir = station.item_dir(uid) / "package"
+        pre_zip = pkg_dir / "arch_sync_test_book_preimage.zip"
+        orig_zip = pkg_dir / "arch_sync_test_book_orig_raw.zip"
+        chk_json = pkg_dir / "arch_sync_test_book_checksums.json"
+        assert pre_zip.is_file()
+        assert orig_zip.is_file()
+        assert chk_json.is_file()
+
+        with zipfile.ZipFile(orig_zip, "r") as zf:
+            names = sorted(zf.namelist())
+            assert len(names) == 4
+            assert zf.read(names[0]) == raw_first_bytes
+        chk_data = json.loads(chk_json.read_text(encoding="utf-8"))
+        assert orig_zip.name in chk_data["files"]
+        assert "orig_raw_members" in chk_data and len(chk_data["orig_raw_members"]) == 4
+
+        # Sync packaged archive + _orig_raw.zip to Portal Primary + Secondary + Tertiary
+        sync_res = station.sync_archive(uid, actor=actor)
+        assert sync_res["ok"] is True and sync_res["state"] == "verified"
+        rel = f"tt_sok/arch-scribe1.local/{uid}"
+        for tier_dir in (primary, secondary, tertiary):
+            assert (tier_dir / rel / orig_zip.name).is_file()
+            assert (tier_dir / rel / pre_zip.name).is_file()
+            assert (tier_dir / rel / ".archive_manifest.json").is_file()
+
+        # Corrupt one server backup copy -> prune MUST refuse and preserve local files
+        sec_orig = secondary / rel / orig_zip.name
+        sec_orig.write_bytes(b"corrupted-backup")
+        with pytest.raises(WorkflowError, match="Refusing delete"):
+            station.prune_verified_local(uid, mode="raw_only", actor=actor)
+        assert len(list(raw_dir.glob("*.jpg"))) == 4
+
+        # Replicate backup from Primary on Portal -> prune raw_only succeeds cleanly
+        rep = portal.post("/api/archive/replicate", json={"identifier": "arch_sync_test_book"}).json()
+        assert rep["ok"] is True and rep["replicated"] >= 1
+
+        pr_raw = station.prune_verified_local(uid, mode="raw_only", actor=actor)
+        assert pr_raw["ok"] is True and pr_raw["deleted_files"] >= 4
+        assert not raw_dir.exists()
+        assert pre_zip.is_file() and orig_zip.is_file()
+
+        # Full local prune removes package/capture dirs while keeping audit logs on both station & Portal
+        pr_full = station.prune_verified_local(uid, mode="full_local", actor=actor)
+        assert pr_full["ok"] is True
+        assert not pkg_dir.exists()
+
+        st_logs = station.archive_logs("arch_sync_test_book")
+        assert {l["action"] for l in st_logs} >= {"sync_verified", "prune_blocked", "prune_raw_only", "prune_full_local"}
+        p_logs = portal.get("/api/archive/logs?identifier=arch_sync_test_book").json()
+        assert {l["action"] for l in p_logs} >= {"upload_committed", "verify_book", "backup_replicated", "station_prune"}
+
+        # Station UI /output reflects _orig_raw.zip + pruned state safely via app client
+        app_cli = TestClient(create_app(settings=settings, station=station), headers=H)
+        assert app_cli.post("/api/auth/login", json={"username": "om@sok.in", "password": "portal-pass-1"}).status_code == 200
+        out_data = app_cli.get(f"/api/items/{uid}/output").json()
+        assert out_data["archive"]["local_pruned_at"] is not None
+    finally:
+        station.close()

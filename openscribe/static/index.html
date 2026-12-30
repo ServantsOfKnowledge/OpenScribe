@@ -2513,11 +2513,15 @@ function outputTab() {
     : outDoc === 'djvu_txt' ? (od.djvu_txt_preview || '// Plain OCR text (_djvu.txt) is created when PDF & OCR is generated.')
     : (od.meta_xml || '');
   const zipFile = od.files.find(f => f.kind === 'zip');
+  const origRawFile = od.orig_raw_zip || od.files.find(f => f.kind === 'orig_raw_zip');
   const metaFile = od.files.find(f => f.kind === 'meta');
   const chkFile = od.files.find(f => f.kind === 'checksums');
   const pdfFile = od.files.find(f => f.kind === 'pdf');
   const hocrGzFile = od.files.find(f => f.kind === 'hocr_gz');
   const txtFile = od.files.find(f => f.kind === 'txt');
+  const arch = od.archive || item.archive || {};
+  const archVerified = arch.sync_state === 'verified';
+  const portalEnrolled = !!(cfg && cfg.portal && cfg.portal.enrolled);
   const ocrReady = !!(cfg && cfg.ocr && cfg.ocr.ready);
   const ocrLang = (cfg && cfg.ocr_language) || 'eng';
   const memberByName = new Map((od.zip_members || []).map(m => [m.name, m]));
@@ -2559,6 +2563,12 @@ function outputTab() {
               <td class="small">${item.leaves.length} JP2s (${od.packaged ? 'archived' : 'pending package'}) + scandata.json</td>
               <td class="num small">${zipFile ? fmtBytes(zipFile.size) : '—'}</td>
               <td>${zipFile ? `<a class="sm primary" href="${dl('zip')}" download style="display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border:1px solid var(--ink);border-radius:6px;text-decoration:none;background:var(--ink);color:#fff;font-size:12px">Download ZIP</a>` : '<span class="small muted">Package first</span>'}</td>
+            </tr>
+            <tr>
+              <td class="num"><b>${esc(item.identifier)}_orig_raw.zip</b></td>
+              <td class="small">Untouched camera raw JPEGs archived verbatim (ZIP_STORED)</td>
+              <td class="num small">${origRawFile ? fmtBytes(origRawFile.size) : '—'}</td>
+              <td>${origRawFile ? `<a class="sm" href="${dl('orig_raw_zip')}" download style="padding:4px 8px;border:1px solid var(--line2);border-radius:6px;text-decoration:none;color:var(--ink);font-size:12px">Download Raw ZIP</a>` : '<span class="small muted">On package</span>'}</td>
             </tr>
             <tr>
               <td class="num"><b>${esc(item.identifier)}_meta.xml</b></td>
@@ -2603,6 +2613,28 @@ function outputTab() {
           <button type="button" class="primary sm ico" id="genOcrPdfBtn" ${!ocrReady || !item.leaves.length || busy ? 'disabled' : ''}>${ico('pkg')}<span>${pdfFile ? 'Regenerate PDF & OCR' : 'Generate PDF & OCR'}</span></button>
           <span class="small muted">${ocrReady ? `Uses Tesseract (${esc(((cfg.ocr && cfg.ocr.languages) || ['eng']).slice(0, 5).join(', '))}${((cfg.ocr && cfg.ocr.languages) || []).length > 5 ? '…' : ''}) + PyMuPDF locally.` : 'Install tesseract & pymupdf for on-station OCR.'}</span>
         </div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+          <h3 style="margin:0">Portal Archive Sync &amp; Verified Cleanup</h3>
+          <span class="qa-pill ${archVerified ? 'ok' : (arch.sync_state === 'error' ? 'warn' : '')}">${archVerified ? `Verified (${arch.backups_count || 1} tier${arch.backups_count === 1 ? '' : 's'}) ✓` : esc(arch.sync_state || (portalEnrolled ? 'Not synced yet' : 'Portal not enrolled'))}</span>
+        </div>
+        <p class="small" style="margin:0 0 8px">Syncs packaged deliverables &amp; untouched <code>_orig_raw.zip</code> to Portal Primary + Backup folders. Local deletion stays blocked until live SHA-256 verification succeeds on every configured server tier.</p>
+        ${arch.last_error ? `<div class="notice warn" style="margin:0 0 8px">${esc(arch.last_error)}</div>` : ''}
+        <dl class="facts" style="margin:0 0 10px">
+          <dt>Verified tiers</dt><dd class="num">${arch.backups_count ? `${arch.backups_count} folder(s)` : '—'}${arch.verified_at ? ' · ' + esc(new Date(arch.verified_at * 1000).toLocaleString()) : ''}</dd>
+          ${arch.raw_pruned_at ? `<dt>Raw masters pruned</dt><dd>${esc(new Date(arch.raw_pruned_at * 1000).toLocaleString())} ✓</dd>` : ''}
+          ${arch.local_pruned_at ? `<dt>Full local cleanup</dt><dd>${esc(new Date(arch.local_pruned_at * 1000).toLocaleString())} ✓</dd>` : ''}
+        </dl>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="sm primary ico" id="archSyncBtn" ${!od.packaged || !portalEnrolled || busy ? 'disabled' : ''}>${ico('upload')}<span>Sync archive to Portal</span></button>
+          <button type="button" class="sm" id="archVerifyBtn" ${!od.packaged || !portalEnrolled || busy ? 'disabled' : ''}>Verify server copies</button>
+          <button type="button" class="sm" id="pruneRawBtn" ${!archVerified || !od.raw_count || busy ? 'disabled' : ''} title="Delete raw/ masters only after live SHA-256 server verification">Prune raw masters</button>
+          <button type="button" class="sm danger" id="pruneFullBtn" ${!archVerified || arch.local_pruned_at || busy ? 'disabled' : ''} title="Delete all local book files after live SHA-256 server verification">Clean all local files</button>
+          <button type="button" class="sm" id="toggleArchLogBtn">Audit log</button>
+        </div>
+        <div id="archLogBox" style="margin-top:8px"></div>
       </div>
 
       <div class="panel">
@@ -3163,6 +3195,55 @@ function bindBook() {
   if ($('#copyOutDoc')) $('#copyOutDoc').onclick = async () => {
     const pre = $('.out-code'); if (!pre) return;
     await copyText(pre.textContent || '', $('#copyOutDoc'), 'output document');
+  };
+  if ($('#archSyncBtn')) $('#archSyncBtn').onclick = async () => {
+    if (busy) return;
+    busy = true; say('Uploading packaged archive & _orig_raw.zip to Portal storage…'); render();
+    try {
+      const r = await api('POST', `${base()}/archive-sync`, {});
+      item = await api('GET', base());
+      outputData = await api('GET', `${base()}/output`);
+      say(r.state === 'verified' ? `Archive synced & verified across ${item.archive?.backups_count || 1} folder tier(s) ✓` : `Archive synced (state: ${r.state})`, r.state !== 'verified');
+    } catch (err) { say(err.message, true); }
+    busy = false; render();
+  };
+  if ($('#archVerifyBtn')) $('#archVerifyBtn').onclick = async () => {
+    if (busy) return;
+    busy = true; say('Running live SHA-256 verification across Portal folders…'); render();
+    try {
+      const r = await api('POST', `${base()}/archive-verify`, {});
+      item = await api('GET', base());
+      outputData = await api('GET', `${base()}/output`);
+      say(r.safe_to_delete ? 'Live verification passed across Primary & Backup folders ✓' : `Verification failed: ${(r.errors || []).slice(0, 2).join('; ')}`, !r.safe_to_delete);
+    } catch (err) { say(err.message, true); }
+    busy = false; render();
+  };
+  const runPrune = async mode => {
+    if (busy) return;
+    const msg = mode === 'raw_only'
+      ? 'Delete local raw camera JPEGs for this book? Packaged ZIPs & _orig_raw.zip will first be live-verified (SHA-256) on Portal Primary + all configured Backup folders.'
+      : 'Remove ALL local book files (raw, captures, thumbnails & packages) from this station? Live SHA-256 verification on Portal + all Backup folders is enforced first.';
+    if (!confirm(msg)) return;
+    busy = true; say(`Verifying Portal + Backup copies before pruning (${mode})…`); render();
+    try {
+      const r = await api('POST', `${base()}/prune`, {mode});
+      item = r.item;
+      outputData = await api('GET', `${base()}/output`);
+      say(`Verified safe prune (${mode}): removed ${r.deleted_files} file(s), freed ${fmtBytes(r.freed_bytes)}.`);
+    } catch (err) { say(err.message, true); }
+    busy = false; render();
+  };
+  if ($('#pruneRawBtn')) $('#pruneRawBtn').onclick = () => runPrune('raw_only');
+  if ($('#pruneFullBtn')) $('#pruneFullBtn').onclick = () => runPrune('full_local');
+  if ($('#toggleArchLogBtn')) $('#toggleArchLogBtn').onclick = async () => {
+    const box = $('#archLogBox'); if (!box) return;
+    if (box.dataset.open === '1') { box.innerHTML = ''; box.dataset.open = '0'; return; }
+    box.innerHTML = '<p class="small">Loading archive logs…</p>';
+    try {
+      const rows = await api('GET', `/api/archive/logs?identifier=${encodeURIComponent(item.identifier)}&limit=30`);
+      box.dataset.open = '1';
+      box.innerHTML = rows.length ? `<ul class="small" style="margin:4px 0 0;padding-left:18px;max-height:180px;overflow:auto">${rows.map(r => `<li><b>${esc(r.action)}</b> [${esc(r.status)}] ${r.filename ? `<code>${esc(r.filename)}</code> ` : ''}${r.bytes ? fmtBytes(r.bytes) + ' ' : ''}<span class="muted">${esc(new Date(r.ts * 1000).toLocaleString())}</span></li>`).join('')}</ul>` : '<p class="small muted">No archive events logged yet.</p>';
+    } catch (err) { box.innerHTML = `<p class="small" style="color:var(--bad)">${esc(err.message)}</p>`; }
   };
   if ($('#scribeFsBtn')) $('#scribeFsBtn').onclick = () => {
     scribeFullscreen = !scribeFullscreen;
@@ -3946,7 +4027,14 @@ async function run(kind, path, working, body = undefined) {
       if (qa.length) say(`QA Alert! ${qa.join(' | ')}`, true);
       else say(`Recaptured spread leaves ${shown.join(' and ')}.` + shotCropSummary(list));
     }
-    else if (kind === 'finish') say('Capture finished. Review the pages, then package.');
+    else if (kind === 'finish') {
+      if (res && res.auto_packaged) {
+        say('Capture finished — packaging & Portal archive sync started in background. Ready for next book!');
+        pollPkgJobs(true);
+      } else {
+        say('Capture finished. Review the pages, then package.');
+      }
+    }
     else if (kind === 'reopen') say('Capture reopened. Shoot more pages or retake, then finish again. If the old last spread is now mid-book, retype it.');
     else if (kind === 'package') say(`Packaged ${res.zip_files} files in ${res.seconds} s (${res.jp2_reused} JP2 already converted, ${res.jp2_converted} converted now).`);
     else if (kind === 'push') say(res.detail);
@@ -5948,6 +6036,9 @@ function renderStation(res) {
             <label class="f">Repub API token<input data-k="repub_token" type="password" value="${esc(st.repub_token || '')}" autocomplete="off"></label>
             <label class="f">Local books folder<input data-k="local_books_dir" value="${esc(st.local_books_dir || 'scribe_books')}" placeholder="scribe_books"><span class="hint">Stores each book under &lt;folder&gt;/&lt;identifier&gt;/ when Repub is blank or unreachable.</span></label></div>
           <label class="check" style="margin-top:12px"><input type="checkbox" data-k="background_jp2" ${st.background_jp2 ? 'checked' : ''}><span>Convert to JP2 in the background<small>Converts each leaf right after capture so packaging only zips.</small></span></label>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_package_on_finish" ${st.auto_package_on_finish ? 'checked' : ''}><span>Auto-package in background immediately on Finish<small>Starts building JP2 ZIP, _orig_raw.zip &amp; Portal sync automatically so the operator can begin the next book without waiting.</small></span></label>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="include_orig_raw_zip" ${st.include_orig_raw_zip !== false ? 'checked' : ''}><span>Include untouched raw masters (<code>_orig_raw.zip</code>)<small>Stores original uncropped camera JPEGs verbatim inside <code>&lt;id&gt;_orig_raw.zip</code> (ZIP_STORED) for server archival.</small></span></label>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="archive_sync_enabled" ${st.archive_sync_enabled !== false ? 'checked' : ''}><span>Auto-sync packaged archives to Portal Primary &amp; Backup folders<small>Resumable chunked transfer with SHA-256 verification across all server storage tiers.</small></span></label>
           <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px">
             <label class="check"><input type="checkbox" data-k="generate_pdf_ocr" ${st.generate_pdf_ocr ? 'checked' : ''}><span>Generate searchable PDF &amp; IA OCR files on packaging (<code>.pdf</code>, <code>_hocr.html.gz</code>, <code>_djvu.txt</code>)<small>Useful when saving locally to <code>scribe_books</code> or delivering offline. Leave off if Repub / Archive.org derive handles OCR.</small></span></label>
             <label class="check"><input type="checkbox" data-k="background_ocr" ${st.background_ocr ? 'checked' : ''}><span>Run per-leaf OCR in the background between page turns<small>Pre-builds single-page PDF/hOCR/TXT during capture so packaging assembles PDF + OCR immediately.</small></span></label>

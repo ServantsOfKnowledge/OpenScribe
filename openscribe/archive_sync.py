@@ -1,0 +1,324 @@
+"""Resumable chunked archive sync worker between OpenScribe station and OpenScribe-Portal.
+
+Uploads packaged book deliverables (_meta.xml, _checksums.json, _preimage.zip, _orig_raw.zip,
+optional PDF/OCR, status history) to Portal's multi-tier archive storage, verifies remote SHA-256
+across Primary + Backup folders, and logs every action locally.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import shutil
+import threading
+import time
+from pathlib import Path
+
+log = logging.getLogger("openscribe.archive_sync")
+DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class ArchiveSyncError(Exception):
+    def __init__(self, message: str, status: int = 502):
+        super().__init__(message)
+        self.status = status
+
+
+class ArchiveSyncWorker:
+    """Handles resumable chunked archive uploads & live multi-tier verification against Portal."""
+
+    def __init__(self, station, http=None):
+        self.station = station
+        self._http = http
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _portal_creds(self) -> tuple[str, str]:
+        p = self.station.portal
+        url = (p.state.get("url") or "").strip().rstrip("/")
+        tok = (p.state.get("token") or "").strip()
+        if not (url and tok):
+            raise ArchiveSyncError("Station is not enrolled with an OpenScribe Portal", 409)
+        return url, tok
+
+    def _client(self):
+        if self._http is not None:
+            return self._http
+        if getattr(self.station.portal, "_http", None) is not None:
+            return self.station.portal._http
+        import httpx
+        self._http = httpx.Client(timeout=120, follow_redirects=False)
+        return self._http
+
+    def _request_json(self, method: str, path: str, *, json_body: dict | None = None,
+                      content: bytes | None = None, params: dict | None = None) -> dict:
+        url, tok = self._portal_creds()
+        headers = {"Authorization": f"Bearer {tok}"}
+        if content is not None:
+            headers["Content-Type"] = "application/octet-stream"
+        cli = self._client()
+        try:
+            if method == "POST":
+                resp = cli.post(url + path, json=json_body, headers=headers, params=params)
+            elif method == "PUT":
+                resp = cli.put(url + path, content=content or b"", headers=headers, params=params)
+            else:
+                raise ArchiveSyncError(f"Unsupported HTTP method {method}", 500)
+        except ArchiveSyncError:
+            raise
+        except Exception as exc:
+            raise ArchiveSyncError(f"Cannot reach portal archive service at {url}: {exc}", 502) from exc
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        if resp.status_code >= 400:
+            raise ArchiveSyncError(data.get("detail") or f"Portal answered {resp.status_code}", resp.status_code)
+        return data
+
+    def collect_deliverables(self, item: dict, *, refresh_history: bool = False) -> list[dict]:
+        """Collect packaged files in priority order for syncing to Portal."""
+        uid = item["id"]
+        ident = item["identifier"]
+        item_dir = self.station.item_dir(uid)
+        pkg_dir = item_dir / "package"
+        if not pkg_dir.is_dir():
+            return []
+
+        if refresh_history:
+            hist_src = item_dir / "status_history.log"
+            hist_pkg = pkg_dir / f"{ident}_status_history.log"
+            if hist_src.is_file() and (not hist_pkg.exists() or hist_src.stat().st_mtime > hist_pkg.stat().st_mtime):
+                try:
+                    shutil.copy2(hist_src, hist_pkg)
+                except OSError:
+                    pass
+
+        preferred = [
+            f"{ident}_meta.xml",
+            f"{ident}_checksums.json",
+            f"{ident}_preimage.zip",
+            f"{ident}_orig_raw.zip",
+            f"{ident}.pdf",
+            f"{ident}_hocr.html.gz",
+            f"{ident}_hocr.html",
+            f"{ident}_djvu.txt",
+            f"{ident}_status_history.log",
+        ]
+        files: list[Path] = []
+        seen: set[str] = set()
+        for name in preferred:
+            p = pkg_dir / name
+            if p.is_file():
+                files.append(p)
+                seen.add(name)
+        for p in sorted(pkg_dir.iterdir()):
+            if p.is_file() and not p.name.startswith(".") and p.name not in seen:
+                files.append(p)
+                seen.add(p.name)
+
+        cached_digests = {}
+        chk_file = pkg_dir / f"{ident}_checksums.json"
+        if chk_file.is_file():
+            try:
+                chk_data = json.loads(chk_file.read_text(encoding="utf-8"))
+                for fname, info in (chk_data.get("files") or {}).items():
+                    if isinstance(info, dict) and info.get("sha256"):
+                        cached_digests[fname] = {
+                            "sha256": str(info["sha256"]).lower(),
+                            "bytes": int(info.get("bytes", -1)),
+                        }
+            except (OSError, ValueError):
+                cached_digests = {}
+
+        out = []
+        for p in files:
+            sz = p.stat().st_size
+            c_info = cached_digests.get(p.name)
+            digest = c_info["sha256"] if (c_info and c_info["bytes"] == sz) else sha256_file(p)
+            out.append({
+                "path": p,
+                "filename": p.name,
+                "size": sz,
+                "sha256": digest,
+            })
+        return out
+
+    def upload_file(self, item: dict, fmeta: dict) -> dict:
+        uid = item["id"]
+        ident = item["identifier"]
+        path: Path = fmeta["path"]
+        size = int(fmeta["size"])
+        sha = fmeta["sha256"]
+
+        init = self._request_json(
+            "POST",
+            "/api/station/archive/init",
+            json_body={
+                "item_uuid": uid,
+                "identifier": ident,
+                "filename": fmeta["filename"],
+                "size": size,
+                "sha256": sha,
+            },
+        )
+        if init.get("status") == "already_synced":
+            return {"filename": fmeta["filename"], "size": size, "sha256": sha, "status": "already_synced", "tiers": init.get("tiers", {})}
+
+        upload_id = init["upload_id"]
+        offset = int(init.get("offset") or 0)
+        chunk_size = int(init.get("chunk_size") or DEFAULT_CHUNK_SIZE)
+        if offset > 0:
+            self.station.store.add_archive_log(
+                item_id=uid, identifier=ident, action="upload_resumed",
+                status="ok", filename=fmeta["filename"], bytes_count=offset,
+                detail={"upload_id": upload_id, "offset": offset, "size": size},
+            )
+
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            while offset < size or size == 0:
+                buf = fh.read(chunk_size) if size > 0 else b""
+                if size > 0 and not buf:
+                    break
+                res = self._request_json(
+                    "PUT",
+                    f"/api/station/archive/chunk/{upload_id}",
+                    content=buf,
+                    params={"offset": offset},
+                )
+                offset = int(res["offset"])
+                if size == 0:
+                    break
+
+        committed = self._request_json("POST", f"/api/station/archive/commit/{upload_id}", json_body={})
+        self.station.store.add_archive_log(
+            item_id=uid, identifier=ident, action="upload_committed",
+            status=committed.get("status", "ok"), filename=fmeta["filename"], bytes_count=size,
+            detail={"sha256": sha, "tiers": committed.get("tiers", {}), "tier_errors": committed.get("tier_errors", {})},
+        )
+        return committed
+
+    def sync_item(self, identifier: str) -> dict:
+        item = self.station._item(identifier)
+        uid = item["id"]
+        ident = item["identifier"]
+        files = self.collect_deliverables(item, refresh_history=True)
+        if not files:
+            raise ArchiveSyncError(f"No packaged files ready to archive for {ident}", 409)
+
+        with self._lock:
+            self.station.store.set_archive_sync(uid, archive_sync_state="syncing", archive_last_error="")
+            self.station.store.add_archive_log(
+                item_id=uid, identifier=ident, action="sync_started",
+                status="ok", bytes_count=sum(f["size"] for f in files),
+                detail={"file_count": len(files), "files": [f["filename"] for f in files]},
+            )
+            results = []
+            try:
+                for f in files:
+                    results.append(self.upload_file(item, f))
+                expected = {f["filename"]: f["sha256"] for f in files}
+                verify = self.verify_remote(item, expected_files=expected, verify_hashes=True)
+                summary = verify.get("book_archive") or {}
+                tiers_ok = sum(
+                    1 for t in ("primary_ok", "secondary_ok", "tertiary_ok") if summary.get(t)
+                )
+                state = "verified" if verify.get("safe_to_delete") else "synced_unverified"
+                err_txt = "; ".join(verify.get("errors") or [])[:400]
+                self.station.store.set_archive_sync(
+                    uid,
+                    archive_sync_state=state,
+                    archive_files_json=json.dumps({f["filename"]: f["sha256"] for f in files}),
+                    archive_verified_at=verify.get("verified_at") or time.time(),
+                    archive_backups_count=tiers_ok,
+                    archive_last_error=err_txt,
+                )
+                self.station.store.add_archive_log(
+                    item_id=uid, identifier=ident, action="sync_verified",
+                    status="ok" if verify.get("safe_to_delete") else "warn",
+                    bytes_count=sum(f["size"] for f in files),
+                    detail={"safe_to_delete": verify.get("safe_to_delete"), "summary": summary, "errors": verify.get("errors", [])},
+                )
+                return {"ok": True, "state": state, "files": len(files), "verify": verify}
+            except Exception as exc:
+                msg = str(exc)[:400]
+                self.station.store.set_archive_sync(uid, archive_sync_state="error", archive_last_error=msg)
+                self.station.store.add_archive_log(
+                    item_id=uid, identifier=ident, action="sync_failed",
+                    status="error", detail={"error": msg},
+                )
+                raise
+
+    def verify_remote(self, item: dict, expected_files: dict[str, str] | None = None, verify_hashes: bool = True) -> dict:
+        if expected_files is None:
+            expected_files = {f["filename"]: f["sha256"] for f in self.collect_deliverables(item)}
+        return self._request_json(
+            "POST",
+            "/api/station/archive/verify",
+            json_body={
+                "identifier": item["identifier"],
+                "item_uuid": item["id"],
+                "expected_files": expected_files,
+                "verify_hashes": bool(verify_hashes),
+            },
+        )
+
+    def report_prune(self, item: dict, payload: dict) -> dict:
+        return self._request_json("POST", "/api/station/archive/report-prune", json_body=payload)
+
+    def sync_pending(self) -> dict:
+        if not (self.station.s.archive_sync_enabled and self.station.portal.enrolled):
+            return {"synced": 0, "errors": []}
+        pending = self.station.store.items_archive_pending()
+        synced = 0
+        errors = []
+        for item in pending:
+            pkg_dir = self.station.item_dir(item["id"]) / "package"
+            if not (pkg_dir / f"{item['identifier']}_preimage.zip").is_file():
+                continue
+            try:
+                self.sync_item(item["id"])
+                synced += 1
+            except Exception as exc:
+                errors.append(f"{item['identifier']}: {exc}")
+        return {"synced": synced, "errors": errors}
+
+    def start(self) -> None:
+        interval = max(10, int(self.station.s.portal_sync_seconds or 30))
+        if int(self.station.s.portal_sync_seconds or 0) <= 0:
+            return
+        if self._thread and self._thread.is_alive():
+            return
+
+        def _loop():
+            while not self._stop.is_set():
+                try:
+                    self.sync_pending()
+                except Exception:
+                    log.debug("Background archive sync cycle failed", exc_info=True)
+                self._wake.wait(interval)
+                self._wake.clear()
+
+        self._thread = threading.Thread(target=_loop, daemon=True, name="archive-sync")
+        self._thread.start()
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2)

@@ -101,6 +101,17 @@ CREATE TABLE IF NOT EXISTS status_history (
     ts REAL NOT NULL,
     event TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS archive_sync_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id TEXT NOT NULL DEFAULT '',
+    identifier TEXT NOT NULL DEFAULT '',
+    ts REAL NOT NULL,
+    action TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ok',
+    filename TEXT NOT NULL DEFAULT '',
+    bytes INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '{}'
+);
 """
 
 # Columns added after the first release; existing station databases get them on start-up.
@@ -148,6 +159,13 @@ ITEM_MIGRATIONS = {
     "sok_dirty": "INTEGER NOT NULL DEFAULT 0",
     "sok_last_error": "TEXT NOT NULL DEFAULT ''",
     "destination": "TEXT NOT NULL DEFAULT 'repub'",
+    "archive_sync_state": "TEXT NOT NULL DEFAULT ''",
+    "archive_files_json": "TEXT NOT NULL DEFAULT '{}'",
+    "archive_verified_at": "REAL",
+    "archive_backups_count": "INTEGER NOT NULL DEFAULT 0",
+    "archive_last_error": "TEXT NOT NULL DEFAULT ''",
+    "raw_pruned_at": "REAL",
+    "local_pruned_at": "REAL",
 }
 LEAF_MIGRATIONS = {
     "captured_by": "TEXT NOT NULL DEFAULT ''",
@@ -662,3 +680,62 @@ class Store:
     def delete_operator_sessions(self, operator_id: int, keep: str | None = None) -> None:
         with self.conn() as c:
             c.execute("DELETE FROM sessions WHERE operator_id = ? AND token_hash != ?", (operator_id, keep or ""))
+
+    # archive sync & verified cleanup audit logs
+    def set_archive_sync(self, item_id: str, **fields) -> None:
+        allowed = {
+            "archive_sync_state", "archive_files_json", "archive_verified_at",
+            "archive_backups_count", "archive_last_error", "raw_pruned_at", "local_pruned_at",
+        }
+        clean = {k: v for k, v in fields.items() if k in allowed}
+        if not clean:
+            return
+        sets = ", ".join(f"{k} = ?" for k in clean)
+        with self.conn() as c:
+            c.execute(f"UPDATE items SET {sets} WHERE id = ?", [*clean.values(), item_id])
+
+    def add_archive_log(self, *, item_id: str = "", identifier: str = "", action: str,
+                        status: str = "ok", filename: str = "", bytes_count: int = 0,
+                        detail: dict | str | None = None) -> int:
+        import json
+        payload = detail if isinstance(detail, str) else json.dumps(detail or {})
+        with self.conn() as c:
+            cur = c.execute(
+                "INSERT INTO archive_sync_log (item_id, identifier, ts, action, status, filename, bytes, detail) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (item_id or "", identifier or "", time.time(), action, status,
+                 filename or "", int(bytes_count or 0), payload),
+            )
+            return cur.lastrowid
+
+    def list_archive_logs(self, item_id: str = "", identifier: str = "", limit: int = 100) -> list[dict]:
+        import json
+        lim = max(1, min(int(limit or 100), 500))
+        sql = "SELECT * FROM archive_sync_log WHERE 1=1"
+        args: list = []
+        if item_id:
+            sql += " AND item_id = ?"
+            args.append(item_id)
+        if identifier:
+            sql += " AND identifier = ?"
+            args.append(identifier)
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(lim)
+        with self.conn() as c:
+            rows = [dict(r) for r in c.execute(sql, args).fetchall()]
+        for r in rows:
+            try:
+                r["detail"] = json.loads(r.get("detail") or "{}")
+            except ValueError:
+                r["detail"] = {}
+        return rows
+
+    def items_archive_pending(self) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT * FROM items WHERE state IN ('packaging_completed', 'upload_queued', 'uploaded') "
+                "AND (local_pruned_at IS NULL) "
+                "AND archive_sync_state IN ('', 'pending', 'syncing', 'error') "
+                "ORDER BY updated_at ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]

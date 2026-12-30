@@ -311,19 +311,44 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         f_zip = pool.submit(digests, zip_path)
         f_meta = pool.submit(digests, meta_path)
         member_hashes = list(pool.map(digests, members))
+        files_map = {zip_path.name: f_zip.result(), meta_path.name: f_meta.result()}
+
+        orig_zip_path: Path | None = None
+        orig_raw_files: list[Path] = []
+        raw_dir = item_dir / "raw"
+        if getattr(settings, "include_orig_raw_zip", True) and raw_dir.is_dir():
+            orig_raw_files = sorted(p for p in raw_dir.iterdir() if p.is_file() and not p.name.startswith("."))
+        if orig_raw_files:
+            orig_zip_path = pkg_dir / f"{identifier}_orig_raw.zip"
+            with zipfile.ZipFile(orig_zip_path, "w", zipfile.ZIP_STORED) as zf:  # untouched masters stored verbatim
+                for rf in orig_raw_files:
+                    zf.write(rf, arcname=rf.name)
+            files_map[orig_zip_path.name] = digests(orig_zip_path)
+            raw_hashes = list(pool.map(digests, orig_raw_files))
+        else:
+            raw_hashes = []
+
+        hist_log = item_dir / "status_history.log"
+        if hist_log.is_file():
+            pkg_hist = pkg_dir / f"{identifier}_status_history.log"
+            shutil.copy2(hist_log, pkg_hist)
+            files_map[pkg_hist.name] = digests(pkg_hist)
+
         checksums = {
             "identifier": identifier,
             "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "files": {zip_path.name: f_zip.result(), meta_path.name: f_meta.result()},
+            "files": files_map,
             "zip_members": {m.name: h for m, h in zip(members, member_hashes)},
         }
+        if orig_zip_path and orig_raw_files:
+            checksums["orig_raw_members"] = {rf.name: h for rf, h in zip(orig_raw_files, raw_hashes)}
     (pkg_dir / f"{identifier}_checksums.json").write_text(json.dumps(checksums, indent=1))
 
     log("clean_imagestack")
     shutil.rmtree(stack_dir)
     log("imagestack_cleaned")
 
-    return {
+    out = {
         "zip": str(zip_path),
         "meta": str(meta_path),
         "checksums": str(pkg_dir / f"{identifier}_checksums.json"),
@@ -333,3 +358,8 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         "jp2_converted": len(jobs),
         "seconds": round(time.perf_counter() - started, 2),
     }
+    if orig_zip_path and orig_zip_path.is_file():
+        out["orig_raw_zip"] = str(orig_zip_path)
+        out["orig_raw_files"] = len(orig_raw_files)
+        out["orig_raw_bytes"] = orig_zip_path.stat().st_size
+    return out

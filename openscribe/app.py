@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from pathlib import Path
 
 from . import auth, processor, updater
+from .archive_sync import ArchiveSyncError
 from .auth import AuthError
 from .cameras import CameraError
 from .config import (APP_VERSION, CAMERA_BACKENDS, CENTRAL_KEYS, DESTINATIONS, LICENSE_PRESETS, PAGE_PROGRESSIONS, PAGE_TYPES, RELEASE_CODENAME, RELEASE_LABEL,
@@ -169,6 +170,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         station.portal.start(station.s.portal_sync_seconds)
+        station.archive_sync.start()
         station.mantapa.start()
         yield
         station.close()  # stop syncing, let background JP2 conversions finish
@@ -206,6 +208,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.exception_handler(PortalError)
     async def portal_error(_: Request, exc: PortalError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status if exc.status < 500 else 502)
+
+    @app.exception_handler(ArchiveSyncError)
+    async def archive_sync_error(_: Request, exc: ArchiveSyncError):
         return JSONResponse({"detail": str(exc)}, status_code=exc.status if exc.status < 500 else 502)
 
     @app.get("/api/auth/status")
@@ -841,6 +847,31 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.get("/api/items/{identifier}/output")
     def inspect_output(identifier: str, op: dict = Depends(current_agent)):
         return station.inspect_output(identifier)
+
+    @app.post("/api/items/{identifier}/archive-sync")
+    def archive_sync_item(identifier: str, op: dict = Depends(current_agent)):
+        return station.sync_archive(identifier, actor=op)
+
+    @app.post("/api/items/{identifier}/archive-verify")
+    def archive_verify_item(identifier: str, op: dict = Depends(current_agent)):
+        return station.verify_archive(identifier)
+
+    @app.post("/api/items/{identifier}/prune")
+    def prune_item_local(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body or {}
+        return station.prune_verified_local(
+            identifier,
+            mode=str(b.get("mode") or "raw_only"),
+            actor=op,
+        )
+
+    @app.get("/api/archive/logs")
+    def list_archive_logs(identifier: str = "", limit: int = 100, op: dict = Depends(current_agent)):
+        return station.archive_logs(identifier=identifier, limit=limit)
+
+    @app.post("/api/archive/sync-pending")
+    def sync_pending_archives(op: dict = Depends(current_agent)):
+        return station.archive_sync.sync_pending()
 
     @app.post("/api/items/{identifier}/ocr-pdf")
     def generate_ocr_pdf(identifier: str, body: dict | None = None, op: dict = Depends(current_agent)):
