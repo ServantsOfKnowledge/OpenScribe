@@ -512,3 +512,54 @@ def test_station_identifier_rename_and_delete_propagate_to_portal(portal, tmp_pa
     assert portal.get("/api/books").json() == []
 
 
+def test_station_auto_update_pauses_captures_and_waits_for_active_jobs(portal, tmp_path, monkeypatch):
+    from openscribe import updater
+
+    client, st, ps = connect(portal, tmp_path)
+    applied = []
+    monkeypatch.setattr(
+        updater,
+        "apply_update",
+        lambda repo_dir, data_dir, **kw: applied.append(kw) or {
+            "ok": True, "changed": True, "queued_for_host": False,
+            "update_state": {"state": "updated_restart_required", "message": "Updated"},
+        },
+    )
+
+    # 1. While packaging/capture is active, _pause_and_apply_update does not run apply_update yet
+    with st._jobs_lock:
+        st._pkg_jobs["busy-pkg"] = {"status": "running"}
+    try:
+        res_busy = st.portal._pause_and_apply_update(
+            target_commit="abc9999", trigger="auto", requested_by="portal-auto",
+            restart=False, quiesce_timeout_s=0.05, _allow_bg_wait=False,
+        )
+        assert res_busy["deferred_until_idle"] is True
+        assert applied == []
+        assert updater.load_update_state(st.root)["state"] == "waiting_for_idle"
+    finally:
+        with st._jobs_lock:
+            st._pkg_jobs.pop("busy-pkg", None)
+
+    # 2. Local update pause blocks new capture/sync operations cleanly while held
+    st.set_update_pause(True, "Applying update")
+    try:
+        assert st.is_maintenance_paused() is True
+        assert client.post("/api/items", json={"identifier": "sok.paused.upd", "title": "Paused Test"}).status_code == 201
+        shoot_r = client.post("/api/items/sok.paused.upd/shoot")
+        assert shoot_r.status_code == 503
+    finally:
+        st.set_update_pause(False)
+
+    # 3. Once idle, _pause_and_apply_update applies update and holds pause until restart completes
+    res_idle = st.portal._pause_and_apply_update(
+        target_commit="abc9999", trigger="auto", requested_by="portal-auto",
+        restart=False, quiesce_timeout_s=0.05, _allow_bg_wait=False,
+    )
+    assert res_idle["ok"] is True and res_idle["changed"] is True
+    assert len(applied) == 1 and applied[0]["target_commit"] == "abc9999"
+    assert st.is_maintenance_paused() is True
+    st.set_update_pause(False)
+
+
+

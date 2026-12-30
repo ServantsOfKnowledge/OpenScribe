@@ -92,6 +92,7 @@ class Station:
         self._capture_lock = threading.Lock()
         self._capture_inflight = 0
         self._last_capture_at = 0.0
+        self._update_pause: dict = {"enabled": False, "reason": "", "started_at": None, "started_by": "station-auto"}
         workers = settings.worker_count()
         # Separate pools so foreground capture & preview thumbnails never queue behind JP2/OCR CPU work
         self._capture_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cap")
@@ -163,7 +164,70 @@ class Station:
         while self.is_capturing(0.4) and time.monotonic() < deadline:
             time.sleep(0.03)
 
+    def set_update_pause(self, enabled: bool, reason: str = "", *, started_by: str = "station-auto") -> dict:
+        """Temporarily pause new captures, packaging, and uploads during local update & restart."""
+        with self._capture_lock:
+            if enabled:
+                self._update_pause = {
+                    "enabled": True,
+                    "reason": str(reason or "Software update & restart in progress").strip(),
+                    "started_at": self._update_pause.get("started_at") or time.time(),
+                    "started_by": started_by,
+                }
+            else:
+                self._update_pause = {"enabled": False, "reason": "", "started_at": None, "started_by": ""}
+            return dict(self._update_pause)
+
+    def active_work_summary(self, *, capture_window_s: float = 2.0) -> dict:
+        """Report active in-flight capture, processing, packaging, OCR, and archive sync jobs."""
+        capturing = self.is_capturing(capture_window_s)
+        with self._jobs_lock:
+            proc_busy = sum(1 for f in self._proc_jobs.values() if f and not f.done())
+            jp2_busy = sum(1 for f in self._jobs.values() if f and not f.done())
+            ocr_busy = sum(1 for f in self._ocr_jobs.values() if f and not f.done())
+            page_busy = sum(1 for f in self._page_jobs.values() if f and not f.done())
+            meta_busy = sum(1 for f in self._meta_jobs.values() if f and not f.done())
+            pkg_busy = sum(1 for j in self._pkg_jobs.values() if isinstance(j, dict) and j.get("status") in ("queued", "running"))
+        sync_busy = 1 if (hasattr(self, "archive_sync") and self.archive_sync.is_busy()) else 0
+        total = (1 if capturing else 0) + proc_busy + jp2_busy + ocr_busy + page_busy + meta_busy + pkg_busy + sync_busy
+        reasons: list[str] = []
+        if capturing:
+            reasons.append("capture")
+        if proc_busy or jp2_busy or ocr_busy or page_busy or meta_busy:
+            reasons.append(f"{proc_busy + jp2_busy + ocr_busy + page_busy + meta_busy} background job(s)")
+        if pkg_busy:
+            reasons.append(f"{pkg_busy} packaging job(s)")
+        if sync_busy:
+            reasons.append("archive sync")
+        return {
+            "active_count": total,
+            "capturing": capturing,
+            "processing": proc_busy + jp2_busy + ocr_busy + page_busy + meta_busy,
+            "packaging": pkg_busy,
+            "archive_sync": sync_busy,
+            "reasons": reasons,
+        }
+
+    def wait_until_idle(self, timeout_s: float = 12.0, poll_s: float = 0.25) -> dict:
+        """Wait for in-flight station captures, background jobs, and uploads to finish before update/restart."""
+        snap = self.active_work_summary()
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        while snap["active_count"] > 0 and time.monotonic() < deadline:
+            time.sleep(min(max(0.05, float(poll_s)), max(0.01, deadline - time.monotonic())))
+            snap = self.active_work_summary()
+        return snap
+
     def maintenance_status(self) -> dict:
+        with self._capture_lock:
+            up = dict(self._update_pause)
+        if up.get("enabled"):
+            return {
+                "enabled": True,
+                "reason": str(up.get("reason") or "Software update & restart in progress"),
+                "started_at": up.get("started_at"),
+                "started_by": str(up.get("started_by") or "station-auto"),
+                "local_update_pause": True,
+            }
         if not (hasattr(self, "portal") and self.portal.enrolled):
             return {"enabled": False, "reason": "", "started_at": None, "started_by": ""}
         m = self.portal.state.get("maintenance")

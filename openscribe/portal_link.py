@@ -49,6 +49,8 @@ class PortalLink:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+        self._upd_lock = threading.Lock()
+        self._upd_waiting = False
         self.state = self._read(STATE_FILE) or {}
         cached = self._read(CACHE_FILE)
         if self.enrolled and cached:
@@ -345,19 +347,20 @@ class PortalLink:
                     pull_all_camera_configs(self.station)
                     ran = True
                 elif cmd_name == "self_update":
-                    from . import updater
-                    repo_dir = Path(__file__).resolve().parent.parent
                     t_commit = str(cmd.get("target_commit") or "") if isinstance(cmd, dict) else ""
-                    res = updater.apply_update(
-                        repo_dir, self.station.root, trigger="portal",
-                        requested_by="portal", target_commit=t_commit,
-                        fallback_version=self.station.s.software, restart=False,
+                    res = self._pause_and_apply_update(
+                        target_commit=t_commit, trigger="portal", requested_by="portal",
+                        restart=False, quiesce_timeout_s=5.0, _allow_bg_wait=False,
                     )
                     if res.get("ok") and res.get("changed") and not res.get("queued_for_host"):
                         pending_restart = ("self_update", "portal")
                     ran = True
                 elif cmd_name == "restart_service":
                     from . import updater
+                    if hasattr(self.station, "set_update_pause"):
+                        self.station.set_update_pause(True, "Station restarting by Portal request…", started_by="portal")
+                    if hasattr(self.station, "wait_until_idle"):
+                        self.station.wait_until_idle(timeout_s=5.0)
                     updater.mark_restarting(self.station.root, requested_by="portal", trigger="portal")
                     pending_restart = ("restart_service", "portal")
                     ran = True
@@ -373,12 +376,10 @@ class PortalLink:
                 tgt_short = str(target_rel.get("commit") or tgt_sha[:7])
                 ust = updater.load_update_state(self.station.root)
                 mismatch = bool(cur_sha and tgt_sha and not updater._commits_match(cur_sha, tgt_sha))
-                capturing = hasattr(self.station, "is_capturing") and self.station.is_capturing(2.0)
-                if self.station.s.auto_update and mismatch and not ust.get("pending_request") and not capturing:
-                    res = updater.apply_update(
-                        repo_dir, self.station.root, trigger="auto",
-                        requested_by="portal-auto", target_commit=tgt_sha,
-                        fallback_version=self.station.s.software, restart=False,
+                if self.station.s.auto_update and mismatch and not ust.get("pending_request"):
+                    res = self._pause_and_apply_update(
+                        target_commit=tgt_sha, trigger="auto", requested_by="portal-auto",
+                        restart=False, quiesce_timeout_s=5.0, _allow_bg_wait=True,
                     )
                     if res.get("ok") and res.get("changed") and not res.get("queued_for_host"):
                         pending_restart = pending_restart or ("auto_update", "portal-auto")
@@ -431,6 +432,76 @@ class PortalLink:
                 except Exception as exc:
                     log.warning("Pending online catch-up error: %s", exc)
         return self.status()
+
+    def _pause_and_apply_update(
+        self,
+        *,
+        target_commit: str = "",
+        trigger: str = "auto",
+        requested_by: str = "portal-auto",
+        restart: bool = False,
+        quiesce_timeout_s: float = 5.0,
+        _allow_bg_wait: bool = True,
+    ) -> dict:
+        """Pause new station captures/uploads, wait for active tasks to drain, then update cleanly."""
+        from . import updater
+        repo_dir = Path(__file__).resolve().parent.parent
+        short = target_commit[:7] if target_commit else "latest"
+        if hasattr(self.station, "set_update_pause"):
+            self.station.set_update_pause(
+                True,
+                f"Pausing station capture & uploads for update ({short})…",
+                started_by=requested_by or trigger,
+            )
+        busy = (
+            self.station.wait_until_idle(timeout_s=quiesce_timeout_s)
+            if hasattr(self.station, "wait_until_idle")
+            else {"active_count": 0, "reasons": []}
+        )
+        if busy.get("active_count", 0) > 0:
+            why = ", ".join(busy.get("reasons") or [f"{busy['active_count']} active task(s)"])
+            st = updater.save_update_state(self.station.root, {
+                **updater.load_update_state(self.station.root),
+                "state": "waiting_for_idle",
+                "message": f"Station paused; waiting for active work ({why}) before updating to {short}.",
+            })
+            if _allow_bg_wait:
+                with self._upd_lock:
+                    already = self._upd_waiting
+                    if not already:
+                        self._upd_waiting = True
+                if not already:
+                    def _bg_wait() -> None:
+                        try:
+                            if hasattr(self.station, "wait_until_idle"):
+                                self.station.wait_until_idle(timeout_s=600.0, poll_s=1.0)
+                            res = self._pause_and_apply_update(
+                                target_commit=target_commit, trigger=trigger, requested_by=requested_by,
+                                restart=True, quiesce_timeout_s=0.0, _allow_bg_wait=False,
+                            )
+                            if res.get("deferred_until_idle") and hasattr(self.station, "set_update_pause"):
+                                self.station.set_update_pause(False)
+                        finally:
+                            with self._upd_lock:
+                                self._upd_waiting = False
+                    threading.Thread(target=_bg_wait, daemon=True, name="station-quiesce-upd").start()
+            elif hasattr(self.station, "set_update_pause"):
+                # Non-background caller stays unblocked rather than deadlocking if active work still running
+                self.station.set_update_pause(False)
+            return {"ok": True, "changed": False, "deferred_until_idle": True, "busy": busy, "update_state": st}
+
+        res = updater.apply_update(
+            repo_dir, self.station.root,
+            trigger=trigger,
+            requested_by=requested_by,
+            target_commit=target_commit,
+            fallback_version=self.station.s.software,
+            restart=restart,
+        )
+        will_restart = bool(res.get("ok") and res.get("changed") and not res.get("queued_for_host"))
+        if not will_restart and not res.get("queued_for_host") and hasattr(self.station, "set_update_pause"):
+            self.station.set_update_pause(False)
+        return res
 
     def _apply(self, cfg: dict, startup: bool = False) -> None:
         """Put the portal's answer into effect: collection sets, central settings, agents."""

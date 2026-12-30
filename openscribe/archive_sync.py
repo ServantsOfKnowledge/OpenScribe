@@ -40,9 +40,13 @@ class ArchiveSyncWorker:
         self.station = station
         self._http = http
         self._lock = threading.Lock()
+        self._active_sync = False
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def is_busy(self) -> bool:
+        return bool(self._active_sync or self._lock.locked())
 
     def _yield_to_capture(self) -> None:
         """Pause briefly between chunks while live camera capture is active so scan latency stays minimal."""
@@ -233,6 +237,7 @@ class ArchiveSyncWorker:
             raise ArchiveSyncError(f"No packaged files ready to archive for {ident}", 409)
 
         with self._lock:
+            self._active_sync = True
             self.station.store.set_archive_sync(uid, archive_sync_state="syncing", archive_last_error="")
             self.station.store.add_archive_log(
                 item_id=uid, identifier=ident, action="sync_started",
@@ -290,6 +295,8 @@ class ArchiveSyncWorker:
                     status="error", detail={"error": msg},
                 )
                 raise
+            finally:
+                self._active_sync = False
 
     def verify_remote(self, item: dict, expected_files: dict[str, str] | None = None, verify_hashes: bool = True) -> dict:
         if expected_files is None:
