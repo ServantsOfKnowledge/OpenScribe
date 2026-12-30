@@ -1,4 +1,5 @@
 fastapi
+python-multipart
 uvicorn
 pillow
 httpx                 # talks to the central portal
