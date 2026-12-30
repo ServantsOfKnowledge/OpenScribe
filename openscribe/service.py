@@ -29,6 +29,7 @@ import urllib.request
 import uuid
 import zipfile
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
@@ -88,6 +89,9 @@ class Station:
         self._isbn_fetcher = isbn_fetcher
         self._page_num_reader = None
         self._jobs_lock = threading.Lock()
+        self._capture_lock = threading.Lock()
+        self._capture_inflight = 0
+        self._last_capture_at = 0.0
         workers = settings.worker_count()
         # Separate pools so foreground capture & preview thumbnails never queue behind JP2/OCR CPU work
         self._capture_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cap")
@@ -135,6 +139,54 @@ class Station:
         """Warm up persistent gphoto2/tethered camera sessions ahead of first trigger."""
         active = roles or list(self.s.active_roles())
         return self.rig.prewarm(active)
+
+    @contextmanager
+    def _capture_guard(self):
+        with self._capture_lock:
+            self._capture_inflight += 1
+        try:
+            yield
+        finally:
+            with self._capture_lock:
+                self._capture_inflight = max(0, self._capture_inflight - 1)
+                self._last_capture_at = time.monotonic()
+
+    def is_capturing(self, window_s: float = 1.25) -> bool:
+        """True while a camera shot is executing or finished within `window_s`."""
+        with self._capture_lock:
+            return self._capture_inflight > 0 or (
+                self._last_capture_at > 0 and (time.monotonic() - self._last_capture_at) < window_s
+            )
+
+    def _bg_yield_if_capturing(self) -> None:
+        deadline = time.monotonic() + 1.0
+        while self.is_capturing(0.4) and time.monotonic() < deadline:
+            time.sleep(0.03)
+
+    def maintenance_status(self) -> dict:
+        if not (hasattr(self, "portal") and self.portal.enrolled):
+            return {"enabled": False, "reason": "", "started_at": None, "started_by": ""}
+        m = self.portal.state.get("maintenance")
+        if not isinstance(m, dict):
+            return {"enabled": False, "reason": "", "started_at": None, "started_by": ""}
+        return {
+            "enabled": bool(m.get("enabled")),
+            "reason": str(m.get("reason") or ""),
+            "started_at": m.get("started_at"),
+            "started_by": str(m.get("started_by") or ""),
+        }
+
+    def is_maintenance_paused(self) -> bool:
+        return bool(self.maintenance_status().get("enabled"))
+
+    def _require_not_maintenance(self, action: str = "continue") -> None:
+        m = self.maintenance_status()
+        if m.get("enabled"):
+            reason = m.get("reason") or "Portal server maintenance is in progress"
+            raise WorkflowError(
+                f"Station paused for Portal maintenance ({reason}). Please wait until the administrator clears maintenance mode on the Portal before trying to {action}.",
+                503,
+            )
 
     @staticmethod
     def _usb_port_key(port: str) -> tuple[int, int, str]:
@@ -2349,6 +2401,7 @@ class Station:
             self.store.update_leaf(item["id"], target["leaf_number"], qa_notes=json.dumps(notes))
 
     def shoot_spread(self, identifier: str, actor: dict | None = None, *, after_leaf: int | None = None) -> list[dict]:
+        self._require_not_maintenance("shoot pages")
         item = self._item(identifier)
         self._require_state(item, CAPTURING, "shoot")
         if self._item_scan_mode(item) == "folio":
@@ -2367,25 +2420,26 @@ class Station:
             self._wait_processing(identifier)
             self._wait_jp2(identifier)
             self._wait_ocr(identifier)
-        shots = self.rig.shoot(list(SPREAD_SIDES), {"left": "color_card", "right": "cover"} if first else None)
-        if inserting:
-            self._push_undo(item, "Insert spread")
-            mapping = self.store.shift_leaves_from(item["id"], insert_at, 2)
-            self._rename_leaf_files(identifier, mapping)
-        else:
-            self._push_undo_append(item, "Shoot spread", insert_at)
-        self._begin_scribing(item, actor)
-        types = {"left": "Color Card", "right": "Cover"} if first else {}
-        if self.s.background_process and not inserting:
-            # Write raw JPEGs + quick thumbs on the dedicated capture pool (never behind JP2/OCR)
-            futs = [
-                self._capture_pool.submit(self._add_leaf, item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
-                for i, role in enumerate(SPREAD_SIDES)
-            ]
-            added = [f.result() for f in futs]
-        else:
-            added = [self._add_leaf(item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
-                     for i, role in enumerate(SPREAD_SIDES)]
+        with self._capture_guard():
+            shots = self.rig.shoot(list(SPREAD_SIDES), {"left": "color_card", "right": "cover"} if first else None)
+            if inserting:
+                self._push_undo(item, "Insert spread")
+                mapping = self.store.shift_leaves_from(item["id"], insert_at, 2)
+                self._rename_leaf_files(identifier, mapping)
+            else:
+                self._push_undo_append(item, "Shoot spread", insert_at)
+            self._begin_scribing(item, actor)
+            types = {"left": "Color Card", "right": "Cover"} if first else {}
+            if self.s.background_process and not inserting:
+                # Write raw JPEGs + quick thumbs on the dedicated capture pool (never behind JP2/OCR)
+                futs = [
+                    self._capture_pool.submit(self._add_leaf, item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
+                    for i, role in enumerate(SPREAD_SIDES)
+                ]
+                added = [f.result() for f in futs]
+            else:
+                added = [self._add_leaf(item, insert_at + i, role, shots[role], types.get(role, "Normal"), actor)
+                         for i, role in enumerate(SPREAD_SIDES)]
         if inserting:
             self._event(item, f"spread_inserted_at_{insert_at}", actor)
         if not self.s.background_process:
@@ -2396,6 +2450,7 @@ class Station:
         return added
 
     def shoot_insert(self, identifier: str, actor: dict | None = None, *, after_leaf: int | None = None) -> dict:
+        self._require_not_maintenance("shoot an insert")
         item = self._item(identifier)
         self._require_state(item, CAPTURING, "shoot")
         mode = self._item_scan_mode(item)
@@ -2420,15 +2475,16 @@ class Station:
             self._wait_processing(identifier)
             self._wait_jp2(identifier)
             self._wait_ocr(identifier)
-        shot = self.rig.shoot(["insert"], {"insert": "color_card"} if first_card else None)["insert"]
-        if inserting:
-            self._push_undo(item, "Insert leaf")
-            mapping = self.store.shift_leaves_from(item["id"], insert_at, 1)
-            self._rename_leaf_files(identifier, mapping)
-        else:
-            self._push_undo_append(item, "Shoot folio", insert_at)
-        self._begin_scribing(item, actor)
-        added = self._add_leaf(item, insert_at, "insert", shot, "Color Card" if first_card else "Normal", actor)
+        with self._capture_guard():
+            shot = self.rig.shoot(["insert"], {"insert": "color_card"} if first_card else None)["insert"]
+            if inserting:
+                self._push_undo(item, "Insert leaf")
+                mapping = self.store.shift_leaves_from(item["id"], insert_at, 1)
+                self._rename_leaf_files(identifier, mapping)
+            else:
+                self._push_undo_append(item, "Shoot folio", insert_at)
+            self._begin_scribing(item, actor)
+            added = self._add_leaf(item, insert_at, "insert", shot, "Color Card" if first_card else "Normal", actor)
         if inserting:
             self._event(item, f"insert_inserted_at_{insert_at}", actor)
         if not self.s.background_process and added.get("page_type") != "Color Card":
@@ -2450,6 +2506,7 @@ class Station:
         kind = str(kind or "page").strip().lower()
         if kind not in ("page", "spread", "color_card"):
             raise WorkflowError("insert kind must be page, spread, or color_card", 422)
+        self._require_not_maintenance("insert captures")
         item = self._item(identifier)
         self._require_state(item, CAPTURING, "insert")
         mode = self._item_scan_mode(item)
@@ -4433,6 +4490,7 @@ class Station:
                 "pagination_check": seq, "alignment": self._alignment_summary(leaves)}
 
     def finish(self, identifier: str, actor: dict | None = None) -> dict:
+        self._require_not_maintenance("finish capture")
         item = self._item(identifier)
         self._require_state(item, ("scribing",), "finish capture")
         self._wait_processing(identifier)
@@ -4507,6 +4565,7 @@ class Station:
 
     # ---- package and queue -----------------------------------------------
     def package(self, identifier: str, actor: dict | None = None) -> dict:
+        self._require_not_maintenance("package a book")
         item = self._item(identifier)
         self._require_state(item, ("ready_for_packaging",), "package")
         self._wait_processing(identifier)
@@ -4553,6 +4612,7 @@ class Station:
 
     def package_async(self, identifier: str, *, send_to_repub: bool = False, destination: str | None = None, actor: dict | None = None) -> dict:
         """Queue packaging (and optional destination handoff) in a background worker so operator can start the next book."""
+        self._require_not_maintenance("package a book")
         item = self._item(identifier)
         uid = item["id"]
         self._require_state(item, ("ready_for_packaging",), "package")
@@ -4594,11 +4654,18 @@ class Station:
                 if self.s.generate_pdf_ocr:
                     self._wait_ocr(uid)
                 leaves_list = self.store.list_leaves(uid)
+                active_scribing = any(
+                    it["id"] != uid and it.get("state") == "scribing"
+                    for it in self.store.list_items()
+                )
+                pkg_workers = max(1, min(2, self.s.worker_count() // 2)) if (active_scribing or self.is_capturing()) else None
                 summary = build_package(
                     item=cur, leaves=leaves_list,
                     cset=self.collection_sets[cur["collection_set"]], settings=self.s,
                     item_dir=self.item_dir(uid), camera=self._camera_model(),
                     log=lambda event: self._event(cur, event, actor),
+                    max_workers=pkg_workers,
+                    yield_fn=self._bg_yield_if_capturing,
                 )
                 if self.s.generate_pdf_ocr:
                     with self._jobs_lock:
@@ -4897,6 +4964,7 @@ class Station:
         return target
 
     def queue_upload(self, identifier: str, actor: dict | None = None, *, destination: str | None = None) -> dict:
+        self._require_not_maintenance("queue or push an upload")
         item = self._item(identifier)
         ident = item["identifier"]
         self._require_state(item, ("packaging_completed",), "queue the upload")
@@ -5137,12 +5205,14 @@ class Station:
         }
 
     def sync_archive(self, identifier: str, actor: dict | None = None) -> dict:
+        self._require_not_maintenance("sync archives to Portal")
         item = self._item(identifier)
         res = self.archive_sync.sync_item(item["id"])
         self._event(item, f"archive_synced ({res.get('files', 0)} files)", actor)
         return res
 
     def verify_archive(self, identifier: str) -> dict:
+        self._require_not_maintenance("verify archives on Portal")
         item = self._item(identifier)
         uid = item["id"]
         deliverables = self.archive_sync.collect_deliverables(item, refresh_history=False)
@@ -5173,6 +5243,7 @@ class Station:
 
     def prune_verified_local(self, identifier: str, *, mode: str = "raw_only", actor: dict | None = None) -> dict:
         """Delete local raw/work files ONLY after live verification of local checksums AND Portal + all backup folders."""
+        self._require_not_maintenance("prune local files")
         if mode not in ("raw_only", "full_local"):
             raise WorkflowError("Prune mode must be 'raw_only' or 'full_local'", 422)
         item = self._item(identifier)

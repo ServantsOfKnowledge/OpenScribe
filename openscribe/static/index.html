@@ -534,6 +534,7 @@ tr.inactive td{color:#9a9a98}
   <span class="agent" id="agent" hidden></span>
 </header>
 <div class="upd-banner" id="updateBanner" hidden role="status"></div>
+<div class="upd-banner restart" id="maintBanner" hidden role="status"></div>
 <main id="view"></main>
 <footer class="site">OpenScribe, developed by <a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a> · Packages go to Repub · <a href="/handbook" target="_blank" rel="noopener">Handbook</a> · <a href="/guide#arch" target="_blank" rel="noopener">Docs &amp; Architecture</a> · <a href="/guide#brochure" target="_blank" rel="noopener">Brochure</a> · <a href="/guide#standards" target="_blank" rel="noopener">Archival Standards</a></footer>
 <div id="edge-stack" class="edge-stack" aria-live="polite"></div>
@@ -957,6 +958,24 @@ function renderPkgJobs(pj = null) {
   applyBadge($('#fsPkgJobsBtn'));
   schedulePkgPoll();
 }
+function renderMaintBanner(m) {
+  const b = $('#maintBanner');
+  if (!b) return;
+  if (!m || !m.enabled) { b.hidden = true; b.innerHTML = ''; return; }
+  b.hidden = false;
+  const reason = m.reason ? ` — ${esc(m.reason)}` : '';
+  b.innerHTML = `<div class="upd-banner-msg"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#d97706"></span><b>Portal Maintenance Pause Active${reason}:</b> <span>Scanning, packaging, and archive sync are paused until the Portal admin clears maintenance mode.</span></div>
+    <div class="upd-banner-acts"><button type="button" class="sm" id="checkMaintBtn">Check status now</button></div>`;
+  $('#checkMaintBtn', b).onclick = async () => {
+    try {
+      await api('POST', '/api/portal/sync');
+      const s = await api('GET', '/api/auth/status');
+      renderMaintBanner(s.maintenance);
+      if (s.portal) renderPortal({...cfg.portal, ...s.portal});
+      if (s.maintenance && !s.maintenance.enabled) say('Portal maintenance ended — station resumed.');
+    } catch (err) { say(err.message, true); }
+  };
+}
 function renderPortal(p) {
   if (p) cfg.portal = p;
   const ind = $('#portalind'), pt = cfg && cfg.portal;
@@ -978,7 +997,7 @@ const refreshLiveCams = async () => {
 setInterval(refreshLiveCams, 15000);
 window.addEventListener('focus', refreshLiveCams);
 document.addEventListener('fullscreenchange', () => { if (item && ['capture', 'pages'].includes(tab)) render(); });
-setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled && !busy && !captureInFlight && !queuedCapture && !document.hidden) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); } catch (e) {} } }, 30000);
+setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled && !busy && !captureInFlight && !queuedCapture && !document.hidden) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); renderMaintBanner(s.maintenance); } catch (e) {} } }, 30000);
 function setNav(page) {
   syncScribeFullscreen(true);
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
@@ -7029,7 +7048,7 @@ function showSignIn(note = '', setup = false, station = null, sokPortal = null, 
 }
 async function enter(agent) {
   signedIn(agent);
-  cfg = await api('GET', '/api/config'); renderCams(); renderReleasePill();
+  cfg = await api('GET', '/api/config'); renderCams(); renderReleasePill(); renderMaintBanner(cfg && cfg.portal ? cfg.portal.maintenance : null);
   if (cfg && cfg.sok_portal && cfg.sok_portal.enabled && me && me.source === 'sok_mantapa') {
     ensureMantapaOptions(false);
   }
@@ -7039,7 +7058,7 @@ async function enter(agent) {
 
 (async function start() {
   const status = await api('GET', '/api/auth/status');
-  releaseMeta = status.station || null; renderReleasePill();
+  releaseMeta = status.station || null; renderReleasePill(); renderMaintBanner(status.maintenance);
   if (status.setup_needed) return showSignIn('', true, status.station, status.sok_portal);
   if (status.require_approved_auth && status.enroll_needed && !(status.sok_portal && status.sok_portal.enabled)) {
     return showSignIn('', true, status.station, status.sok_portal, {requireApprovedAuth: true});

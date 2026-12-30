@@ -89,7 +89,8 @@ class PortalLink:
                 "revoked": bool(self.state.get("revoked")),
                 "pending_online_books": len(open_items),
                 "unsynced_books": unsynced,
-                "local_staged_books": staged}
+                "local_staged_books": staged,
+                "maintenance": self.station.maintenance_status()}
 
     # ---- http -----------------------------------------------------------------
     def _client(self):
@@ -299,11 +300,22 @@ class PortalLink:
                 ]
             resync_needed = [str(x) for x in (acks.get("resync_uuids") or []) if x and str(x) not in sent_resync]
             self.state["resync_uuids"] = resync_needed[:200]
+            prev_maint = bool((self.state.get("maintenance") or {}).get("enabled"))
+            raw_maint = answer.get("maintenance") if isinstance(answer.get("maintenance"), dict) else {}
+            maint_clean = {
+                "enabled": bool(raw_maint.get("enabled", False)),
+                "reason": str(raw_maint.get("reason") or ""),
+                "started_at": raw_maint.get("started_at"),
+                "started_by": str(raw_maint.get("started_by") or ""),
+            }
             self.state.update(last_sync=time.time(), last_error=None, revoked=False,
-                              station_name=answer["station"]["name"], center=answer["station"].get("center"))
+                              station_name=answer["station"]["name"], center=answer["station"].get("center"),
+                              maintenance=maint_clean)
             self._write(CACHE_FILE, answer)
             self._apply(answer)
             self._save_state()
+            if prev_maint and not maint_clean["enabled"] and hasattr(self.station, "archive_sync"):
+                self.station.archive_sync.wake()
             if _run_commands:
                 commands = list(answer.get("commands") or [])
         if resync_needed and _allow_resync:
@@ -312,7 +324,7 @@ class PortalLink:
             except Exception as exc:
                 log.info("Follow-up portal resync failed: %s", exc)
         if _run_commands:
-            ran = False
+            ran = bool(maint_clean["enabled"] != prev_maint)
             cameras_update = answer.get("cameras_update")
             if isinstance(cameras_update, dict) and cameras_update:
                 try:

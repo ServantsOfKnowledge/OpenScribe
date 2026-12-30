@@ -171,3 +171,60 @@ def test_auto_package_orig_raw_sync_and_verified_prune(tmp_path):
         assert out_data["archive"]["local_pruned_at"] is not None
     finally:
         station.close()
+
+
+def test_station_maintenance_pause_and_resume(tmp_path):
+    portal = TestClient(portal_app.create_app(data_dir=str(tmp_path / "portal")), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "maint-scribe.local", "center_id": cid}).json()
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        sim_size=(400, 300),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        actor = {"id": 1, "username": "om@sok.in", "name": "Om", "role": "admin"}
+        item = station.create_item(
+            identifier="maint_book_station",
+            title="Maintenance Book",
+            collection_set="ServantsOfKnowledge-Print",
+            actor=actor,
+        )
+        uid = item["id"]
+        station.shoot_spread(uid, actor=actor)
+
+        # Admin enables maintenance mode on Portal
+        assert portal.put("/api/maintenance", json={"enabled": True, "reason": "Upgrade Portal storage"}).status_code == 200
+        station.portal.sync_now()
+        assert station.is_maintenance_paused() is True
+        assert station.maintenance_status()["reason"] == "Upgrade Portal storage"
+
+        # Station pauses shooting, finishing, packaging, and archive sync cleanly (503)
+        with pytest.raises(WorkflowError, match="Portal maintenance") as exc_info:
+            station.shoot_spread(uid, actor=actor)
+        assert exc_info.value.status == 503
+        with pytest.raises(WorkflowError, match="Portal maintenance"):
+            station.finish(uid, actor=actor)
+        assert station.archive_sync.sync_pending().get("paused_maintenance") is True
+
+        # Portal reflects that station acknowledged maintenance pause
+        m_info = portal.get("/api/maintenance").json()
+        assert m_info["stations_paused"] >= 1
+
+        # Admin clears maintenance -> next sync unpauses station immediately
+        assert portal.put("/api/maintenance", json={"enabled": False}).status_code == 200
+        station.portal.sync_now()
+        assert station.is_maintenance_paused() is False
+
+        added = station.shoot_spread(uid, actor=actor)
+        assert len(added) == 2
+    finally:
+        station.close()
+

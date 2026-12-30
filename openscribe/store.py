@@ -735,7 +735,7 @@ class Store:
             rows = c.execute(
                 "SELECT * FROM items WHERE state IN ('packaging_completed', 'upload_queued', 'uploaded') "
                 "AND (local_pruned_at IS NULL) "
-                "AND archive_sync_state IN ('', 'pending', 'syncing', 'error') "
+                "AND archive_sync_state IN ('', 'pending', 'syncing', 'error', 'paused_maintenance') "
                 "ORDER BY updated_at ASC"
             ).fetchall()
         return [dict(r) for r in rows]

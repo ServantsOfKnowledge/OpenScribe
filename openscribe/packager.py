@@ -263,7 +263,8 @@ def digests(path: Path) -> dict:
             "crc32": f"{crc & 0xFFFFFFFF:08x}", "sha256": sha256.hexdigest()}
 
 
-def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_dir: Path, camera: str, log) -> dict:
+def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_dir: Path, camera: str, log,
+                  max_workers: int | None = None, yield_fn=None) -> dict:
     """Run the packaging steps and return a summary. `log(event)` records each status event."""
     pkg_dir = item_dir / "package"
     stack_dir = item_dir / "imagestack"
@@ -286,10 +287,18 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
             reused += 1
         else:
             jobs.append((src, dst))
-    workers = settings.worker_count() if hasattr(settings, "worker_count") else (os.cpu_count() or 1)
+    workers = max(1, int(max_workers)) if max_workers is not None else (
+        settings.worker_count() if hasattr(settings, "worker_count") else (os.cpu_count() or 1)
+    )
     jp2_threads = max(1, (os.cpu_count() or 2) // max(1, workers))
+
+    def _jp2_job(job):
+        if yield_fn:
+            yield_fn()
+        return convert_to_jp2(job[0], job[1], settings.jp2_ratio, threads=jp2_threads)
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(lambda job: convert_to_jp2(job[0], job[1], settings.jp2_ratio, threads=jp2_threads), jobs))
+        list(pool.map(_jp2_job, jobs))
         shutil.rmtree(cache, ignore_errors=True)
         log("image_stack_created")
 
@@ -302,6 +311,8 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         members = [stack_dir / f"{leaf['leaf_number']:04d}.jp2" for leaf in leaves] + [scandata_path]
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:  # JP2 does not compress further
             for member in members:
+                if yield_fn:
+                    yield_fn()
                 zf.write(member, arcname=member.name)
         log("preimage_zip_created")
 
@@ -322,6 +333,8 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
             orig_zip_path = pkg_dir / f"{identifier}_orig_raw.zip"
             with zipfile.ZipFile(orig_zip_path, "w", zipfile.ZIP_STORED) as zf:  # untouched masters stored verbatim
                 for rf in orig_raw_files:
+                    if yield_fn:
+                        yield_fn()
                     zf.write(rf, arcname=rf.name)
             files_map[orig_zip_path.name] = digests(orig_zip_path)
             raw_hashes = list(pool.map(digests, orig_raw_files))

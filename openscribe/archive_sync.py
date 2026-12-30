@@ -44,6 +44,19 @@ class ArchiveSyncWorker:
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
 
+    def _yield_to_capture(self) -> None:
+        """Pause briefly between chunks while live camera capture is active so scan latency stays minimal."""
+        deadline = time.monotonic() + 2.0
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            if hasattr(self.station, "is_capturing") and self.station.is_capturing():
+                time.sleep(0.08)
+            else:
+                break
+        if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
+            maint = self.station.maintenance_status()
+            reason = maint.get("reason") or "Portal maintenance in progress"
+            raise ArchiveSyncError(f"Portal maintenance active: {reason}", 503)
+
     def _portal_creds(self) -> tuple[str, str]:
         p = self.station.portal
         url = (p.state.get("url") or "").strip().rstrip("/")
@@ -189,6 +202,7 @@ class ArchiveSyncWorker:
         with path.open("rb") as fh:
             fh.seek(offset)
             while offset < size or size == 0:
+                self._yield_to_capture()
                 buf = fh.read(chunk_size) if size > 0 else b""
                 if size > 0 and not buf:
                     break
@@ -252,6 +266,22 @@ class ArchiveSyncWorker:
                     detail={"safe_to_delete": verify.get("safe_to_delete"), "summary": summary, "errors": verify.get("errors", [])},
                 )
                 return {"ok": True, "state": state, "files": len(files), "verify": verify}
+            except ArchiveSyncError as exc:
+                if exc.status == 503:
+                    msg = str(exc)[:400]
+                    self.station.store.set_archive_sync(uid, archive_sync_state="paused_maintenance", archive_last_error=msg)
+                    self.station.store.add_archive_log(
+                        item_id=uid, identifier=ident, action="sync_paused_maintenance",
+                        status="warn", detail={"error": msg},
+                    )
+                    raise
+                msg = str(exc)[:400]
+                self.station.store.set_archive_sync(uid, archive_sync_state="error", archive_last_error=msg)
+                self.station.store.add_archive_log(
+                    item_id=uid, identifier=ident, action="sync_failed",
+                    status="error", detail={"error": msg},
+                )
+                raise
             except Exception as exc:
                 msg = str(exc)[:400]
                 self.station.store.set_archive_sync(uid, archive_sync_state="error", archive_last_error=msg)
@@ -281,16 +311,24 @@ class ArchiveSyncWorker:
     def sync_pending(self) -> dict:
         if not (self.station.s.archive_sync_enabled and self.station.portal.enrolled):
             return {"synced": 0, "errors": []}
+        if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
+            return {"synced": 0, "paused_maintenance": True, "errors": []}
         pending = self.station.store.items_archive_pending()
         synced = 0
         errors = []
         for item in pending:
+            if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
+                break
             pkg_dir = self.station.item_dir(item["id"]) / "package"
             if not (pkg_dir / f"{item['identifier']}_preimage.zip").is_file():
                 continue
             try:
                 self.sync_item(item["id"])
                 synced += 1
+            except ArchiveSyncError as exc:
+                if exc.status == 503:
+                    break
+                errors.append(f"{item['identifier']}: {exc}")
             except Exception as exc:
                 errors.append(f"{item['identifier']}: {exc}")
         return {"synced": synced, "errors": errors}

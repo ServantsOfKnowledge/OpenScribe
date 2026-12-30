@@ -224,6 +224,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
                 "agent": auth.public(op),
                 "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center, "software": f"openscribe-{APP_VERSION}", "release": RELEASE_LABEL, "codename": RELEASE_CODENAME, "update": updater.public_update_summary(station.root)},
                 "portal": {"enrolled": p["enrolled"], "url": p["url"], "online": p["online"]},
+                "maintenance": station.maintenance_status(),
                 "sok_portal": station.mantapa.public_config()}
 
     @app.post("/api/auth/enroll")

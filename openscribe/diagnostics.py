@@ -846,6 +846,7 @@ def collect_diagnostics(station, *, cameras: list[dict] | None = None) -> dict:
         "opencv": importlib.util.find_spec("cv2") is not None,
         "build": build_info,
         "update_state": update_state,
+        "maintenance_paused": bool(station.is_maintenance_paused()) if hasattr(station, "is_maintenance_paused") else False,
         "tools": {
             "gphoto2": gphoto2_version(),
             "tesseract": bool(ocr_caps.get("tesseract_available")),
