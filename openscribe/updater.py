@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -96,11 +97,23 @@ def _deploy_mode(repo_dir: Path) -> str:
     return "package"
 
 
+def parse_release_label(text: str) -> str:
+    """Parse `vX.Y.Z · Codename` from python config/app source text."""
+    src = str(text or "")
+    vm = re.search(r'(?:APP_VERSION|RELEASE_VERSION)\s*=\s*["\']([^"\']+)["\']', src)
+    cm = re.search(r'RELEASE_CODENAME\s*=\s*["\']([^"\']+)["\']', src)
+    if not vm:
+        return ""
+    ver = vm.group(1).strip().lstrip("v")
+    code = cm.group(1).strip() if cm else ""
+    return f"v{ver} · {code}" if code else f"v{ver}"
+
+
 def current_build_info(
     repo_dir: Path,
     data_dir: Path,
     *,
-    fallback_version: str = "v0.3.0 · Nalanda",
+    fallback_version: str = "v0.4.0 · Takshashila",
     env_prefix: str = "OPENSCRIBE",
 ) -> dict:
     """Return current running version, commit SHA, timestamp, and deployment mode."""
@@ -187,8 +200,16 @@ def current_build_info(
     if not commit and full_commit:
         commit = full_commit[:7]
 
+    code_ver = ""
+    cfg_py = repo_dir / "openscribe" / "config.py"
+    if cfg_py.is_file():
+        try:
+            code_ver = parse_release_label(cfg_py.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            pass
+
     return {
-        "version": tag or fallback_version,
+        "version": tag or code_ver or fallback_version,
         "commit": commit,
         "full_commit": full_commit or commit,
         "branch": branch,
@@ -301,6 +322,8 @@ def check_remote_release(
     latest_full = ""
     latest_short = ""
     latest_tag = ""
+    remote_code_ver = ""
+    commits_ahead = None
     source = ""
     err = ""
 
@@ -310,6 +333,13 @@ def check_remote_release(
             latest_full = head_out.split()[0].strip()
             latest_short = latest_full[:7]
             source = "git"
+            _run_git(repo_dir, ["fetch", "--quiet", "origin", branch], timeout=15.0)
+            cfg_txt = _run_git(repo_dir, ["show", f"origin/{branch}:openscribe/config.py"], timeout=10.0)
+            if cfg_txt:
+                remote_code_ver = parse_release_label(cfg_txt)
+            ahead_s = _run_git(repo_dir, ["rev-list", "--count", f"HEAD..origin/{branch}"], timeout=10.0)
+            if ahead_s and ahead_s.isdigit():
+                commits_ahead = int(ahead_s)
             tags_out = _run_git(repo_dir, ["ls-remote", "--tags", "--sort=-v:refname", "origin"], timeout=15.0)
             if tags_out:
                 for line in tags_out.splitlines():
@@ -339,6 +369,16 @@ def check_remote_release(
             err = err or f"GitHub check skipped/offline ({exc})"
 
         try:
+            req_cfg = urllib.request.Request(
+                f"https://api.github.com/repos/{github_repo}/contents/openscribe/config.py?ref={branch}",
+                headers={**headers, "Accept": "application/vnd.github.raw+json"},
+            )
+            with urllib.request.urlopen(req_cfg, timeout=6.0) as resp_c:
+                remote_code_ver = parse_release_label(resp_c.read().decode("utf-8", errors="replace"))
+        except Exception:
+            pass
+
+        try:
             req_r = urllib.request.Request(
                 f"https://api.github.com/repos/{github_repo}/releases/latest",
                 headers=headers,
@@ -350,13 +390,15 @@ def check_remote_release(
             pass
 
     cur_full = current.get("full_commit") or current.get("commit") or ""
+    up_ver = latest_tag or remote_code_ver or latest_short or current.get("version", "")
     if latest_full:
         avail = bool(cur_full and not _commits_match(cur_full, latest_full))
         state_name = "update_available" if avail else "up_to_date"
+        ahead_txt = f", {commits_ahead} commit{'s' if commits_ahead == 1 else 's'} ahead" if commits_ahead else ""
         msg = (
-            f"Update available: {latest_tag or latest_short} (current {current.get('commit') or current.get('version')})"
+            f"Upcoming update: {up_ver} ({latest_short}{ahead_txt}) · Current: {current.get('version')} ({current.get('commit') or 'local'})"
             if avail
-            else f"Up to date at {current.get('commit') or current.get('version')}"
+            else f"Up to date: {current.get('version')} ({current.get('commit') or 'local'})"
         )
     else:
         avail = False
@@ -366,9 +408,10 @@ def check_remote_release(
     out = {
         **(load_update_state(data_dir) if data_dir else {}),
         "state": state_name,
-        "latest_version": latest_tag or latest_short or current.get("version", ""),
+        "latest_version": up_ver,
         "latest_commit": latest_short,
         "latest_full_commit": latest_full,
+        "commits_ahead": commits_ahead,
         "last_checked": now,
         "update_available": avail,
         "source": source,
@@ -387,7 +430,7 @@ def apply_update(
     trigger: str = "manual",
     requested_by: str = "",
     target_commit: str = "",
-    fallback_version: str = "v0.3.0 · Nalanda",
+    fallback_version: str = "v0.4.0 · Takshashila",
     env_prefix: str = "OPENSCRIBE",
     restart: bool = False,
 ) -> dict:

@@ -3163,9 +3163,11 @@ def test_release_version_and_fullscreen_brand_ui(tmp_path):
     client = TestClient(app, headers={"X-OpenScribe": "1"})
 
     auth_st = client.get("/api/auth/status").json()["station"]
+    from openscribe import updater as st_updater
     assert auth_st["release"] == RELEASE_LABEL
     assert auth_st["codename"] == RELEASE_CODENAME
-    assert "Nalanda" in RELEASE_LABEL
+    assert "Takshashila" in RELEASE_LABEL
+    assert st_updater.parse_release_label('APP_VERSION = "0.5.0"\nRELEASE_CODENAME = "Vikramashila"\n') == "v0.5.0 · Vikramashila"
 
     assert client.post("/api/auth/setup", json={"name": "Admin", "username": "admin", "password": "password123"}).status_code == 200
     cfg_st = client.get("/api/config").json()["station"]

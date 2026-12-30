@@ -1,6 +1,6 @@
 # SOK OpenScribe Server Archive, Multi-Tier Backups & Maintenance Admin Guide
 
-**Publisher:** Servants of Knowledge (`servantsofknowledge.in`) · **Release:** v0.3.0 · Nalanda
+**Publisher:** Servants of Knowledge (`servantsofknowledge.in`) · **Release:** v0.4.0 · Takshashila
 
 This administrator manual covers storage architecture, configuring **Primary / Secondary / Tertiary** archive folders on OpenScribe-Portal, tuning background packaging without degrading live camera capture, monitoring active backend work before disk maintenance, pausing the fleet in **Maintenance Mode**, and running pre-production stress tests.
 

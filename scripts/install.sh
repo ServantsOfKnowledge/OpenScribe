@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-APP_VERSION="0.3.0"
+APP_VERSION="0.4.0"
 PORTAL_URL=""
 ENROLL_CODE=""
 WHEEL_SRC=""

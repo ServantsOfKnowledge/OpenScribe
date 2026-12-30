@@ -606,7 +606,7 @@ const scanTimeTitle = i => {
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let focusDetailIdentOnRender = false;
 let releaseMeta = null;
-const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.3.0 · Nalanda';
+const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.4.0 · Takshashila';
 const updateMeta = () => (cfg && cfg.station && cfg.station.update) || (releaseMeta && releaseMeta.update) || {};
 function updateHintText(upd) {
   const ver = upd.latest_version || upd.latest_commit || 'a newer build';
@@ -6150,9 +6150,9 @@ async function loadSystemInfo() {
           </div>
         </div>
         <dl class="facts" style="max-width:860px">
-          <dt>Installed build</dt><dd class="small"><code>${esc(bld.commit || 'unknown')}</code> · ${esc(bld.version || h.software)} · <span class="qa-pill">${esc(bld.deploy_mode || (h.containerized ? 'docker' : 'git'))}</span></dd>
+          <dt>Current version</dt><dd class="small"><b>${esc(bld.version || h.release || h.software)}</b> · <code>${esc(bld.commit || 'local')}</code> · <span class="qa-pill">${esc(bld.deploy_mode || (h.containerized ? 'docker' : 'git'))}</span></dd>
+          <dt>Upcoming / latest remote</dt><dd class="small">${(ust.latest_version || ust.latest_commit) ? `<b>${esc(ust.latest_version || ust.latest_commit)}</b>${ust.latest_commit ? ` · <code>${esc(ust.latest_commit)}</code>` : ''}${ust.commits_ahead ? ` (${ust.commits_ahead} commit${ust.commits_ahead === 1 ? '' : 's'} ahead)` : ''}${ust.last_checked ? ' · checked ' + new Date(ust.last_checked * 1000).toLocaleString() : ''}` : '<span class="muted">Not checked yet — click Check for updates</span>'}</dd>
           <dt>Auto-update</dt><dd class="small">${upd.auto_update ? '<span class="qa-pill ok">Enabled</span> (syncs from Portal target release)' : '<span class="qa-pill">Manual</span> (change under Station → Settings)'}</dd>
-          ${ust.latest_commit ? `<dt>Latest remote</dt><dd class="small"><code>${esc(ust.latest_commit)}</code>${ust.last_checked ? ' · checked ' + new Date(ust.last_checked * 1000).toLocaleString() : ''}</dd>` : ''}
         </dl>
         <div id="stUpdMsg" class="small" style="margin-top:6px"></div>
       </div>

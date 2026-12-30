@@ -77,7 +77,7 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleDisplayName": "SOK OpenScribe",
             "CFBundleName": "SOK OpenScribe",
-            "CFBundleShortVersionString": "0.3.0",
+            "CFBundleShortVersionString": "0.4.0",
             "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "OpenScribe accesses connected cameras to digitize book pages.",
         },

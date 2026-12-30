@@ -64,7 +64,7 @@ DESTINATIONS = ("repub", "ia")
 CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 DEFAULT_MANTAPA_URL = "https://mantapa.servantsofknowledge.in"
 
 
@@ -77,7 +77,7 @@ def clean_mantapa_url(url: str) -> str:
     if clean.lower().endswith("/api"):
         clean = clean[:-4].rstrip("/")
     return clean
-RELEASE_CODENAME = "Nalanda"
+RELEASE_CODENAME = "Takshashila"
 RELEASE_LABEL = f"v{APP_VERSION} · {RELEASE_CODENAME}"
 DEFAULT_COLLECTION_SETS = resource_root() / "collection_sets.json"
 STATION_FILE = "station.json"
