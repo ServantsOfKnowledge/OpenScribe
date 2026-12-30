@@ -616,37 +616,19 @@ function updateHintText(upd) {
 function renderUpdateBanner() {
   const b = $('#updateBanner');
   if (!b) return;
-  const upd = updateMeta();
-  const active = !!(me && (upd.update_available || upd.restart_required));
-  if (!active) { b.hidden = true; return; }
-  const key = `${upd.state || ''}:${upd.latest_commit || upd.latest_version || ''}`;
-  if (sessionStorage.getItem('updDismissed') === key) { b.hidden = true; return; }
-  const isAdmin = !!(me && me.role === 'admin');
-  const ver = upd.latest_version || upd.latest_commit || '';
-  b.className = `upd-banner${upd.restart_required ? ' restart' : ''}`;
-  b.innerHTML = `<div class="upd-banner-msg"><span class="dot" style="background:${upd.restart_required ? 'var(--bad)' : '#d97706'}"></span><b>${upd.restart_required ? 'Restart required' : 'New update available'}:</b> <span>${esc(upd.restart_required ? 'An installed update needs a service restart to take effect.' : `${ver ? `Release ${ver} is ready.` : 'A newer OpenScribe build is ready.'}`)}</span></div>
-    <div class="upd-banner-acts">${isAdmin ? '<a href="#/station/system" style="display:inline-flex;align-items:center;padding:4px 10px;border:1px solid var(--ink);border-radius:7px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600;font-size:12.5px">Open Station Updates</a>' : '<span class="small muted">Ask a station admin to apply it under Station → System.</span>'}<button type="button" class="sm" id="updDismissBtn">Dismiss</button></div>`;
-  b.hidden = false;
-  $('#updDismissBtn', b).onclick = () => { sessionStorage.setItem('updDismissed', key); b.hidden = true; };
+  b.hidden = true;
 }
 function renderReleasePill() {
   const el = $('#releasePill');
   if (!el) return;
   const lbl = releaseLabel();
-  const upd = updateMeta();
   if (!lbl) { el.hidden = true; return; }
   const isAdmin = !!(me && me.role === 'admin');
-  el.classList.toggle('has-update', !!(upd.update_available && !upd.restart_required));
-  el.classList.toggle('needs-restart', !!upd.restart_required);
-  el.textContent = upd.restart_required ? `${lbl} · Restart required` : upd.update_available ? `${lbl} · New update` : lbl;
+  el.classList.remove('has-update', 'needs-restart');
+  el.textContent = lbl;
   el.href = isAdmin ? '#/station/system' : '#/guide';
-  el.title = (upd.update_available || upd.restart_required) ? updateHintText(upd) : (isAdmin ? `OpenScribe ${lbl} — Station updates & system info` : `OpenScribe ${lbl}`);
-  el.onclick = e => {
-    if (!isAdmin && (upd.update_available || upd.restart_required)) {
-      e.preventDefault();
-      say(`${updateHintText(upd)} Ask your station admin to update under Station → System.`);
-    }
-  };
+  el.title = isAdmin ? `OpenScribe ${lbl} — Station updates & system info` : `OpenScribe ${lbl}`;
+  el.onclick = null;
   el.hidden = false;
   renderUpdateBanner();
 }

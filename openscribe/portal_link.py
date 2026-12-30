@@ -373,7 +373,8 @@ class PortalLink:
                 tgt_short = str(target_rel.get("commit") or tgt_sha[:7])
                 ust = updater.load_update_state(self.station.root)
                 mismatch = bool(cur_sha and tgt_sha and not updater._commits_match(cur_sha, tgt_sha))
-                if self.station.s.auto_update and mismatch and not ust.get("pending_request"):
+                capturing = hasattr(self.station, "is_capturing") and self.station.is_capturing(2.0)
+                if self.station.s.auto_update and mismatch and not ust.get("pending_request") and not capturing:
                     res = updater.apply_update(
                         repo_dir, self.station.root, trigger="auto",
                         requested_by="portal-auto", target_commit=tgt_sha,

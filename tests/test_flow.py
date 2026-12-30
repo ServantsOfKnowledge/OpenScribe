@@ -3448,8 +3448,9 @@ def test_update_indication_and_portal_target_notice(tmp_path, monkeypatch):
     assert rst_upd["restart_required"] is True
 
     html = client.get("/").text
-    for marker in ('id="updateBanner"', '.rel-pill.has-update', '.rel-pill.needs-restart', 'function renderUpdateBanner()', 'New update'):
+    for marker in ('id="updateBanner"', 'function renderUpdateBanner()', 'b.hidden = true'):
         assert marker in html
+    assert '· New update' not in html
 
 
 def test_uuid_workspace_rename_with_stray_folder_and_migration(tmp_path):
