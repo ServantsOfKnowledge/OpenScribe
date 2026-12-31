@@ -102,23 +102,24 @@ OpenScribe splits QA into **fast on-station operator checks** (catching bad shot
 ### Stage 3: Portal Final QA & Release Sign-Off (OpenScribe-Portal — `#/books`)
 Once `<identifier>_preimage.zip` (and/or `_orig_raw.zip`) and `_meta.xml` are verified on Portal storage:
 
-1. **Queue:** The Portal Overview card (`Awaiting Final QA`) and **Books** filter (`QA Status: Pending Final QA`) list every book with `archive_primary_ok = 1` and `qa_status IN ('', 'pending')`.
+1. **Queue:** The Portal **Overview** tile (`Awaiting Final QA`) and **Books** filter (**`All QA states` → `Needs Final QA`**, `qa_status=pending`) list every book with `archive_primary_ok = 1` and `qa_status IN ('', 'pending')`.
 2. **Sample Inspection (`GET /api/stations/{id}/books/{identifier}/qa-samples`):**
+   - Opening a book shows **Final QA & Release Review** at the top-left (with Book Facts and compact, collapsible **Status history** on the right).
    - Portal inspects `scandata.json`, `_meta.xml`, `_preimage.zip`, and `_orig_raw.zip` without pulling full archives to the reviewer browser.
    - Selects up to **14 representative leaves**: always includes structural leaves (`Color Card`, `Cover`, `Title`, `Copyright`, `Contents`) plus evenly distributed body spreads from start to finish.
-   - Reviewer clicks any sample card to open full-resolution leaf preview (`GET /qa-image/{leaf_num}`, auto-rotated per `rotateDegree`).
+   - Reviewer clicks any sample card to open a **full-resolution lightbox preview** (`GET /qa-image/{leaf_num}`, auto-rotated per `rotateDegree`).
 3. **Server-Side PDF Assembly (`POST /api/stations/{id}/books/{identifier}/build-pdf`):**
-   - If the station did not build `<identifier>.pdf` locally (`generate_pdf_ocr = false` to save scan PC time), a Portal Admin / Center Admin clicks **Build Server PDF**.
+   - If the station did not build `<identifier>.pdf` locally (`generate_pdf_ocr = false` to save scan PC time), a Portal Admin / Center Admin clicks **`Build PDF on server`**.
    - Portal renders `<identifier>.pdf` directly on the server from archived `_preimage.zip` (or `_orig_raw.zip` fallback), writes it atomically to Primary, replicates to Secondary/Tertiary backups, and updates `.archive_manifest.json` + `archive_files`.
-   - Any archived deliverable (`_meta.xml`, `_preimage.zip`, `_orig_raw.zip`, `<identifier>.pdf`, OCR files) can be downloaded from **Deliverables** (`GET /api/stations/{id}/books/{identifier}/deliverable/{filename}`).
+   - Archived deliverables (`Download PDF`, `Preimage ZIP`, `Orig Raw ZIP`, `_meta.xml`) can be downloaded directly from the top-right buttons (`GET /api/stations/{id}/books/{identifier}/deliverable/{filename}`).
 4. **QA Decision (`POST /api/stations/{id}/books/{identifier}/qa`):**
    - Required roles: **`admin`** or **`center_admin`**.
    - Requires `archive_primary_ok = 1` before setting `approved` or `released` (`409` otherwise).
-   - Verdicts & Release Targets:
-     - **`pending`**: Awaiting final review.
-     - **`approved`**: Sample QA & deliverables verified; cleared for release.
-     - **`needs_correction`**: Rejected in Portal QA with reviewer `qa_notes` explaining which pages/crops/metadata need fixes.
-     - **`released`**: Marked published/released (`released_at` timestamped) to one of three release targets: **`ia`** (Internet Archive), **`repub`** (Repub / Research Desk), or **`portal_archive`** (Institutional Archive).
+   - **QA Verdict** & **Release Destination**:
+     - **`Needs Final QA`** (`pending`): Awaiting final review.
+     - **`Approved for Release`** (`approved`): Sample QA & deliverables verified; cleared for release.
+     - **`Needs Correction`** (`needs_correction`): Rejected in Portal QA with **Reviewer Notes** (`qa_notes`) explaining which pages/crops/metadata need fixes.
+     - **`Final Released ✓`** (`released`, via **`Save QA verdict`** or one-click **`Approve & Mark Final Released`**): Marked published/released (`released_at` timestamped) to one of three release destinations: **`Internet Archive`** (`ia`), **`Repub / Research Desk`** (`repub`), or **`Portal Archive Only`** (`portal_archive`).
    - Every QA decision is recorded permanently in Portal `audit` and `archive_sync_logs` (`qa_<status>`).
 
 ---
