@@ -562,4 +562,43 @@ def test_station_auto_update_pauses_captures_and_waits_for_active_jobs(portal, t
     st.set_update_pause(False)
 
 
+def test_apply_update_handles_moved_remote_tag(tmp_path):
+    """Git apply_update must force-sync moved release tags without 'would clobber existing tag'."""
+    import subprocess
+    from openscribe import updater
+
+    env = {
+        **__import__("os").environ,
+        "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    remote = tmp_path / "remote.git"
+    work = tmp_path / "work"
+    clone = tmp_path / "clone"
+    data = tmp_path / "data"
+    subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", str(remote), str(work)], check=True, capture_output=True)
+    (work / "f.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(work), "checkout", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "add", "f.txt"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "commit", "-m", "c1"], check=True, env=env, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "tag", "v0.4.0"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "push", "origin", "main", "--tags"], check=True, capture_output=True)
+
+    subprocess.run(["git", "clone", "-b", "main", str(remote), str(clone)], check=True, capture_output=True)
+
+    # Move remote tag v0.4.0 onto a newer commit
+    (work / "f.txt").write_text("v2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(work), "commit", "-am", "c2"], check=True, env=env, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "tag", "-f", "v0.4.0"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "push", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "push", "-f", "origin", "v0.4.0"], check=True, capture_output=True)
+
+    res = updater.apply_update(clone, data, branch="main", restart=False)
+    assert res["ok"] is True, res.get("error")
+    assert res["changed"] is True
+    assert (clone / "f.txt").read_text(encoding="utf-8") == "v2\n"
+
+
+
 

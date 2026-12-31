@@ -63,7 +63,7 @@ if [[ ! -d "${REPO_DIR}/.git" ]]; then
 fi
 
 LOCAL_SHA="$(git -c safe.directory=* rev-parse HEAD)"
-git -c safe.directory=* fetch -q origin "${BRANCH}"
+git -c safe.directory=* fetch -q --force --tags origin "${BRANCH}"
 REMOTE_SHA="$(git -c safe.directory=* rev-parse "origin/${BRANCH}")"
 LOCAL_SHORT="$(git -c safe.directory=* rev-parse --short HEAD)"
 REMOTE_SHORT="$(git -c safe.directory=* rev-parse --short "origin/${BRANCH}")"
@@ -83,7 +83,7 @@ fi
 
 if [[ "${LOCAL_SHA}" != "${REMOTE_SHA}" ]]; then
   echo "Pulling fast-forward update from origin/${BRANCH}..."
-  git -c safe.directory=* pull --ff-only origin "${BRANCH}"
+  git -c safe.directory=* pull --ff-only --no-tags origin "${BRANCH}"
 fi
 
 NEW_SHA="$(git -c safe.directory=* rev-parse HEAD)"

@@ -360,7 +360,7 @@ def check_remote_release(
             latest_full = head_out.split()[0].strip()
             latest_short = latest_full[:7]
             source = "git"
-            _run_git(repo_dir, ["fetch", "--quiet", "origin", branch], timeout=15.0)
+            _run_git(repo_dir, ["fetch", "--quiet", "--no-tags", "origin", branch], timeout=15.0)
             cfg_txt = _run_git(repo_dir, ["show", f"origin/{branch}:openscribe/config.py"], timeout=10.0)
             if cfg_txt:
                 remote_code_ver = parse_release_label(cfg_txt)
@@ -542,7 +542,7 @@ def apply_update(
     save_update_state(data_dir, st)
 
     fetch = subprocess.run(
-        ["git", "-C", str(repo_dir), "fetch", "origin", "--tags"],
+        ["git", "-c", "safe.directory=*", "-C", str(repo_dir), "fetch", "--force", "--tags", "origin", branch],
         capture_output=True, text=True, timeout=60,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     )
@@ -553,7 +553,7 @@ def apply_update(
         return {"ok": False, "changed": False, "error": msg, "build": cur, "update_state": st}
 
     pull = subprocess.run(
-        ["git", "-C", str(repo_dir), "pull", "--ff-only", "origin", branch],
+        ["git", "-c", "safe.directory=*", "-C", str(repo_dir), "pull", "--ff-only", "--no-tags", "origin", branch],
         capture_output=True, text=True, timeout=60,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     )
