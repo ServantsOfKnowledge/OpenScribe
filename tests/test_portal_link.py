@@ -600,5 +600,42 @@ def test_apply_update_handles_moved_remote_tag(tmp_path):
     assert (clone / "f.txt").read_text(encoding="utf-8") == "v2\n"
 
 
+def test_mantapa_operator_name_syncs_and_backfills_portal(portal, tmp_path):
+    from openscribe import auth
+
+    client, st, _ps = connect(portal, tmp_path)
+    try:
+        # First create an older book attributed to Mantapa email before operator display name was populated
+        op = st.store.create_operator(
+            username="lakshmi@sok.in",
+            name="lakshmi@sok.in",
+            role="agent",
+            password_hash=auth.hash_password("pass12345"),
+            source="sok_mantapa",
+            active=True,
+        )
+        cset = st.s.book_defaults["collection_set"]
+        st.create_item(
+            identifier="sok.mantapa.name.1",
+            title="Name Test",
+            collection_set=cset,
+            actor={"id": op["id"], "username": "lakshmi@sok.in", "name": "lakshmi@sok.in", "role": "agent"},
+        )
+        assert client.post("/api/portal/sync").status_code == 200
+
+        # Update operator display name (as happens on Mantapa login) -> next Portal sync backfills existing book
+        st.store.update_operator(op["id"], name="Lakshmi Devi")
+        assert client.post("/api/portal/sync").status_code == 200
+        b = portal.get("/api/books").json()[0]
+        assert b["operator"] == "lakshmi@sok.in"
+        assert b["operator_name"] == "Lakshmi Devi"
+        detail = portal.get(f"/api/stations/{b['station_id']}/books/sok.mantapa.name.1").json()
+        assert detail["operator_name"] == "Lakshmi Devi"
+        assert any(ev.get("operator_name") == "Lakshmi Devi" for ev in detail["events"])
+    finally:
+        st.close()
+
+
+
 
 

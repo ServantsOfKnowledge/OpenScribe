@@ -364,7 +364,8 @@ class MantapaLink:
             raise MantapaError("Invalid authentication response from SOK Mantapa", 502)
         uname = auth_mod.check_username(user["email"].strip().lower())
         role = "admin" if str(user.get("role") or "").lower() in ("admin", "manager") else "agent"
-        name = str(user.get("name") or uname).strip() or uname
+        joined_fl = " ".join(p for p in (str(user.get("first_name") or "").strip(), str(user.get("last_name") or "").strip()) if p)
+        name = str(user.get("name") or user.get("full_name") or joined_fl or uname).strip() or uname
         pwhash = auth_mod.hash_password(password)
         store = self.station.store
         existing = store.get_operator_by_username(uname)

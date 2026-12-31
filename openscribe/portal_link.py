@@ -146,7 +146,7 @@ class PortalLink:
             self.station.s.save()  # station.json now carries the central values too
 
     # ---- sync -----------------------------------------------------------------
-    def _serialize_book(self, b: dict) -> dict:
+    def _serialize_book(self, b: dict, *, op_names: dict[str, str] | None = None) -> dict:
         st, store = self.station, self.station.store
         pending = st._decode_pending_online(b)
         local_staged = st._is_local_staged(b["identifier"])
@@ -181,6 +181,7 @@ class PortalLink:
             "page_progression": b.get("page_progression", "lr"),
             "collection_set": b["collection_set"],
             "operator": b["operator"],
+            "operator_name": (op_names or {}).get(str(b.get("operator") or "").strip().lower(), ""),
             "state": b["state"],
             "leaf_count": b["leaf_count"],
             "page_count": b.get("page_count", b["leaf_count"]),
@@ -243,7 +244,12 @@ class PortalLink:
             for b in all_items:
                 if b["id"] in resync_set or b["identifier"] in resync_set:
                     by_id.setdefault(b["identifier"], b)
-        books = [self._serialize_book(b) for b in sorted(by_id.values(), key=lambda x: x["updated_at"])]
+        op_names = {
+            str(o.get("username") or "").strip().lower(): str(o.get("name") or "").strip()
+            for o in store.list_operators()
+            if o.get("username") and str(o.get("name") or "").strip()
+        }
+        books = [self._serialize_book(b, op_names=op_names) for b in sorted(by_id.values(), key=lambda x: x["updated_at"])]
         events = store.events_since(self.state.get("events_through", 0))
         book_index = [
             {"item_uuid": str(b.get("id") or ""), "identifier": str(b["identifier"]), "updated_at": float(b.get("updated_at") or 0)}
@@ -268,6 +274,7 @@ class PortalLink:
         }
         return {"version": st.s.software, "station_time": time.time(), "cameras": cameras,
                 "queue": {"jp2_pending": queued}, "books": books, "events": events,
+                "operator_names": op_names,
                 "book_index": book_index, "renames": renames, "deleted_books": deleted_books,
                 "books_through": self.state.get("books_through", 0), "diagnostics": diagnostics,
                 "offline_summary": offline_summary}
