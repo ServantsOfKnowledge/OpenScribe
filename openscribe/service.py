@@ -2208,15 +2208,6 @@ class Station:
         item["technical_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Technical"]
         item["index_leaves"] = [l["leaf_number"] for l in leaves if l["page_type"] == "Index"]
         item["effective_rights"] = self.effective_rights(item)
-        item["archive"] = {
-            "sync_state": item.get("archive_sync_state") or "",
-            "verified_at": item.get("archive_verified_at"),
-            "backups_count": int(item.get("archive_backups_count") or 0),
-            "last_error": item.get("archive_last_error") or "",
-            "raw_pruned_at": item.get("raw_pruned_at"),
-            "local_pruned_at": item.get("local_pruned_at"),
-            "files": self._decode_json_field(item.get("archive_files_json"), {}),
-        }
         self._attach_online_state(item)
         return item
 
@@ -2237,6 +2228,16 @@ class Station:
         return False
 
     def _attach_online_state(self, item: dict) -> dict:
+        if "archive" not in item:
+            item["archive"] = {
+                "sync_state": item.get("archive_sync_state") or "",
+                "verified_at": item.get("archive_verified_at"),
+                "backups_count": int(item.get("archive_backups_count") or 0),
+                "last_error": item.get("archive_last_error") or "",
+                "raw_pruned_at": item.get("raw_pruned_at"),
+                "local_pruned_at": item.get("local_pruned_at"),
+                "files": self._decode_json_field(item.get("archive_files_json"), {}),
+            }
         pending = self._decode_pending_online(item)
         local_staged = self._is_local_staged(item["identifier"])
         books_through = float((self.portal.state or {}).get("books_through") or 0) if getattr(self, "portal", None) and self.portal.enrolled else 0.0

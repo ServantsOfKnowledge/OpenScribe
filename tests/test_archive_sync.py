@@ -326,3 +326,58 @@ def test_archive_auto_prune_after_verified_sync(tmp_path):
         station.close()
 
 
+def test_archive_sync_skips_reupload_when_already_on_portal(tmp_path, monkeypatch):
+    """Books already copied/synced to Portal storage are verified via SHA-256 without re-uploading chunks."""
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    assert portal.put("/api/archive/settings", json={"primary_dir": str(primary)}).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "preexist.local", "center_id": cid}).json()
+
+    settings = Settings(
+        data_dir=tmp_path / "station", sim_size=(400, 300), jp2_workers=2,
+        portal_sync_seconds=0, background_jp2=True, background_process=False,
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        actor = {"id": 1, "username": "om@sok.in", "name": "Om", "role": "admin"}
+        item = station.create_item(
+            identifier="preexisting_server_book",
+            title="Already Pushed Book",
+            collection_set="ServantsOfKnowledge-Print",
+            actor=actor,
+        )
+        uid = item["id"]
+        station.shoot_spread(uid, actor=actor)
+        station.shoot_spread(uid, actor=actor)
+        station.finish(uid, actor=actor)
+        station.package(uid, actor=actor)
+
+        # Simulate deliverables already sitting on Portal Primary disk (e.g. rsynced / prior server push)
+        import shutil
+        station.archive_sync.collect_deliverables(station._item(uid), refresh_history=True)
+        srv_book_dir = primary / f"tt_sok/preexist.local/{uid}"
+        srv_book_dir.mkdir(parents=True, exist_ok=True)
+        for p in (station.item_dir(uid) / "package").iterdir():
+            if p.is_file():
+                shutil.copy2(p, srv_book_dir / p.name)
+
+        # Ensure upload_file is NOT called when Portal already has matching files
+        uploaded_files = []
+        monkeypatch.setattr(station.archive_sync, "upload_file", lambda *a, **k: uploaded_files.append(a))
+        station._last_capture_at = 0.0
+        res = station.archive_sync.sync_item(uid)
+        assert res["ok"] is True and res["already_on_server"] is True
+        assert uploaded_files == []
+
+        listed = [it for it in station.list_items() if it["id"] == uid][0]
+        assert listed["archive"]["sync_state"] == "verified"
+        assert listed["archive"]["local_pruned_at"] is not None
+    finally:
+        station.close()
+
+
+

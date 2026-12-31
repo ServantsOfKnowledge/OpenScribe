@@ -1266,6 +1266,26 @@ async function showBooks() {
     }
     return parts.join(' ');
   };
+  const archiveBadge = i => {
+    const a = i.archive || {};
+    const packagedState = ['packaging_completed', 'upload_queued', 'uploaded'].includes(i.state);
+    if (a.local_pruned_at) {
+      const tiers = a.backups_count ? `${a.backups_count} tier${a.backups_count === 1 ? '' : 's'}` : 'server';
+      return `<span class="qa-pill ok" title="Verified on ${tiers} and local book files cleaned up">Archived &amp; cleaned ✓</span>`;
+    }
+    if (a.sync_state === 'verified') {
+      const tiers = a.backups_count ? `${a.backups_count} tier${a.backups_count === 1 ? '' : 's'}` : 'Portal';
+      return `<span class="qa-pill ok" title="Pushed &amp; SHA-256 verified on ${tiers}">On server (${tiers}) ✓</span>`;
+    }
+    if (a.sync_state === 'synced_unverified') return `<span class="qa-pill warn" title="On Portal Primary; waiting for backup verification">On Primary · backup pending</span>`;
+    if (a.sync_state === 'syncing') return `<span class="qa-pill">Syncing to server…</span>`;
+    if (a.sync_state === 'paused_maintenance') return `<span class="qa-pill warn">Paused (Maint)</span>`;
+    if (a.sync_state === 'error') return `<span class="qa-pill warn" title="${esc(a.last_error || 'Archive sync failed')}">Sync error !</span>`;
+    if (a.sync_state === 'pending' || (packagedState && cfg?.portal?.enrolled && cfg?.station?.archive_sync_enabled !== false)) {
+      return `<span class="qa-pill" title="Queued for Portal server archive sync">Sync pending</span>`;
+    }
+    return '';
+  };
   const tsCell = ts => {
     if (!ts) return '<span class="muted">—</span>';
     const full = new Date(ts * 1000).toLocaleString();
@@ -1277,6 +1297,9 @@ async function showBooks() {
     const toTs = parseDateBound(booksDateTo, true);
     const filtered = sortItems(items).filter(i => {
       if (openOnlyFilter && !(i.kept_open || i.unsynced_to_portal)) return false;
+      const archFilter = $('#booksArchFilter')?.value || '';
+      if (archFilter === 'on_server' && !((i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
+      if (archFilter === 'needs_push' && (!['packaging_completed', 'upload_queued', 'uploaded'].includes(i.state) || (i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
       if (q) {
         const hay = `${i.identifier || ''} ${i.title || ''} ${i.isbn || ''} ${i.collection_set || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -1292,7 +1315,7 @@ async function showBooks() {
     if (tb) {
       tb.innerHTML = filtered.map(i => {
         const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
-        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(stateLabelFor(i))}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(stateLabelFor(i))}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''} ${archiveBadge(i)}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
         const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
@@ -1327,6 +1350,7 @@ async function showBooks() {
         <h2>Books <span class="muted num small" id="booksCountLabel">${items.length}</span></h2>
         <div class="right">
           ${openOnlineItems.length ? `<button type="button" class="sm" id="filterOpenBtn" aria-pressed="false">Open · awaiting internet (${openOnlineItems.length})</button>` : ''}
+          ${cfg?.portal?.enrolled ? `<select id="booksArchFilter" aria-label="Filter by Portal server sync"><option value="">All archive states</option><option value="on_server">Already on server ✓</option><option value="needs_push">Pending server push</option></select><button type="button" class="sm ico" id="syncArchiveAllBtn" title="Check &amp; push pending packaged books to Portal storage">${ico('upload')}<span>Sync archives</span></button>` : ''}
           <select id="booksDateField" aria-label="Filter date by" title="Choose whether date filter checks Date created or Last modified">
             <option value="updated_at" ${booksDateField === 'updated_at' ? 'selected' : ''}>Modified date</option>
             <option value="created_at" ${booksDateField === 'created_at' ? 'selected' : ''}>Created date</option>
@@ -1357,6 +1381,15 @@ async function showBooks() {
     openOnlyFilter = !openOnlyFilter;
     $('#filterOpenBtn').setAttribute('aria-pressed', openOnlyFilter ? 'true' : 'false');
     renderBookRows();
+  };
+  if ($('#booksArchFilter')) $('#booksArchFilter').onchange = renderBookRows;
+  if ($('#syncArchiveAllBtn')) $('#syncArchiveAllBtn').onclick = async () => {
+    const btn = $('#syncArchiveAllBtn'); btn.disabled = true;
+    try {
+      const r = await api('POST', '/api/archive/sync');
+      await showBooks();
+      say(`Archive sync checked: ${r.synced || 0} synced/verified, ${r.pruned || 0} auto-cleaned locally.`);
+    } catch (err) { btn.disabled = false; say(err.message, true); }
   };
   if ($('#syncRetryOnlineBtn')) $('#syncRetryOnlineBtn').onclick = async () => {
     const btn = $('#syncRetryOnlineBtn'); btn.disabled = true;

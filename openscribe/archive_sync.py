@@ -246,9 +246,50 @@ class ArchiveSyncWorker:
             )
             results = []
             try:
-                for f in files:
-                    results.append(self.upload_file(item, f))
                 expected = {f["filename"]: f["sha256"] for f in files}
+                skip_files: set[str] = set()
+                pre_verify: dict | None = None
+                try:
+                    pre_verify = self.verify_remote(item, expected_files=expected, verify_hashes=True)
+                except ArchiveSyncError as exc:
+                    if exc.status == 503:
+                        raise
+                    pre_verify = None
+                except Exception:
+                    pre_verify = None
+
+                if pre_verify and pre_verify.get("safe_to_delete"):
+                    summary = pre_verify.get("book_archive") or {}
+                    tiers_ok = sum(1 for t in ("primary_ok", "secondary_ok", "tertiary_ok") if summary.get(t))
+                    self.station.store.set_archive_sync(
+                        uid,
+                        archive_sync_state="verified",
+                        archive_files_json=json.dumps(expected),
+                        archive_verified_at=pre_verify.get("verified_at") or time.time(),
+                        archive_backups_count=tiers_ok,
+                        archive_last_error="",
+                    )
+                    self.station.store.add_archive_log(
+                        item_id=uid, identifier=ident, action="sync_verified_existing",
+                        status="ok", bytes_count=sum(f["size"] for f in files),
+                        detail={"safe_to_delete": True, "summary": summary, "skipped_upload": True},
+                    )
+                    pruned = self._maybe_auto_prune(self.station._item(uid), verify=pre_verify)
+                    return {
+                        "ok": True, "state": "verified", "files": len(files),
+                        "already_on_server": True, "verify": pre_verify, "auto_pruned": pruned,
+                    }
+                if pre_verify:
+                    for fr in (pre_verify.get("files") or []):
+                        fname = fr.get("filename")
+                        tiers = fr.get("tiers") or {}
+                        if fname and fname in expected and (tiers.get("primary") or {}).get("ok") and fr.get("sha256") == expected[fname]:
+                            skip_files.add(fname)
+
+                for f in files:
+                    if f["filename"] in skip_files:
+                        continue
+                    results.append(self.upload_file(item, f))
                 verify = self.verify_remote(item, expected_files=expected, verify_hashes=True)
                 summary = verify.get("book_archive") or {}
                 tiers_ok = sum(
