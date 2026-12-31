@@ -270,7 +270,8 @@ class ArchiveSyncWorker:
                     bytes_count=sum(f["size"] for f in files),
                     detail={"safe_to_delete": verify.get("safe_to_delete"), "summary": summary, "errors": verify.get("errors", [])},
                 )
-                return {"ok": True, "state": state, "files": len(files), "verify": verify}
+                pruned = self._maybe_auto_prune(self.station._item(uid), verify=verify)
+                return {"ok": True, "state": state, "files": len(files), "verify": verify, "auto_pruned": pruned}
             except ArchiveSyncError as exc:
                 if exc.status == 503:
                     msg = str(exc)[:400]
@@ -315,13 +316,66 @@ class ArchiveSyncWorker:
     def report_prune(self, item: dict, payload: dict) -> dict:
         return self._request_json("POST", "/api/station/archive/report-prune", json_body=payload)
 
+    def _effective_auto_prune_mode(self, item: dict) -> str:
+        """Choose safe auto-prune mode ('raw_only' or 'full_local', or '' when disabled/not ready)."""
+        cfg_mode = str(getattr(self.station.s, "archive_auto_prune", "off") or "off").strip().lower()
+        if cfg_mode not in ("raw_only", "full_local"):
+            return ""
+        if item.get("local_pruned_at"):
+            return ""
+        if cfg_mode == "raw_only":
+            raw_dir = self.station.item_dir(item["id"]) / "raw"
+            if item.get("raw_pruned_at") and not (raw_dir.is_dir() and any(raw_dir.iterdir())):
+                return ""
+            return "raw_only"
+        # full_local: defer package/ deletion until Repub upload finishes when Repub is actively queued
+        dest = str(item.get("destination") or "repub").strip().lower() or "repub"
+        repub_configured = bool(str(getattr(self.station.s, "repub_url", "") or "").strip())
+        waiting_repub = (
+            repub_configured
+            and dest != "ia"
+            and item.get("state") in ("packaging_completed", "upload_queued")
+            and not item.get("repub_job_id")
+        )
+        if waiting_repub:
+            raw_dir = self.station.item_dir(item["id"]) / "raw"
+            if item.get("raw_pruned_at") and not (raw_dir.is_dir() and any(raw_dir.iterdir())):
+                return ""
+            return "raw_only"
+        return "full_local"
+
+    def _maybe_auto_prune(self, item: dict, *, verify: dict | None = None) -> dict | None:
+        """Automatically prune verified local files cleanly without delaying live camera capture."""
+        mode = self._effective_auto_prune_mode(item)
+        if not mode:
+            return None
+        if verify is not None and not verify.get("safe_to_delete"):
+            return None
+        if hasattr(self.station, "is_capturing") and self.station.is_capturing():
+            return None
+        try:
+            res = self.station.prune_verified_local(
+                item["id"], mode=mode, actor={"username": "station-auto"},
+            )
+            return {
+                "mode": mode,
+                "deleted_files": int(res.get("deleted_files") or 0),
+                "freed_bytes": int(res.get("freed_bytes") or 0),
+            }
+        except Exception as exc:
+            log.debug("Deferred auto-prune (%s) for %s: %s", mode, item.get("identifier"), exc)
+            return None
+
     def sync_pending(self) -> dict:
         if not (self.station.s.archive_sync_enabled and self.station.portal.enrolled):
             return {"synced": 0, "errors": []}
         if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
             return {"synced": 0, "paused_maintenance": True, "errors": []}
+        if hasattr(self.station, "is_capturing") and self.station.is_capturing():
+            return {"synced": 0, "deferred_capture": True, "errors": []}
         pending = self.station.store.items_archive_pending()
         synced = 0
+        pruned = 0
         errors = []
         for item in pending:
             if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
@@ -330,15 +384,26 @@ class ArchiveSyncWorker:
             if not (pkg_dir / f"{item['identifier']}_preimage.zip").is_file():
                 continue
             try:
-                self.sync_item(item["id"])
+                res = self.sync_item(item["id"])
                 synced += 1
+                if res.get("auto_pruned"):
+                    pruned += 1
             except ArchiveSyncError as exc:
                 if exc.status == 503:
                     break
                 errors.append(f"{item['identifier']}: {exc}")
             except Exception as exc:
                 errors.append(f"{item['identifier']}: {exc}")
-        return {"synced": synced, "errors": errors}
+
+        if str(getattr(self.station.s, "archive_auto_prune", "off") or "off").strip().lower() in ("raw_only", "full_local"):
+            for item in self.station.store.items_archive_unpruned():
+                if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
+                    break
+                if hasattr(self.station, "is_capturing") and self.station.is_capturing():
+                    break
+                if self._maybe_auto_prune(item):
+                    pruned += 1
+        return {"synced": synced, "pruned": pruned, "errors": errors}
 
     def start(self) -> None:
         interval = max(10, int(self.station.s.portal_sync_seconds or 30))

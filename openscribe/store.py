@@ -739,3 +739,14 @@ class Store:
                 "ORDER BY updated_at ASC"
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def items_archive_unpruned(self) -> list[dict]:
+        """Verified Portal-synced items whose local files still need automatic cleanup."""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT * FROM items WHERE state IN ('packaging_completed', 'upload_queued', 'uploaded') "
+                "AND (local_pruned_at IS NULL) "
+                "AND archive_sync_state = 'verified' "
+                "ORDER BY updated_at ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]

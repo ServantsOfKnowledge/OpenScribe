@@ -68,6 +68,7 @@ def test_auto_package_orig_raw_sync_and_verified_prune(tmp_path):
         "auto_package_on_finish": True,
         "include_orig_raw_zip": True,
         "archive_sync_enabled": True,
+        "archive_auto_prune": "off",
     }).status_code == 200
 
     settings = Settings(
@@ -227,4 +228,101 @@ def test_station_maintenance_pause_and_resume(tmp_path):
         assert len(added) == 2
     finally:
         station.close()
+
+
+def test_archive_auto_prune_after_verified_sync(tmp_path):
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+
+    primary = tmp_path / "srv_primary"
+    secondary = tmp_path / "srv_secondary"
+    assert portal.put("/api/archive/settings", json={
+        "primary_dir": str(primary),
+        "secondary_dir": str(secondary),
+        "require_all_backups_before_delete": True,
+    }).status_code == 200
+
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "auto-cleanup.local", "center_id": cid}).json()
+    assert pst["settings"]["archive_auto_prune"] == "full_local"
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        sim_size=(400, 300),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        assert station.s.archive_auto_prune == "full_local"
+        actor = {"id": 1, "username": "om@sok.in", "name": "Om", "role": "admin"}
+
+        # 1. Book synced cleanly to verified Primary + Secondary -> auto-prunes full_local immediately
+        item = station.create_item(
+            identifier="auto_prune_book_1",
+            title="Auto Prune Book",
+            collection_set="ServantsOfKnowledge-Print",
+            actor=actor,
+        )
+        uid = item["id"]
+        station.shoot_spread(uid, actor=actor)
+        station.shoot_spread(uid, actor=actor)
+        station.finish(uid, actor=actor)
+        station.package(uid, actor=actor)
+
+        pkg_dir = station.item_dir(uid) / "package"
+        raw_dir = station.item_dir(uid) / "raw"
+        assert pkg_dir.is_dir() and raw_dir.is_dir()
+
+        # Active camera capture yields immediately instead of pruning/uploading mid-shot
+        station._capture_inflight = 1
+        busy_res = station.archive_sync.sync_pending()
+        assert busy_res.get("deferred_capture") is True and pkg_dir.is_dir()
+
+        station._capture_inflight = 0
+        station._last_capture_at = 0.0
+        pend_res = station.archive_sync.sync_pending()
+        assert pend_res["synced"] >= 1 and pend_res["pruned"] >= 1
+        assert not raw_dir.exists() and not pkg_dir.exists()
+        assert station._item(uid)["local_pruned_at"] is not None
+        assert (primary / f"tt_sok/auto-cleanup.local/{uid}/auto_prune_book_1_preimage.zip").is_file()
+        assert (secondary / f"tt_sok/auto-cleanup.local/{uid}/auto_prune_book_1_orig_raw.zip").is_file()
+
+        # 2. When Repub is configured & book is waiting for Repub push, auto-prune deletes raw_only first,
+        #    keeps package/ intact until state='uploaded', then removes package/ automatically on next sync_pending
+        assert portal.patch(f"/api/stations/{pst['id']}/settings", json={"repub_url": "https://repub.example.org"}).status_code == 200
+        station.portal.sync_now()
+        item2 = station.create_item(
+            identifier="auto_prune_repub_2",
+            title="Auto Prune Repub Defer",
+            collection_set="ServantsOfKnowledge-Print",
+            actor=actor,
+        )
+        uid2 = item2["id"]
+        station.shoot_spread(uid2, actor=actor)
+        station.shoot_spread(uid2, actor=actor)
+        station.finish(uid2, actor=actor)
+        station.package(uid2, actor=actor)
+
+        station._last_capture_at = 0.0
+        r2 = station.archive_sync.sync_pending()
+        assert r2["synced"] >= 1
+        assert not (station.item_dir(uid2) / "raw").exists()
+        assert (station.item_dir(uid2) / "package" / "auto_prune_repub_2_preimage.zip").is_file()
+        assert station._item(uid2)["raw_pruned_at"] is not None
+        assert station._item(uid2)["local_pruned_at"] is None
+
+        station.store.set_state(uid2, "uploaded")
+        station.store.set_repub_status(uid2, repub_job_id="job-123", repub_state="DONE")
+        r2_done = station.archive_sync.sync_pending()
+        assert r2_done["pruned"] >= 1
+        assert not (station.item_dir(uid2) / "package").exists()
+        assert station._item(uid2)["local_pruned_at"] is not None
+    finally:
+        station.close()
+
 

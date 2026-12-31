@@ -61,6 +61,7 @@ ROTATIONS = [-90, 0, 90, 180, 270]
 ROLES = ("left", "right", "insert")
 SCAN_MODES = ("book", "folio", "book_folio")
 DESTINATIONS = ("repub", "ia")
+ARCHIVE_AUTO_PRUNE_MODES = ("off", "raw_only", "full_local")
 CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
@@ -85,7 +86,7 @@ STATION_FILE = "station.json"
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
                 "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update",
                 "auto_assert_first", "auto_assert_last", "auto_package_on_finish",
-                "include_orig_raw_zip", "archive_sync_enabled",
+                "include_orig_raw_zip", "archive_sync_enabled", "archive_auto_prune",
                 "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token")
 
@@ -170,6 +171,7 @@ class Settings:
     auto_package_on_finish: bool = False  # package immediately in background when book is marked Finished
     include_orig_raw_zip: bool = True   # pack untouched raw/ master JPEGs into <id>_orig_raw.zip on package
     archive_sync_enabled: bool = True   # sync packaged deliverables + _orig_raw.zip to Portal storage/backups
+    archive_auto_prune: str = "off"     # 'off' | 'raw_only' | 'full_local' after live SHA-256 verification
     generate_pdf_ocr: bool = False      # optionally generate searchable <id>.pdf, _hocr.html[.gz], and _djvu.txt
     background_ocr: bool = False        # run per-leaf OCR on a background thread while capturing
     ocr_language: str = "eng"           # tesseract language spec (e.g. 'eng' or 'eng+kan')
@@ -214,7 +216,7 @@ class Settings:
 
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
                 "background_jp2", "background_process", "auto_package_on_finish", "include_orig_raw_zip",
-                "archive_sync_enabled", "generate_pdf_ocr", "background_ocr", "ocr_language",
+                "archive_sync_enabled", "archive_auto_prune", "generate_pdf_ocr", "background_ocr", "ocr_language",
                 "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update", "require_approved_auth",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",
@@ -294,6 +296,8 @@ class Settings:
             raise SettingsError("PDF QR URL prefix must start with http:// or https://")
         if not str(self.local_books_dir or "").strip():
             raise SettingsError("Local books folder cannot be empty")
+        if str(self.archive_auto_prune or "off") not in ARCHIVE_AUTO_PRUNE_MODES:
+            raise SettingsError(f"archive_auto_prune must be one of {ARCHIVE_AUTO_PRUNE_MODES}")
         b = self.book_defaults
         if b.get("page_progression") not in PAGE_PROGRESSIONS:
             raise SettingsError("Default page progression must be lr or rl")
@@ -407,6 +411,8 @@ class Settings:
                     value = str(value or "eng").strip() or "eng"
                 elif key in ("scanner", "scanning_center", "scan_mode"):
                     value = str(value).strip()
+                elif key == "archive_auto_prune":
+                    value = str(value or "off").strip().lower() or "off"
                 elif key == "repub_url":
                     value = str(value or "").strip().rstrip("/")
                 elif key == "sok_portal_url":
