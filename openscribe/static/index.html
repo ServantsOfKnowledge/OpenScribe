@@ -965,9 +965,8 @@ function renderPortal(p) {
   ind.hidden = false;
   ind.href = me && me.role === 'admin' ? '#/station/portal' : '#/';
   const ago = pt.last_sync ? Math.round((Date.now() / 1000 - pt.last_sync) / 60) : null;
-  const waitN = (pt.pending_online_books || 0) + (pt.unsynced_books || 0);
-  ind.title = pt.online ? `Synced with ${pt.url}` : (pt.revoked ? 'Revoked in the portal' : `Cannot reach ${pt.url}: ${pt.last_error || 'not synced yet'}. Items stay open and sync when connection returns.`);
-  ind.innerHTML = `<i class="dot ${pt.online ? 'ok' : ''}"></i>Portal${pt.online ? '' : ago !== null ? ` offline ${ago < 1 ? '' : ago + ' min'}` : ' offline'}${waitN ? ` · ${waitN} open` : ''}`;
+  ind.title = pt.online ? `Synced with ${pt.url}` : (pt.revoked ? 'Revoked in the portal' : `Cannot reach ${pt.url}: ${pt.last_error || 'not synced yet'}.`);
+  ind.innerHTML = `<i class="dot ${pt.online ? 'ok' : ''}"></i>Portal${pt.online ? '' : ago !== null ? ` offline ${ago < 1 ? '' : ago + ' min'}` : ' offline'}`;
 }
 let camPollBusy = false;
 const refreshLiveCams = async () => {
@@ -1223,8 +1222,6 @@ async function showBooks() {
         <span class="small"><b>${activeProf === 'folio' ? 'Folio' : 'Book'} rig calibrated</b> · Left ${activeCal.rot_left ?? -90}°, Right ${activeCal.rot_right ?? 90}°, Insert ${activeCal.rot_insert ?? 90}°${activeCal.scale_ppi ? ` · ${activeCal.scale_ppi} PPI` : ''}</span>
         <button type="button" class="sm ico" id="startupCalibBtn">${ico('sliders')}<span>Recalibrate</span></button>
       </div>` : '');
-  const openOnlineItems = items.filter(i => i.kept_open || i.unsynced_to_portal);
-  let openOnlyFilter = false;
   const sortItems = list => {
     const dir = booksSort.endsWith('_asc') ? 1 : -1;
     const key = booksSort.startsWith('created_') ? 'created_at' : 'updated_at';
@@ -1236,14 +1233,6 @@ async function showBooks() {
     if (!y || !m || !d) return null;
     return new Date(y, m - 1, d, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0).getTime() / 1000;
   };
-  const openBanner = openOnlineItems.length
-    ? `<div class="calib-banner" id="openOnlineBanner" style="background:rgba(154,103,0,.09);border-color:rgba(154,103,0,.28)">
-        <div><b>${openOnlineItems.length} item${openOnlineItems.length === 1 ? '' : 's'} kept open awaiting internet / portal sync</b> — external ISBN lookups, Repub hand-offs &amp; portal catch-up sync automatically when connection is restored.</div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button type="button" class="sm primary ico" id="syncRetryOnlineBtn">${ico('refresh')}<span>Sync &amp; retry online</span></button>
-        </div>
-      </div>`
-    : '';
   const rowBadges = i => {
     const parts = [];
     if (i.state === 'packaging' || (i.package_job && i.package_job.state === 'running')) {
@@ -1253,7 +1242,6 @@ async function showBooks() {
     if (pend.length) parts.push(`<span class="chip warn" title="${esc(pend.map(p => p.reason || p.label).join('; '))}">Open · ${esc(pend.map(p => p.label || p.type).join(', '))}</span>`);
     else if (i.kept_open) parts.push(`<span class="chip warn">Open · awaiting upload</span>`);
     if (i.local_staged) parts.push(`<span class="qa-pill">scribe_books</span>`);
-    if (i.unsynced_to_portal) parts.push(`<span class="qa-pill warn">Unsynced</span>`);
     if (i.destination === 'ia' || i.repub_state === 'ia_staged') parts.push(`<span class="qa-pill">IA</span>`);
     const ms = i.sok_sync;
     if (ms && ms.enabled) {
@@ -1262,7 +1250,7 @@ async function showBooks() {
       if (ms.last_error) parts.push(`<span class="qa-pill warn" title="${esc(ms.last_error)}">Mantapa !</span>`);
       else if (ms.manual_id) parts.push(`<span class="qa-pill ok" title="Already entered in SOK Mantapa (${ms.synced_pages} pages · manual entry preserved)">Mantapa · manual ✓</span>`);
       else if (ms.book_id && !ms.dirty) parts.push(`<span class="qa-pill ok" title="Synced to SOK Mantapa (${ms.synced_pages} pages · ${esc(stageTxt)}${pushTxt})">Mantapa ✓${ms.ia_pushed ? ' IA' : ms.repub_pushed ? ' Repub' : ''}</span>`);
-      else if ((i.page_count || 0) > 0 || ms.dirty) parts.push(`<span class="qa-pill" title="Queued for SOK Mantapa sync (${esc(stageTxt)})">Mantapa …</span>`);
+      else if ((i.page_count || 0) > 0 || (i.leaf_count || 0) > 0 || ms.dirty) parts.push(`<span class="qa-pill" title="Queued for SOK Mantapa sync (${esc(stageTxt)})">Mantapa …</span>`);
     }
     return parts.join(' ');
   };
@@ -1296,7 +1284,6 @@ async function showBooks() {
     const fromTs = parseDateBound(booksDateFrom, false);
     const toTs = parseDateBound(booksDateTo, true);
     const filtered = sortItems(items).filter(i => {
-      if (openOnlyFilter && !(i.kept_open || i.unsynced_to_portal)) return false;
       const archFilter = $('#booksArchFilter')?.value || '';
       if (archFilter === 'on_server' && !((i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
       if (archFilter === 'needs_push' && (!['packaging_completed', 'upload_queued', 'uploaded'].includes(i.state) || (i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
@@ -1345,11 +1332,10 @@ async function showBooks() {
   };
   $('#view').innerHTML = `<p class="small muted" style="margin:0 0 10px">Capture, check and package books for Repub · Station <b class="ident">${esc(cfg.station.scanner)}</b></p>
     <div class="books">
-      ${calBanner}${openBanner}
+      ${calBanner}
       <div class="books-head">
         <h2>Books <span class="muted num small" id="booksCountLabel">${items.length}</span></h2>
         <div class="right">
-          ${openOnlineItems.length ? `<button type="button" class="sm" id="filterOpenBtn" aria-pressed="false">Open · awaiting internet (${openOnlineItems.length})</button>` : ''}
           ${cfg?.portal?.enrolled ? `<select id="booksArchFilter" aria-label="Filter by Portal server sync"><option value="">All archive states</option><option value="on_server">Already on server ✓</option><option value="needs_push">Pending server push</option></select><button type="button" class="sm ico" id="syncArchiveAllBtn" title="Check &amp; push pending packaged books to Portal storage">${ico('upload')}<span>Sync archives</span></button>` : ''}
           <select id="booksDateField" aria-label="Filter date by" title="Choose whether date filter checks Date created or Last modified">
             <option value="updated_at" ${booksDateField === 'updated_at' ? 'selected' : ''}>Modified date</option>
@@ -1377,11 +1363,6 @@ async function showBooks() {
   renderBookRows();
   if ($('#startupCalibBtn')) $('#startupCalibBtn').onclick = () => openScaleCalib(null, {stationMode: activeMode});
   if ($('#skipStartupCalibBtn')) $('#skipStartupCalibBtn').onclick = () => { sessionStorage.skipStartupCalib = '1'; $('#startupCalibBanner')?.remove(); };
-  if ($('#filterOpenBtn')) $('#filterOpenBtn').onclick = () => {
-    openOnlyFilter = !openOnlyFilter;
-    $('#filterOpenBtn').setAttribute('aria-pressed', openOnlyFilter ? 'true' : 'false');
-    renderBookRows();
-  };
   if ($('#booksArchFilter')) $('#booksArchFilter').onchange = renderBookRows;
   if ($('#syncArchiveAllBtn')) $('#syncArchiveAllBtn').onclick = async () => {
     const btn = $('#syncArchiveAllBtn'); btn.disabled = true;
@@ -1389,16 +1370,6 @@ async function showBooks() {
       const r = await api('POST', '/api/archive/sync');
       await showBooks();
       say(`Archive sync checked: ${r.synced || 0} synced/verified, ${r.pruned || 0} auto-cleaned locally.`);
-    } catch (err) { btn.disabled = false; say(err.message, true); }
-  };
-  if ($('#syncRetryOnlineBtn')) $('#syncRetryOnlineBtn').onclick = async () => {
-    const btn = $('#syncRetryOnlineBtn'); btn.disabled = true;
-    try {
-      const r = await api('POST', '/api/station/retry-online');
-      cfg.portal = r.portal || cfg.portal; renderPortal();
-      await showBooks();
-      const resN = (r.resolved || []).length, openN = (r.still_open || []).length;
-      say(resN ? `Resolved ${resN} pending online task${resN === 1 ? '' : 's'} & synced to portal.${openN ? ` ${openN} still waiting.` : ''}` : (openN ? `${openN} task${openN === 1 ? '' : 's'} still waiting for connection; station synced.` : 'Station synced with portal.'));
     } catch (err) { btn.disabled = false; say(err.message, true); }
   };
   $('#newBookBtn').onclick = openNewBookModal;
@@ -2483,7 +2454,7 @@ function detailsTab() {
           const er = item.effective_rights || {};
           const po = item.pending_online || [];
           const pend = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
-          return `${po.length || item.unsynced_to_portal ? `<div class="notice warn" style="margin:0 0 10px"><b>Kept open · awaiting internet</b><ul style="margin:4px 0 0 18px;padding:0">${po.map(t => `<li><b>${esc(t.label)}</b>: ${esc(t.reason || 'Waiting')}${t.attempts ? ` (${t.attempts} attempt${t.attempts === 1 ? '' : 's'})` : ''}</li>`).join('')}${item.unsynced_to_portal ? '<li><b>Portal sync</b>: changes queued locally for central portal</li>' : ''}</ul></div>` : ''}
+          return `${po.length ? `<div class="notice warn" style="margin:0 0 10px"><b>Kept open · awaiting internet</b><ul style="margin:4px 0 0 18px;padding:0">${po.map(t => `<li><b>${esc(t.label)}</b>: ${esc(t.reason || 'Waiting')}${t.attempts ? ` (${t.attempts} attempt${t.attempts === 1 ? '' : 's'})` : ''}</li>`).join('')}</ul></div>` : ''}
           <dl class="facts">
             <dt>Rights status</dt><dd><span class="qa-pill ${er.decided ? (er.noindex || er.printdisabled ? 'warn' : 'ok') : ''}">${esc(er.label || 'Not reviewed')}</span></dd>
             <dt>Archive flags</dt><dd>${er.noindex ? '<code>noindex</code>' : '<span class="muted">indexed</span>'} · ${er.printdisabled ? '<code>printdisabled</code>' : '<span class="muted">open access</span>'}</dd>
@@ -2491,13 +2462,13 @@ function detailsTab() {
             ${er.rights_statement ? `<dt>Rights tag</dt><dd class="small">${esc(er.rights_statement)}</dd>` : ''}
             <dt>Title / Tech / Index</dt><dd>${esc(titleLeaves.join(', ') || '—')} / ${esc(techLeaves.join(', ') || '—')} / ${esc(idxLeaves.join(', ') || '—')}</dd>
             <dt>Metadata</dt><dd>${pend ? `<span class="qa-pill warn">${pend} proposed update${pend === 1 ? '' : 's'}</span>` : ms.status === 'confirmed' ? '<span class="qa-pill ok">Confirmed ✓</span>' : '<span class="small muted">Not extracted yet</span>'}</dd>
-            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.manual_id ? `<span class="qa-pill ok">Already in Mantapa · manual entry preserved</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${esc(item.sok_sync.scan_stage_label || item.sok_sync.synced_stage || '')} · ${item.sok_sync.synced_pages} p${item.sok_sync.ia_pushed ? ' · IA ✓' : item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : `<span class="small muted">${esc(item.sok_sync.scan_stage_label || 'Syncs automatically when capture is finished')}</span>`}</dd>` : ''}
+            ${(item.sok_sync && item.sok_sync.enabled) ? `<dt>SOK Mantapa</dt><dd>${item.sok_sync.last_error ? `<span class="qa-pill warn" title="${esc(item.sok_sync.last_error)}">${esc(item.sok_sync.last_error)}</span>` : item.sok_sync.manual_id ? `<span class="qa-pill ok">Already in Mantapa · manual entry preserved</span>` : item.sok_sync.book_id ? `<span class="qa-pill ok">Synced · ${esc(item.sok_sync.scan_stage_label || item.sok_sync.synced_stage || '')} · ${item.sok_sync.synced_pages} p${item.sok_sync.ia_pushed ? ' · IA ✓' : item.sok_sync.repub_pushed ? ' · Repub ✓' : ''}</span>` : `<span class="small muted">${esc(item.sok_sync.scan_stage_label || 'Syncs automatically once scanning starts')}</span>`}</dd>` : ''}
           </dl>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="sm primary ico" id="extractMetaBtn" ${!can || busy ? 'disabled' : ''}>${ico('wand')}<span>Extract OCR &amp; ISBN</span></button>
             ${can ? `<button type="button" class="sm" id="reviewRightsBtn">${pend ? 'Review &amp; Confirm' : 'Review Technical &amp; Rights'}</button>` : ''}
-            ${(po.length || item.unsynced_to_portal) ? `<button type="button" class="sm ico" id="retryOnlineBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Online &amp; Sync</span></button>` : ''}
-            ${(item.sok_sync && item.sok_sync.enabled && !item.sok_sync.manual_id && (item.page_count || 0) > 0) ? `<button type="button" class="sm ico" id="syncMantapaBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Sync to Mantapa</span></button>` : ''}
+            ${po.length ? `<button type="button" class="sm ico" id="retryOnlineBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Retry Online Task</span></button>` : ''}
+            ${(item.sok_sync && item.sok_sync.enabled && !item.sok_sync.manual_id && ((item.page_count || 0) > 0 || (item.leaf_count || 0) > 0)) ? `<button type="button" class="sm ico" id="syncMantapaBookBtn" ${busy ? 'disabled' : ''}>${ico('refresh')}<span>Sync to Mantapa</span></button>` : ''}
           </div>`;
         })()}
       </div>
@@ -5894,7 +5865,7 @@ function mantapaSection() {
   const autoMatch = opts.auto_matched_station;
   return `<section id="st-mantapa" style="margin-top:22px;padding-top:18px;border-top:1px solid var(--line)">
     <h2>SOK Mantapa (<code>sok-remaster</code>) Staff Portal</h2>
-    <p class="small">Allow staff to log in directly using their SOK Mantapa accounts (marks attendance &amp; active station session) and automatically update SOK Mantapa when scans are finished — no manual duplicate entry needed.</p>
+    <p class="small">Allow staff to log in directly using their SOK Mantapa accounts (marks attendance &amp; active station session) and automatically sync with SOK Mantapa as soon as scanning starts, updating total pages &amp; scan timing when finished — no manual duplicate entry needed.</p>
     <div style="display:grid;gap:10px;max-width:900px">
       <label class="check"><input type="checkbox" id="m-enabled" ${enabled ? 'checked' : ''}><span>Enable SOK Mantapa staff login &amp; live scan-activity sync</span></label>
       <div class="fields">
@@ -5940,6 +5911,7 @@ function portalSection() {
       <div class="fields" style="max-width:900px"><label class="f">Portal address<input id="p-url" placeholder="https://portal.servantsofknowledge.in"></label><label class="f">Enrollment code<input id="p-code" placeholder="ABCD-EFGH-JKLM" autocomplete="off"></label></div>
       <p><button type="button" id="p-enroll">Connect</button> <span class="small" id="p-msg"></span></p></section>`
     : `<section id="st-portal"><h2>Central portal</h2><p>Connected. Identity, packaging, page-type rules, new-book defaults, collection sets and agents come from the portal; cameras are set here.</p>
+      ${((p.pending_online_books || 0) + (p.unsynced_books || 0)) > 0 ? `<div class="notice warn" id="portalPendingAlert" style="margin:0 0 12px;max-width:700px"><b>${(p.pending_online_books || 0) + (p.unsynced_books || 0)} pending Portal / online sync item(s)</b> — ${(p.unsynced_books || 0)} book update(s) and ${(p.pending_online_books || 0)} online task(s) are queued locally and will catch up automatically, or click <b>Retry online tasks &amp; sync</b> below.</div>` : ''}
       <dl class="facts" style="max-width:700px"><dt>Portal</dt><dd>${esc(p.url)}</dd><dt>Station</dt><dd>${esc(p.station)}${p.center ? ', ' + esc(p.center) : ''}</dd>
         <dt>Status</dt><dd>${p.revoked ? 'Revoked in the portal. Ask an admin for a new code.' : p.online ? 'Online' : 'Cannot reach the portal. Scanning goes on; changes sync when it is back.'}</dd>
         <dt>Last sync</dt><dd>${p.last_sync ? new Date(p.last_sync * 1000).toLocaleString() : 'never'}</dd>${p.last_error ? `<dt>Last problem</dt><dd>${esc(p.last_error)}</dd>` : ''}

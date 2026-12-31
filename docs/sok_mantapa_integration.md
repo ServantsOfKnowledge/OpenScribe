@@ -108,13 +108,14 @@ Added via `ITEM_MIGRATIONS` on `items`:
 
 ### Trigger Points & Non-Blocking Background Queue
 
-A single daemon worker thread (`mantapa-sync` inside `MantapaLink`) drains `_pending_due` timestamps strictly **after capture finishes**, keeping mid-book camera capture free of external HTTP traffic:
+A single daemon worker thread (`mantapa-sync` inside `MantapaLink`) drains `_pending_due` timestamps in the background, starting right when the operator captures the first spread (`scribing` with leaves captured) and updating with full page counts and scan duration when capture finishes:
 
 | OpenScribe Action / Lifecycle State | Sync Trigger | `scan_stage` Sent to Mantapa |
 | --- | --- | --- |
-| Mid-scan capture (`identifier_assigned` / `scribing`) | None | Not pushed mid-scan so incomplete scans never clutter Mantapa |
-| `Finish capture` (`finish` → `ready_for_packaging`, **2 Review**) | Immediate (`delay_s = 0`) | `review` (`In Review · Ready to package`) + page count & metadata |
-| Review edits (`update_book`, `confirm_metadata`, retake/delete/retype, switching `destination`) | Immediate / Debounced | Keeps `pages_scanned`, `destination`, and metadata current on existing `sok_book_id` |
+| Book created with 0 leaves (`identifier_assigned`) | None | Skipped until scanning starts (`pages_scanned >= 1`) |
+| Scanning started (`scribing` with `leaf_count >= 1`, ongoing shots) | Background (`1.5s` initial / `4s` debounced) | `scribing` (`Scribing`) — creates the book on Mantapa automatically when capture begins |
+| `Finish capture` (`finish` → `ready_for_packaging`, **2 Review**) | Immediate (`delay_s = 0`) | `review` (`In Review · Ready to package`) + total pages, `leaf_count`, `scan_seconds`, `scan_span_seconds`, `scan_minutes`, `pages_per_minute`, & bibliographic metadata |
+| Review edits (`update_book`, `confirm_metadata`, retake/delete/retype, switching `destination`) | Immediate / Debounced | Keeps `pages_scanned`, timing, `destination`, and metadata current on existing `sok_book_id` |
 | Packaging (`package` / `package_async` → `packaging` → `packaging_completed`, **3 Package**) | Immediate (`delay_s = 0`) | `packaging` → `packaged` (`Packaged · Ready for Repub` or `Packaged · Ready for IA`) |
 | Handoff to **Repub / Research Desk** (`queue_upload`, `retry_upload`, `process_pending_online`) | Immediate (`delay_s = 0`) | `staged_repub` if offline/local, or `sent_repub` + `POST .../pushed` `{"target":"repub","pushed":true}` |
 | Handoff to **Internet Archive** (`queue_upload` with `destination="ia"`) | Immediate (`delay_s = 0`) | Stages locally in `scribe_books/`, skips Repub, sends `sent_ia` + `POST .../pushed` `{"target":"ia","pushed":true}` |
@@ -122,8 +123,8 @@ A single daemon worker thread (`mantapa-sync` inside `MantapaLink`) drains `_pen
 
 ### Sync Execution (`MantapaLink.sync_book`)
 
-1. **Zero-page guard**: If `page_count < 1` (book created before shooting pages), Mantapa sync skips without marking an error because `sok-remaster` rejects `pages_scanned = 0` with HTTP `400`.
-2. **Payload**: Maps OpenScribe fields to Mantapa fields (`title → book_name`, `page_count → pages_scanned`, `identifier`, `creator → author`, `publisher`, `date → published_year`, `isbn`, `language`, `notes`, `project_id`, `station_id`, `station_name`, `material_type="book"`, `destination="repub"|"ia"`, `scribe_state`, `scan_stage`, `scan_stage_label`). *(Note: `sok-remaster`'s `PUT /api/scanned-books/{book_id}` ignores unknown keys gracefully today; persisting `scan_stage` / updated `destination` on `PUT` in Mantapa's UI requires matching columns/fields on `sok-remaster`.)*
+1. **Zero-page guard**: If both `page_count < 1` and `leaf_count < 1` (book created before shooting pages), Mantapa sync skips without marking an error because `sok-remaster` rejects `pages_scanned = 0` with HTTP `400`.
+2. **Payload**: Maps OpenScribe fields to Mantapa fields (`title → book_name`, `page_count → pages_scanned`, `leaf_count`, `identifier`, `creator → author`, `publisher`, `date → published_year`, `isbn`, `language`, `notes`, `ppi`, `scan_mode`, `book_width_mm`/`book_height_mm`, `scan_seconds`, `scan_span_seconds`, `scan_minutes`, `pages_per_minute`, `scan_started_at`, `scan_finished_at`, `project_id`, `station_id`, `station_name`, `material_type="book"`, `destination="repub"|"ia"`, `scribe_state`, `scan_stage`, `scan_stage_label`). *(Note: `sok-remaster`'s `PUT /api/scanned-books/{book_id}` ignores unknown keys gracefully today; persisting timing / `scan_stage` fields in Mantapa's UI requires matching columns/fields on `sok-remaster`.)*
 3. **Create vs. Update & Rename safety**:
    - If `sok_book_id` is already saved, sends `PUT /api/scanned-books/{sok_book_id}` so shooting more pages or renaming an identifier updates the **existing** Mantapa row instead of creating duplicates. If Mantapa returns `404` (deleted on server), clears `sok_book_id` and re-creates.
    - If `sok_book_id` is empty, calls `POST /api/scanned-books`. On HTTP `400` (`"already exists"`), fetches the existing doc via `GET /api/scanned-books/by-identifier/{identifier}` (or `sok_synced_identifier`), binds `sok_book_id`, and `PUT`s the update.

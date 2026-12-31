@@ -398,7 +398,7 @@ class Station:
         if not getattr(self, "mantapa", None) or not self.mantapa.enabled:
             return
         item = item_or_uid if isinstance(item_or_uid, dict) else self.store.get_item_by_id(self._job_key(item_or_uid))
-        if not item or item.get("state") in ("identifier_assigned", "scribing"):
+        if not item or item.get("state") == "identifier_assigned":
             return
         self.mantapa.request_book_sync(item["id"], immediate=immediate)
 

@@ -332,7 +332,11 @@ class MantapaLink:
             return
         store = self.station.store
         item = store.get_item_by_id(uid)
-        if not item or item.get("state") in ("identifier_assigned", "scribing"):
+        if not item or item.get("state") == "identifier_assigned":
+            return
+        page_count = int(item.get("page_count") or 0)
+        leaf_count = int(item.get("leaf_count") or 0)
+        if page_count < 1 and leaf_count < 1:
             return
         if not item.get("sok_book_id"):
             if self._is_pre_mantapa(item):
@@ -344,7 +348,10 @@ class MantapaLink:
         store.mark_sok_dirty(uid, True)
         if not (self._thread and self._thread.is_alive()):
             return
-        target_ts = time.monotonic() if immediate else (time.monotonic() + max(0.1, float(delay_s)))
+        eff_delay = float(delay_s)
+        if not immediate and item.get("state") == "scribing" and item.get("sok_book_id"):
+            eff_delay = max(eff_delay, 4.0)
+        target_ts = time.monotonic() if immediate else (time.monotonic() + max(0.1, eff_delay))
         with self._cond:
             prev = self._pending_due.get(uid)
             if prev is None or target_ts < prev:
@@ -482,16 +489,39 @@ class MantapaLink:
             or self.station.s.scanner
             or ""
         ).strip()
+        leaves = self.station.store.list_leaves(item["id"])
+        timing = self.station.compute_scan_timing(
+            [lf.get("captured_at") for lf in leaves],
+            page_count=pages,
+            leaf_count=leaf_count or len(leaves),
+        )
         payload = {
             "book_name": str(item.get("title") or item["identifier"]),
             "pages_scanned": max(1, pages),
+            "leaf_count": leaf_count,
             "identifier": str(item["identifier"]),
             "material_type": "book",
+            "scan_mode": self.station._item_scan_mode(item),
             "destination": dest,
             "scribe_state": str(item.get("state") or ""),
             "scan_stage": stage_code,
             "scan_stage_label": stage_label,
         }
+        if item.get("ppi"):
+            payload["ppi"] = int(item["ppi"])
+        if float(item.get("book_width_mm") or 0) > 0 and float(item.get("book_height_mm") or 0) > 0:
+            payload["book_width_mm"] = round(float(item["book_width_mm"]), 1)
+            payload["book_height_mm"] = round(float(item["book_height_mm"]), 1)
+        if timing["scan_seconds"] is not None:
+            payload["scan_seconds"] = timing["scan_seconds"]
+            payload["scan_span_seconds"] = timing["span_seconds"]
+            payload["scan_minutes"] = round(timing["scan_seconds"] / 60.0, 1)
+        if timing["pages_per_min"] is not None:
+            payload["pages_per_minute"] = timing["pages_per_min"]
+        if timing["first_captured_at"] is not None:
+            payload["scan_started_at"] = timing["first_captured_at"]
+        if timing["last_captured_at"] is not None and item.get("state") != "scribing":
+            payload["scan_finished_at"] = timing["last_captured_at"]
         for src_k, dst_k in (
             ("creator", "author"),
             ("publisher", "publisher"),
@@ -521,7 +551,8 @@ class MantapaLink:
             return {"skipped": True, "reason": "missing"}
         uid = item["id"]
         page_count = int(item.get("page_count") or 0)
-        if page_count < 1:
+        leaf_count = int(item.get("leaf_count") or 0)
+        if page_count < 1 and leaf_count < 1:
             store.mark_sok_dirty(uid, False)
             return {"skipped": True, "reason": "no_pages_yet"}
 

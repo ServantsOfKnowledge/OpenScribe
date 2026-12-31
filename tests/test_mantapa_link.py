@@ -453,24 +453,38 @@ def test_mantapa_live_scan_lifecycle_update_rename_and_repub(tmp_path):
     assert mstate["books"] == {}
     assert mstate["create_calls"] == 0
 
-    # 2. Shoot spreads while scribing -> does NOT hit Mantapa yet until Finish capture
+    # 2. Shoot spreads while scribing -> automatically syncs initial scan record to Mantapa
     shoot1 = client.post("/api/items/sok.vayu.initial/shoot")
     assert shoot1.status_code == 200, shoot1.text
+    st.mantapa.sync_pending()
+    assert len(mstate["books"]) == 1
+    assert mstate["create_calls"] == 1
+    mbook_live = next(iter(mstate["books"].values()))
+    assert mbook_live["identifier"] == "sok.vayu.initial"
+    assert mbook_live["scribe_state"] == "scribing"
+    assert mbook_live["scan_stage"] == "scribing"
+    assert mbook_live["pages_scanned"] >= 1
+
+    # Additional spread capture while scribing -> updates the existing record cleanly
     assert client.post("/api/items/sok.vayu.initial/shoot").status_code == 200
     st.mantapa.sync_pending()
-    assert mstate["books"] == {}
-    assert mstate["create_calls"] == 0
-    assert client.get("/api/items/sok.vayu.initial").json()["sok_sync"]["dirty"] is False
+    assert len(mstate["books"]) == 1
+    assert mstate["create_calls"] == 1
 
-    # 3. Finish capture -> triggers automatic Mantapa sync with completed page count & metadata
+    # 3. Finish capture -> updates Mantapa with final total pages, scan timing & review stage
     assert client.post("/api/items/sok.vayu.initial/finish").status_code == 200
     st.mantapa.sync_pending()
     assert len(mstate["books"]) == 1
     assert mstate["create_calls"] == 1
+    assert mstate["update_calls"] >= 1
     mbook = next(iter(mstate["books"].values()))
     assert mbook["identifier"] == "sok.vayu.initial"
     assert mbook["book_name"] == "Vayu Purana"
     assert mbook["pages_scanned"] == 2
+    assert mbook["leaf_count"] == 4
+    assert mbook["scan_seconds"] is not None
+    assert mbook["scribe_state"] == "ready_for_packaging"
+    assert mbook["scan_stage"] == "review"
     assert mbook["author"] == "Vyasa"
     assert mbook["publisher"] == "SOK Press"
     assert mbook["published_year"] == "1954"

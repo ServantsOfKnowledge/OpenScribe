@@ -2464,7 +2464,7 @@ def test_books_page_exposes_created_and_modified_timestamps_and_ui_controls(tmp_
     html = client.get("/").text
     for marker in (
         "Date created", "Last modified", 'id="booksSort"', 'id="booksDateField"', 'id="booksDateFrom"',
-        'id="editNewIdentBtn"', 'id="detailEditIdentBtn"', 'id="metaEditIdentBtn"', 'const openBanner =',
+        'id="editNewIdentBtn"', 'id="detailEditIdentBtn"', 'id="metaEditIdentBtn"', 'id="portalPendingAlert"',
         'data-copy-id=', 'id="copyHeaderIdentBtn"', 'id="detailCopyIdentBtn"', 'id="metaCopyIdentBtn"',
         'async function copyText(', '⇧R', '<kbd>U</kbd>', "key === 'Delete' || key === 'Backspace') && reviewing()",
         'function syncStripScroll()', 'syncStripScroll();', '.tile.showing',
