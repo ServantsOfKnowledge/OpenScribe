@@ -3622,7 +3622,10 @@ class Station:
                         qa_notes=json.dumps(notes), width=w, height=h,
                     )
 
-        self._event(item, "laser_outline_locked" if cur.get("locked") else "laser_outline_updated", actor)
+        ev_name = "laser_outline_locked" if cur.get("locked") else "laser_outline_updated"
+        prev_evs = self.store.events(item["id"])
+        if not prev_evs or prev_evs[-1].get("event") != ev_name:
+            self._event(item, ev_name, actor)
         if cur.get("locked") and item.get("book_size_source") != "manual":
             self._maybe_auto_size(identifier, actor=actor, _wait_proc=False)
         return {"laser_crops": cur, "detected_sides": detected_sides, "item": self.get_item(identifier)}
