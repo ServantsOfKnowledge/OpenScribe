@@ -1,9 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
+import re
 import sys
 from pathlib import Path
 
 root = Path(SPECPATH)
+cfg_txt = (root / "openscribe" / "config.py").read_text(encoding="utf-8")
+_ver_m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', cfg_txt)
+_app_version = _ver_m.group(1) if _ver_m else "0.4.1"
 icon_icns = root / "dist" / "icon.icns"
 icon_ico = root / "dist" / "icon.ico"
 
@@ -77,7 +81,7 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleDisplayName": "SOK OpenScribe",
             "CFBundleName": "SOK OpenScribe",
-            "CFBundleShortVersionString": "0.4.0",
+            "CFBundleShortVersionString": _app_version,
             "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "OpenScribe accesses connected cameras to digitize book pages.",
         },

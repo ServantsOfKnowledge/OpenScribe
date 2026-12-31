@@ -1,5 +1,10 @@
 # OpenScribe Changelog
 
+## v0.4.1 · Takshashila
+- **Pause & Quiesce Before Update/Restart**: Stations automatically pause new captures, packaging, and uploads and wait for active camera shots, processing/JP2/packaging tasks, and chunked archive uploads to drain before pulling updates or restarting.
+- **Tag-Safe Updater & Clean Restarts**: Force-syncs moved upstream release tags (`--force --tags`, pull `--no-tags`) so re-tagged releases never fail with `would clobber existing tag`, fixes standalone package update errors, and reconciles stale `update_state.json` on boot.
+- **CI Packaging & SemVer Bump Tooling**: Added `python-multipart` and `pythonpath` test config so cross-platform builds stay green, plus `scripts/bump-version.py` for clean patch/minor/major releases (`0.4.1`, `0.4.2`, ...).
+
 ## v0.4.0 · Takshashila
 - **Impromptu Auto-Packaging (`auto_package_on_finish`)**: Immediately builds `_preimage.zip` and `<id>_orig_raw.zip` (`ZIP_STORED` untouched raw JPEGs) in the background on Finish so operators can immediately start scanning the next book.
 - **Capture-Priority Concurrency Optimization**: Isolated capture/preview pools, adaptive packaging worker throttling while scribing, and chunk-level yielding in `ArchiveSyncWorker`.

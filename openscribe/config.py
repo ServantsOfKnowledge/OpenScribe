@@ -64,7 +64,7 @@ DESTINATIONS = ("repub", "ia")
 CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.4.1"
 DEFAULT_MANTAPA_URL = "https://mantapa.servantsofknowledge.in"
 
 

@@ -606,7 +606,7 @@ const scanTimeTitle = i => {
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let focusDetailIdentOnRender = false;
 let releaseMeta = null;
-const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.4.0 · Takshashila';
+const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.4.1 · Takshashila';
 const updateMeta = () => (cfg && cfg.station && cfg.station.update) || (releaseMeta && releaseMeta.update) || {};
 function updateHintText(upd) {
   const ver = upd.latest_version || upd.latest_commit || 'a newer build';
