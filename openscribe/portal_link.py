@@ -378,6 +378,13 @@ class PortalLink:
                         cmd if isinstance(cmd, dict) else {"command": "verify_and_prune"}
                     )
                     ran = True
+                elif cmd_name == "sync_archives":
+                    if hasattr(self.station, "archive_sync"):
+                        if hasattr(self.station, "is_capturing") and self.station.is_capturing():
+                            self.station.archive_sync.wake()
+                        else:
+                            self.station.archive_sync.sync_pending()
+                    ran = True
             # Track / auto-apply when Portal advertises a target_release
             target_rel = answer.get("target_release")
             if isinstance(target_rel, dict) and target_rel.get("commit"):
