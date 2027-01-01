@@ -423,3 +423,29 @@ def test_desktop_shortcut_url_tray_and_tray_helpers(tmp_path):
     assert im.size == (64, 64)
     from openscribe.tray import detect_camera_summary
     assert detect_camera_summary(None).startswith("Cameras:")
+
+
+def test_station_disk_usage_warning_at_80_pct(client, monkeypatch):
+    from collections import namedtuple
+    import shutil
+    from openscribe.diagnostics import collect_disk_status
+
+    Usage = namedtuple("usage", ["total", "used", "free"])
+    gb = 1024 ** 3
+
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: Usage(100 * gb, 79 * gb, 21 * gb))
+    ok = collect_disk_status(client.app.state.station.root)
+    assert ok["used_pct"] == 79.0 and ok["high_usage"] is False and ok["message"] == ""
+
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: Usage(100 * gb, 83 * gb, 17 * gb))
+    st = client.get("/api/auth/status").json()["disk"]
+    assert st["used_pct"] == 83.0 and st["high_usage"] is True and st["critical"] is False
+    assert "admin" in st["message"].lower()
+    assert "package" in st["message"].lower() and "sync" in st["message"].lower()
+
+    cfg_disk = client.get("/api/config").json()["disk"]
+    assert cfg_disk["high_usage"] is True and cfg_disk["free_gb"] == 17.0
+
+    chk = client.get("/api/station/scribe-check").json()
+    assert chk["disk_used_pct"] == 83.0 and chk["disk_high"] is True
+

@@ -225,6 +225,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
                 "station": {"scanner": station.s.scanner, "scanning_center": station.s.scanning_center, "software": f"openscribe-{APP_VERSION}", "release": RELEASE_LABEL, "codename": RELEASE_CODENAME, "update": updater.public_update_summary(station.root)},
                 "portal": {"enrolled": p["enrolled"], "url": p["url"], "online": p["online"]},
                 "maintenance": station.maintenance_status(),
+                "disk": __import__("openscribe.diagnostics", fromlist=["collect_disk_status"]).collect_disk_status(station.root),
                 "sok_portal": station.mantapa.public_config()}
 
     @app.post("/api/auth/enroll")
@@ -416,6 +417,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "cameras": station.rig.status(),
             "package_jobs": station.package_jobs_summary(),
             "portal": station.portal.status(),
+            "disk": __import__("openscribe.diagnostics", fromlist=["collect_disk_status"]).collect_disk_status(station.root),
             "sok_portal": station.mantapa.status(op),
         }
 
@@ -534,6 +536,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             "calibration": {"book": bool(cal.get("book")), "folio": bool(cal.get("folio"))},
             "tools": diag["tools"],
             "disk_free_gb": diag["disk_free_gb"],
+            "disk_total_gb": diag["disk_total_gb"],
+            "disk_used_pct": diag["disk_used_pct"],
+            "disk_high": diag["disk_high"],
+            "disk": __import__("openscribe.diagnostics", fromlist=["collect_disk_status"]).collect_disk_status(station.root),
             "outbox_count": diag["outbox_count"],
             "repub_configured": diag["repub_configured"],
             "portal": {"enrolled": p["enrolled"], "online": p["online"], "last_error": p.get("last_error", "")},

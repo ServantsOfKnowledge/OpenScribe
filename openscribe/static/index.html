@@ -547,6 +547,7 @@ tr.inactive td{color:#9a9a98}
 </header>
 <div class="upd-banner" id="updateBanner" hidden role="status"></div>
 <div class="upd-banner restart" id="maintBanner" hidden role="status"></div>
+<div class="upd-banner restart" id="diskBanner" hidden role="alert"></div>
 <main id="view"></main>
 <footer class="site">OpenScribe, developed by <a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge (servantsofknowledge.in)</a> · Packages go to Repub · <a href="/handbook" target="_blank" rel="noopener">Handbook</a> · <a href="/guide#arch" target="_blank" rel="noopener">Docs &amp; Architecture</a> · <a href="/guide#brochure" target="_blank" rel="noopener">Brochure</a> · <a href="/guide#standards" target="_blank" rel="noopener">Archival Standards</a></footer>
 <div id="edge-stack" class="edge-stack" aria-live="polite"></div>
@@ -965,9 +966,36 @@ function renderMaintBanner(m) {
       await api('POST', '/api/portal/sync');
       const s = await api('GET', '/api/auth/status');
       renderMaintBanner(s.maintenance);
+      renderDiskBanner(s.disk);
       if (s.portal) renderPortal({...cfg.portal, ...s.portal});
       if (s.maintenance && !s.maintenance.enabled) say('Portal maintenance ended — station resumed.');
     } catch (err) { say(err.message, true); }
+  };
+}
+function renderDiskBanner(d) {
+  if (d && cfg) cfg.disk = d;
+  const b = $('#diskBanner');
+  if (!b) return;
+  if (!d || !d.high_usage) { b.hidden = true; b.innerHTML = ''; return; }
+  b.hidden = false;
+  const crit = !!d.critical;
+  const pct = esc(d.used_pct);
+  const cap = (d.free_gb != null && d.total_gb != null) ? ` (${esc(d.free_gb)} GB free of ${esc(d.total_gb)} GB)` : '';
+  const dotColor = crit ? '#dc2626' : '#d97706';
+  const showAdminBtn = !!(me && me.role === 'admin');
+  const enrolled = !!(cfg && cfg.portal && cfg.portal.enrolled);
+  b.innerHTML = `<div class="upd-banner-msg"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dotColor};flex:0 0 auto"></span><span><b>Station disk space is ${pct}% full${cap}:</b> Get in touch with the admin to clear up disk space. Meanwhile, you can package completed books and sync them to the server.</span></div>
+    <div class="upd-banner-acts">${me ? `${enrolled ? '<button type="button" class="sm" id="diskSyncNowBtn">Package / Sync to Server</button>' : ''}<a class="sm" href="#/" style="text-decoration:none;border:1px solid var(--line2);padding:3px 8px;border-radius:6px;color:var(--ink)">View Books</a>${showAdminBtn ? '<a class="sm" href="#/station/system" style="text-decoration:none;border:1px solid var(--line2);padding:3px 8px;border-radius:6px;color:var(--ink)">Storage Info</a>' : ''}` : ''}</div>`;
+  if ($('#diskSyncNowBtn', b)) $('#diskSyncNowBtn', b).onclick = async () => {
+    const btn = $('#diskSyncNowBtn', b); btn.disabled = true;
+    try {
+      const r = await api('POST', '/api/archive/sync');
+      const s = await api('GET', '/api/auth/status');
+      renderDiskBanner(s.disk);
+      say(`Synced ${r.synced || 0} book(s) and cleaned ${r.pruned || 0} verified book(s). Ready/un-packaged books can be opened from Books to finish & package.`);
+      if (!item && location.hash === '#/') await showBooks();
+    } catch (err) { say(err.message, true); }
+    finally { if (btn) btn.disabled = false; }
   };
 }
 function renderPortal(p) {
@@ -990,7 +1018,7 @@ const refreshLiveCams = async () => {
 setInterval(refreshLiveCams, 15000);
 window.addEventListener('focus', refreshLiveCams);
 document.addEventListener('fullscreenchange', () => { if (item && ['capture', 'pages'].includes(tab)) render(); });
-setInterval(async () => { if (me && cfg && cfg.portal && cfg.portal.enrolled && !busy && !captureInFlight && !queuedCapture && !document.hidden) { try { const s = await api('GET', '/api/auth/status'); renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); renderMaintBanner(s.maintenance); } catch (e) {} } }, 30000);
+setInterval(async () => { if (me && cfg && !busy && !captureInFlight && !queuedCapture && !document.hidden) { try { const s = await api('GET', '/api/auth/status'); if (cfg.portal && cfg.portal.enrolled) renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); renderMaintBanner(s.maintenance); renderDiskBanner(s.disk); } catch (e) {} } }, 30000);
 function setNav(page) {
   syncScribeFullscreen(true);
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
@@ -1854,6 +1882,7 @@ function render() {
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
         <a class="calib-pill" id="fsPkgJobsBtn" ${fsOn && pkgBadgeData().running.length ? '' : 'hidden'} style="text-decoration:none"></a>
+        ${cfg && cfg.disk && cfg.disk.high_usage && fsOn ? `<a class="calib-pill" href="#/" title="${esc(cfg.disk.message)}" style="text-decoration:none;border-color:#d97706;color:#92400e;background:#fef3c7">Disk ${esc(cfg.disk.used_pct)}% full</a>` : ''}
         ${me && me.role === 'admin' && fsOn ? `<a class="sm" href="#/station/settings" title="Open Station Settings (G)" style="text-decoration:none;color:var(--ink);padding:4px 8px;border:1px solid var(--line2);border-radius:6px;white-space:nowrap">Settings</a>` : ''}
         ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS' : 'OS'}</span></button>` : ''}` : ''}
       </div>
@@ -6929,7 +6958,7 @@ async function showGuide(section) {
         <div class="hud-row" style="margin-bottom:10px">
           <span class="hud-pill ok">Station: ${esc(d.scanner)}${d.scanning_center ? ` · ${esc(d.scanning_center)}` : ''}</span>
           <span class="hud-pill">Mode: ${esc(SCAN_MODE_LABEL[d.scan_mode] || d.scan_mode)}</span>
-          <span class="hud-pill ${d.disk_free_gb !== null && d.disk_free_gb < 2 ? 'bad' : 'ok'}">Disk free: ${d.disk_free_gb !== null ? `${d.disk_free_gb} GB` : '?'}</span>
+          <span class="hud-pill ${d.disk_high || (d.disk_free_gb !== null && d.disk_free_gb < 2) ? 'bad' : 'ok'}" title="${esc((d.disk && d.disk.message) || '')}">Disk: ${d.disk_free_gb !== null ? `${d.disk_free_gb} GB free${d.disk_used_pct != null ? ` (${d.disk_used_pct}% full)` : ''}` : '?'}</span>
           <span class="hud-pill ${par.ok ? 'ok' : 'warn'}">${par.ok ? '✓ Camera parity OK' : '⚠ Camera parity mismatch'}</span>
           <span class="hud-pill ${d.outbox_count ? 'warn' : 'ok'}">Offline scribe_books: ${d.outbox_count || 0}</span>
           ${port.enrolled ? `<span class="hud-pill ${port.online ? 'ok' : 'warn'}">Portal: ${port.online ? 'Online' : 'Offline (local work continues)'}</span>` : ''}
@@ -7073,7 +7102,7 @@ function showSignIn(note = '', setup = false, station = null, sokPortal = null, 
 }
 async function enter(agent) {
   signedIn(agent);
-  cfg = await api('GET', '/api/config'); renderCams(); renderReleasePill(); renderMaintBanner(cfg && cfg.portal ? cfg.portal.maintenance : null);
+  cfg = await api('GET', '/api/config'); renderCams(); renderReleasePill(); renderMaintBanner(cfg && cfg.portal ? cfg.portal.maintenance : null); renderDiskBanner(cfg && cfg.disk);
   if (cfg && cfg.sok_portal && cfg.sok_portal.enabled && me && me.source === 'sok_mantapa') {
     ensureMantapaOptions(false);
   }
@@ -7083,7 +7112,7 @@ async function enter(agent) {
 
 (async function start() {
   const status = await api('GET', '/api/auth/status');
-  releaseMeta = status.station || null; renderReleasePill(); renderMaintBanner(status.maintenance);
+  releaseMeta = status.station || null; renderReleasePill(); renderMaintBanner(status.maintenance); renderDiskBanner(status.disk);
   if (status.setup_needed) return showSignIn('', true, status.station, status.sok_portal);
   if (status.require_approved_auth && status.enroll_needed && !(status.sok_portal && status.sok_portal.enabled)) {
     return showSignIn('', true, status.station, status.sok_portal, {requireApprovedAuth: true});

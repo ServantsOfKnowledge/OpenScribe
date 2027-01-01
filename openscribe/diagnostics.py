@@ -557,6 +557,46 @@ def _os_distro_label() -> str:
     return f"{os_name} {platform.release()}"
 
 
+def collect_disk_status(path: Path, *, warn_pct: float = 80.0, critical_pct: float = 90.0) -> dict:
+    """Measure station disk capacity and surface >=80% usage warnings for operators and admins."""
+    try:
+        du = shutil.disk_usage(path)
+    except OSError:
+        return {
+            "free_gb": None,
+            "total_gb": None,
+            "used_gb": None,
+            "used_pct": None,
+            "warn_pct": warn_pct,
+            "high_usage": False,
+            "critical": False,
+            "message": "",
+        }
+    total = max(1, int(du.total))
+    used = max(0, total - int(du.free))
+    free_gb = round(du.free / (1024 ** 3), 2)
+    total_gb = round(total / (1024 ** 3), 2)
+    used_gb = round(used / (1024 ** 3), 2)
+    used_pct = round((used / total) * 100.0, 1)
+    high = used_pct >= warn_pct
+    crit = used_pct >= critical_pct
+    msg = (
+        f"Station disk space is {used_pct}% full ({free_gb} GB free of {total_gb} GB). "
+        "Please get in touch with the admin to clear up disk space. "
+        "You can also finish & package completed books and sync them to the Portal server."
+    ) if high else ""
+    return {
+        "free_gb": free_gb,
+        "total_gb": total_gb,
+        "used_gb": used_gb,
+        "used_pct": used_pct,
+        "warn_pct": warn_pct,
+        "high_usage": high,
+        "critical": crit,
+        "message": msg,
+    }
+
+
 def collect_system_info(station) -> dict:
     """Inspect all underlying CLI tools, Python libraries, storage, and background services."""
     from . import ocr_pdf, processor
@@ -573,12 +613,9 @@ def collect_system_info(station) -> dict:
     except OSError:
         lan_ip = "127.0.0.1"
 
-    try:
-        du = shutil.disk_usage(station.root)
-        disk_free_gb = round(du.free / (1024 ** 3), 2)
-        disk_total_gb = round(du.total / (1024 ** 3), 2)
-    except OSError:
-        disk_free_gb, disk_total_gb = None, None
+    disk = collect_disk_status(station.root)
+    disk_free_gb = disk["free_gb"]
+    disk_total_gb = disk["total_gb"]
 
     # ---- Tools & libraries ---------------------------------------------------
     tools: list[dict] = []
@@ -796,6 +833,8 @@ def collect_system_info(station) -> dict:
             "scribe_books_dir": str(books_dir),
             "disk_free_gb": disk_free_gb,
             "disk_total_gb": disk_total_gb,
+            "disk_used_pct": disk["used_pct"],
+            "disk_high": disk["high_usage"],
             "software": station.s.software,
             "build": build_info,
             "auto_update": bool(station.s.auto_update),
@@ -810,10 +849,8 @@ def collect_system_info(station) -> dict:
 def collect_diagnostics(station, *, cameras: list[dict] | None = None) -> dict:
     """Gather safe, read-only station diagnostics for local display and portal sync."""
     os_name = platform.system()
-    try:
-        disk_free_gb = round(shutil.disk_usage(station.root).free / (1024 ** 3), 2)
-    except OSError:
-        disk_free_gb = None
+    disk = collect_disk_status(station.root)
+    disk_free_gb = disk["free_gb"]
     books_dir = station.local_books_dir()
     outbox_count = sum(1 for p in books_dir.iterdir() if p.is_dir()) if books_dir.exists() else 0
     cam_statuses = {c["role"]: c for c in (cameras if cameras is not None else station.rig.status())}
@@ -857,6 +894,9 @@ def collect_diagnostics(station, *, cameras: list[dict] | None = None) -> dict:
             "containerized": Path("/.dockerenv").exists(),
         },
         "disk_free_gb": disk_free_gb,
+        "disk_total_gb": disk["total_gb"],
+        "disk_used_pct": disk["used_pct"],
+        "disk_high": disk["high_usage"],
         "outbox_count": outbox_count,
         "repub_configured": bool(station.s.repub_url),
         "repub_url": station.s.repub_url,
