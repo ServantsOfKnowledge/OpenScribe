@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 from . import ocr_pdf
 
 _BODY_PAGE_TYPES = {"Normal", "Index"}
+_NON_PAGINATED_TYPES = {"Color Card", "Delete"}
 _YEAR_MIN, _YEAR_MAX = 1800, 2099
 _MAX_PAGE_NUM = 4000
 
@@ -157,11 +158,84 @@ def extract_printed_page_number(
         return {"printed_page": None, "candidates": [], "source": "error", "text": ""}
 
 
+def _is_sequence_leaf(leaf: dict) -> bool:
+    pt = str(leaf.get("page_type") or "")
+    if pt in _NON_PAGINATED_TYPES:
+        return False
+    if pt in _BODY_PAGE_TYPES:
+        return True
+    raw_pn = leaf.get("printed_page")
+    try:
+        return raw_pn is not None and str(raw_pn).strip() != "" and int(raw_pn) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _closing_cover_leaf_number(leaves: list[dict]) -> int | None:
+    """Return closing back-Cover leaf_number when the final tail holds a closing Cover + Color Card."""
+    if len(leaves) < 4:
+        return None
+    tail = leaves[-2:]
+    if any(l.get("page_type") == "Color Card" for l in tail):
+        for l in tail:
+            if l.get("page_type") == "Cover" and int(l.get("leaf_number") or 0) >= 2:
+                return int(l["leaf_number"])
+    return None
+
+
+def propagate_page_numbers(
+    leaves: list[dict],
+    anchor_leaf_number: int,
+    start_page: int,
+    *,
+    overwrite: bool = True,
+) -> list[tuple[int, int]]:
+    """Compute sequential `(leaf_number, printed_page)` assignments forward from an anchor leaf."""
+    if start_page < 1:
+        return []
+    ordered = sorted(leaves, key=lambda l: int(l.get("leaf_number") or 0))
+    closing_cover = _closing_cover_leaf_number(ordered)
+    updates: list[tuple[int, int]] = []
+    started = False
+    next_num = int(start_page)
+    for leaf in ordered:
+        ln = int(leaf["leaf_number"])
+        pt = str(leaf.get("page_type") or "")
+        if ln < anchor_leaf_number:
+            continue
+        if ln == anchor_leaf_number:
+            if pt in _NON_PAGINATED_TYPES:
+                return []
+            started = True
+            next_num = int(start_page) + 1
+            continue
+        if not started:
+            continue
+        if pt in _NON_PAGINATED_TYPES:
+            continue
+        if closing_cover is not None and ln == closing_cover:
+            continue
+        if pt in ("Cover", "Bookplate") and ln >= (len(ordered) - 2):
+            continue
+        if not overwrite and leaf.get("printed_page") is not None:
+            try:
+                cur_val = int(leaf.get("printed_page"))
+                if cur_val > 0:
+                    next_num = cur_val + 1
+                    continue
+            except (TypeError, ValueError):
+                pass
+        if next_num <= 9999:
+            updates.append((ln, next_num))
+            next_num += 1
+    return updates
+
+
 def analyze_page_sequence(leaves: list[dict], page_progression: str = "lr") -> dict:
-    """Analyze observed printed page numbers across Normal/Index leaves for gaps or out-of-order pages."""
+    """Analyze observed printed page numbers across sequential leaves (and explicitly tagged Covers) for gaps or out-of-order pages."""
     body_leaves = [
         l for l in leaves
-        if l.get("page_type") in _BODY_PAGE_TYPES
+        if _is_sequence_leaf(l)
     ]
     observed_all: list[dict] = []
     for idx, leaf in enumerate(body_leaves):

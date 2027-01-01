@@ -2047,6 +2047,49 @@ def test_packaging_queue_sequential_and_recovers_interrupted(tmp_path):
         st2.close()
 
 
+def test_cover_page_1_and_two_page_auto_numbering_never_blocks_packaging(tmp_path):
+    from tests.test_flow import signed_in_client
+    import json, zipfile
+
+    c = signed_in_client(tmp_path)
+    b = c.post("/api/items", json={"identifier": "cover-p1-book", "title": "Cover P1 Book"}).json()["identifier"]
+    for _ in range(3):
+        assert c.post(f"/api/items/{b}/shoot").status_code == 200
+    # Leaves: 0=Color Card, 1=Cover, 2=Normal, 3=Normal, 4=Cover(back), 5=Color Card
+    # Finish & package even with NO printed_page numbers detected/tagged -> never blocked
+    assert c.post(f"/api/items/{b}/finish").status_code == 200
+    assert c.post(f"/api/items/{b}/reopen").status_code == 200
+
+    # Mark Leaf 1 (Cover) = p.1, then Leaf 2 = p.2 -> Leaves 3 auto-numbers p.3 cleanly; back Cover & Color Card stay blank
+    r1 = c.patch(f"/api/items/{b}/leaves/1", json={"printed_page": 1})
+    assert r1.status_code == 200 and r1.json()["printed_page"] == 1
+    r2 = c.patch(f"/api/items/{b}/leaves/2", json={"printed_page": 2})
+    assert r2.status_code == 200
+    assert r2.json()["printed_page"] == 2
+    assert r2.json()["auto_numbered_count"] >= 1
+
+    item = c.get(f"/api/items/{b}").json()
+    by_n = {l["leaf_number"]: l for l in item["leaves"]}
+    assert by_n[0]["printed_page"] is None
+    assert by_n[1]["printed_page"] == 1 and by_n[1]["page_type"] == "Cover"
+    assert by_n[2]["printed_page"] == 2
+    assert by_n[3]["printed_page"] == 3
+    assert item["pagination_check"]["gaps"] == []
+
+    # Finish & package cleanly with Cover = p.1 in scandata.json
+    assert c.post(f"/api/items/{b}/finish").status_code == 200
+    pkg = c.post(f"/api/items/{b}/package")
+    assert pkg.status_code == 200
+    assert c.get(f"/api/items/{b}").json()["state"] == "packaging_completed"
+    pre_zip = tmp_path / "items" / item["id"] / "package" / "cover-p1-book_preimage.zip"
+    with zipfile.ZipFile(pre_zip, "r") as zf:
+        sc = json.loads(zf.read("scandata.json"))
+    assert sc["pageData"]["1"]["pageNumber"] == "1"
+    assert sc["pageData"]["2"]["pageNumber"] == "2"
+    assert sc["pageData"]["3"]["pageNumber"] == "3"
+
+
+
 
 def test_camera_keepalive_if_idle_and_jp2_encoders(tmp_path, monkeypatch):
     import subprocess, sys

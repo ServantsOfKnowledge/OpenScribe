@@ -41,7 +41,7 @@ from .auth import AuthError
 from .diagnostics import StationLogBuffer
 from .metadata_extract import build_metadata_suggestion, suggestion_signature
 from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
-from .pagination import analyze_page_sequence, extract_printed_page_number
+from .pagination import analyze_page_sequence, extract_printed_page_number, propagate_page_numbers
 from .portal_link import PortalError, PortalLink
 from .archive_sync import ArchiveSyncError, ArchiveSyncWorker, sha256_file
 from .mantapa_link import MantapaError, MantapaLink
@@ -2927,7 +2927,8 @@ class Station:
 
     def update_leaf(self, identifier: str, leaf_number: int, page_type: str | None = None,
                     rotate_degree: int | None = None, printed_page: int | None = None,
-                    clear_printed_page: bool = False) -> dict:
+                    clear_printed_page: bool = False,
+                    propagate_forward: bool | None = None) -> dict:
         item = self._item(identifier)
         self._require_state(item, LEAF_EDITABLE, "edit leaves")
         leaf = self.store.get_leaf(item["id"], leaf_number)
@@ -2938,7 +2939,7 @@ class Station:
             if page_type not in PAGE_TYPES:
                 raise WorkflowError(f"Unknown page type: {page_type}", 422)
             fields["page_type"] = page_type
-            if page_type not in ("Normal", "Index") and printed_page is None:
+            if page_type in ("Color Card", "Delete") and printed_page is None:
                 fields["printed_page"] = None
         if rotate_degree is not None:
             if rotate_degree not in ROTATIONS:
@@ -2991,9 +2992,63 @@ class Station:
             self._queue_metadata_extract(identifier)
         if eff_type in ("Normal", "Index") and updated.get("printed_page") is None and (page_type is not None or rotate_degree is not None):
             self._queue_pagination_check(identifier, leaf_number, eff_rot, eff_type)
+        # Auto-number following pages when explicit propagate requested OR when 2 consecutive pages match (e.g. p.1, p.2)
+        auto_numbered = 0
+        if not clear_printed_page and printed_page is not None and updated.get("printed_page") is not None:
+            pn_val = int(updated["printed_page"])
+            should_prop = bool(propagate_forward) if propagate_forward is not None else False
+            if propagate_forward is None:
+                all_leaves = sorted(self.store.list_leaves(item["id"]), key=lambda x: int(x["leaf_number"]))
+                prev_cands = [
+                    x for x in all_leaves
+                    if int(x["leaf_number"]) < leaf_number and x.get("page_type") not in ("Color Card", "Delete")
+                ]
+                if prev_cands and prev_cands[-1].get("printed_page") == pn_val - 1:
+                    should_prop = True
+            if should_prop:
+                auto_numbered = self._apply_page_number_propagation(
+                    item["id"], leaf_number, pn_val, overwrite=True,
+                )
+        updated["auto_numbered_count"] = auto_numbered
         if page_type is not None:
             self._notify_mantapa(item["id"], immediate=False)
         return updated
+
+    def _apply_page_number_propagation(
+        self, item_id: str, anchor_leaf_number: int, start_page: int, *, overwrite: bool = True,
+    ) -> int:
+        leaves = self.store.list_leaves(item_id)
+        pairs = propagate_page_numbers(leaves, anchor_leaf_number, start_page, overwrite=overwrite)
+        for ln, pg in pairs:
+            self.store.update_leaf(item_id, ln, printed_page=int(pg))
+        return len(pairs)
+
+    def auto_number_pages(
+        self,
+        identifier: str,
+        anchor_leaf_number: int,
+        start_page: int,
+        *,
+        overwrite: bool = True,
+        actor: dict | None = None,
+    ) -> dict:
+        """Assign printed page number at anchor leaf and sequentially fill remaining pages."""
+        item = self._item(identifier)
+        self._require_state(item, LEAF_EDITABLE, "edit leaves")
+        updated = self.update_leaf(
+            identifier, anchor_leaf_number, printed_page=int(start_page), propagate_forward=False,
+        )
+        cnt = self._apply_page_number_propagation(
+            item["id"], int(anchor_leaf_number), int(updated["printed_page"]), overwrite=overwrite,
+        )
+        self._event(item, f"pages_auto_numbered (from L{anchor_leaf_number}=p.{updated['printed_page']}, +{cnt})", actor)
+        return {
+            "ok": True,
+            "anchor_leaf": int(anchor_leaf_number),
+            "start_page": int(updated["printed_page"]),
+            "updated_following": cnt,
+            "item": self.get_item(identifier),
+        }
 
     @staticmethod
     def _spread_numbers(leaves: list[dict], leaf_number: int) -> list[int]:

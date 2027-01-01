@@ -64,6 +64,13 @@ class LeafEdit(BaseModel):
     rotate_degree: int | None = None
     printed_page: int | None = None
     clear_printed_page: bool = False
+    propagate_forward: bool | None = None
+
+
+class AutoNumberPagesIn(BaseModel):
+    anchor_leaf: int
+    start_page: int
+    overwrite: bool = True
 
 
 class LeafProcess(BaseModel):
@@ -1007,6 +1014,13 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         return station.update_leaf(
             identifier, leaf, body.page_type, body.rotate_degree,
             printed_page=body.printed_page, clear_printed_page=body.clear_printed_page,
+            propagate_forward=body.propagate_forward,
+        )
+
+    @app.post("/api/items/{identifier}/auto-number-pages")
+    def auto_number_item_pages(identifier: str, body: AutoNumberPagesIn, op: dict = Depends(current_agent)):
+        return station.auto_number_pages(
+            identifier, body.anchor_leaf, body.start_page, overwrite=body.overwrite, actor=op,
         )
 
     @app.delete("/api/items/{identifier}/leaves/{leaf}")

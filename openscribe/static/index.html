@@ -2314,7 +2314,7 @@ function captureTab() {
       const hasAttn = leafIssues(x).length > 0;
       const m = smap.get(x.leaf_number) || {spread: null};
       const spreadTag = m.spread ? `Spread ${m.spread} · ${SIDE[x.side]}` : SIDE[x.side];
-      return `<figure class="${hasAttn ? 'attn' : ''}" style="${isSelected ? 'box-shadow:0 0 0 2px var(--accent)' : ''}"><div style="display:contents">${frame(x, {skew: isActive, crop: isSelected})}</div>${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${['Normal', 'Index'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to correct or clear">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number}">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="${isSelected ? 'Individual leaf selected (click or press Esc to return to both leaves)' : `Select only leaf ${x.leaf_number} for single-leaf edits`}" style="${isSelected ? 'color:var(--accent);font-weight:700;text-decoration:underline' : ''}">${isSelected ? `Selected L${x.leaf_number} ✓` : `leaf ${x.leaf_number}, ${esc(x.page_type)}`}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption></figure>`;
+      return `<figure class="${hasAttn ? 'attn' : ''}" style="${isSelected ? 'box-shadow:0 0 0 2px var(--accent)' : ''}"><div style="display:contents">${frame(x, {skew: isActive, crop: isSelected})}</div>${archivalBar(x)}<figcaption><span>${esc(spreadTag)}${!['Color Card', 'Delete'].includes(x.page_type) ? ` ${x.printed_page ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed printed p. ${x.printed_page} — click to edit or auto-number following pages">p. ${x.printed_page}</button>` : `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set printed page number for leaf ${x.leaf_number} (supports Cover = p. 1 and auto-numbering)">p.?</button>`}` : ''}${cropPill}${x.blurry ? ' <span class="badge-blur">Blurry</span>' : isSkewed && canEditLeaves() ? ` <button type="button" class="qa-pill warn" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" title="Skew detected — click to deskew leaf ${x.leaf_number}">Skewed · Deskew</button>` : leafQaWarns(x).length ? ` <span class="qa-pill warn" title="${esc(leafQaWarns(x).map(n => n.note).join('; '))}">QA (${leafQaWarns(x).length})</span>` : ''}</span><span class="cap-r num"><button type="button" class="cap-del" data-pick-leaf="${x.leaf_number}" title="${isSelected ? 'Individual leaf selected (click or press Esc to return to both leaves)' : `Select only leaf ${x.leaf_number} for single-leaf edits`}" style="${isSelected ? 'color:var(--accent);font-weight:700;text-decoration:underline' : ''}">${isSelected ? `Selected L${x.leaf_number} ✓` : `leaf ${x.leaf_number}, ${esc(x.page_type)}`}${x.blur_score >= 0 ? ` · ${x.blur_score}` : ''}</button>${canEditLeaves() ? `<button type="button" class="cap-del" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew / straighten leaf ${x.leaf_number} (W)" aria-label="Deskew leaf ${x.leaf_number}">${ico('straighten')}</button>` : ''}${reviewing() ? `<button type="button" class="cap-del" data-del-one="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Delete only ${esc(SIDE[x.side])} leaf ${x.leaf_number}" aria-label="Delete leaf ${x.leaf_number}">${ico('trash')}</button>` : ''}</span></figcaption></figure>`;
     }).join('')}</div>`
     : `<div class="viewers ${mode === 'folio' ? 'one' : ''}"><p class="none">${mode === 'folio' ? 'Nothing shot yet. Shoot the first folio / Color Card with the Folio camera.' : 'Nothing shot yet. The first spread is the color card on the left and the cover on the right; they are typed automatically.'}</p></div>`;
   const curTail = displayLeaves.length ? Math.max(...displayLeaves.map(x => x.leaf_number)) : -1;
@@ -4366,13 +4366,19 @@ function openPrintedPageModal(leafNum) {
   const leaf = leafBy(leafNum);
   if (!leaf) return;
   closeModal();
+  const prevLeaf = [...item.leaves]
+    .filter(x => x.leaf_number < leafNum && !['Color Card', 'Delete'].includes(x.page_type))
+    .pop();
+  const suggestedNext = (prevLeaf && prevLeaf.printed_page) ? (prevLeaf.printed_page + 1) : '';
+  const defaultAuto = Boolean((prevLeaf && prevLeaf.printed_page) || leafNum <= 3);
   const el = document.createElement('div');
   el.className = 'modal-back';
-  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Printed page number" style="max-width:380px">
-    <div class="modal-head"><h2>Printed Page Number · Leaf ${leafNum}</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Printed page number" style="max-width:420px">
+    <div class="modal-head"><h2>Printed Page Number · Leaf ${leafNum} (${esc(leaf.page_type)})</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
     <form id="pnumForm" style="display:grid;gap:10px">
-      <label class="f">Observed / Printed Page #<input id="pn-val" type="number" min="1" max="9999" value="${leaf.printed_page ? esc(leaf.printed_page) : ''}" placeholder="e.g. 14"></label>
-      <p class="small muted" style="margin:0">Used to spot skipped turns or missing in-between pages and recorded as <code>pageNumber</code> in <code>scandata.json</code>.</p>
+      <label class="f">Observed / Printed Page #<input id="pn-val" type="number" min="1" max="9999" value="${leaf.printed_page ? esc(leaf.printed_page) : esc(suggestedNext)}" placeholder="e.g. 1 (works on Cover or body pages)"></label>
+      <label class="check" style="font-size:13px"><input type="checkbox" id="pn-prop" ${defaultAuto ? 'checked' : ''}><span>Auto-number following pages sequentially (+1 per page)</span></label>
+      <p class="small muted" style="margin:0">Tip: Set <b>1</b> on the Cover (or first page) and <b>2</b> on the next page — subsequent pages auto-number automatically. Page numbers never block moving to Packaging.</p>
       <div style="display:flex;gap:8px;justify-content:flex-end">
         ${leaf.printed_page ? `<button type="button" class="danger" id="pn-clear">Clear</button>` : ''}
         <button type="button" id="pn-cancel">Cancel</button>
@@ -4385,6 +4391,7 @@ function openPrintedPageModal(leafNum) {
   $('#pn-cancel', el).onclick = closeModal;
   el.onclick = e => { if (e.target === el) closeModal(); };
   $('#pn-val', el).focus();
+  $('#pn-val', el).select?.();
   if ($('#pn-clear', el)) $('#pn-clear', el).onclick = async () => {
     closeModal();
     try { await api('PATCH', `${base()}/leaves/${leafNum}`, {clear_printed_page: true}); await reload(); say(`Cleared printed page on Leaf ${leafNum}.`); }
@@ -4394,9 +4401,14 @@ function openPrintedPageModal(leafNum) {
     e.preventDefault();
     const raw = $('#pn-val', el).value.trim();
     if (!raw) return;
+    const propagate = $('#pn-prop', el) ? $('#pn-prop', el).checked : false;
     closeModal();
-    try { await api('PATCH', `${base()}/leaves/${leafNum}`, {printed_page: +raw}); await reload(); say(`Set Leaf ${leafNum} printed page to p. ${+raw}.`); }
-    catch (err) { say(err.message, true); }
+    try {
+      const r = await api('PATCH', `${base()}/leaves/${leafNum}`, {printed_page: +raw, propagate_forward: propagate});
+      await reload();
+      const extra = r.auto_numbered_count ? ` and auto-numbered ${r.auto_numbered_count} following page(s)` : '';
+      say(`Set Leaf ${leafNum} printed page to p. ${+raw}${extra}.`);
+    } catch (err) { say(err.message, true); }
   };
 }
 
