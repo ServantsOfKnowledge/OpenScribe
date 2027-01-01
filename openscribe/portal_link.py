@@ -205,6 +205,8 @@ class PortalLink:
             "qa_flagged_count": qa_flagged,
             "scan_seconds": timing["scan_seconds"],
             "scan_span_seconds": timing["span_seconds"],
+            "raw_pruned_at": b.get("raw_pruned_at"),
+            "local_pruned_at": b.get("local_pruned_at"),
             "created_at": b["created_at"],
             "updated_at": b["updated_at"],
         }
@@ -371,6 +373,11 @@ class PortalLink:
                     updater.mark_restarting(self.station.root, requested_by="portal", trigger="portal")
                     pending_restart = ("restart_service", "portal")
                     ran = True
+                elif cmd_name == "verify_and_prune":
+                    self.station.last_remote_cleanup = self._run_remote_cleanup(
+                        cmd if isinstance(cmd, dict) else {"command": "verify_and_prune"}
+                    )
+                    ran = True
             # Track / auto-apply when Portal advertises a target_release
             target_rel = answer.get("target_release")
             if isinstance(target_rel, dict) and target_rel.get("commit"):
@@ -509,6 +516,71 @@ class PortalLink:
         if not will_restart and not res.get("queued_for_host") and hasattr(self.station, "set_update_pause"):
             self.station.set_update_pause(False)
         return res
+
+    def _run_remote_cleanup(self, cmd: dict) -> dict:
+        """Execute a Portal-requested verified cleanup without interrupting active capture."""
+        mode = str(cmd.get("mode") or "full_local").strip().lower()
+        if mode not in ("raw_only", "full_local"):
+            mode = "full_local"
+        req_by = str(cmd.get("requested_by") or "portal-admin").strip() or "portal-admin"
+        now = time.time()
+        if hasattr(self.station, "is_capturing") and self.station.is_capturing():
+            return {
+                "at": now,
+                "mode": mode,
+                "requested_by": req_by,
+                "deferred": True,
+                "pruned_books": 0,
+                "deleted_files": 0,
+                "freed_bytes": 0,
+                "errors": ["Deferred because operator is actively capturing"],
+            }
+        try:
+            self.station.archive_sync.sync_pending()
+        except Exception as exc:
+            log.info("Pre-cleanup archive sync note: %s", exc)
+
+        target_idents = {str(x) for x in (cmd.get("identifiers") or []) if x}
+        target_uuids = {str(x) for x in (cmd.get("item_uuids") or []) if x}
+        if target_idents or target_uuids:
+            candidates = [
+                b for b in self.station.store.list_items()
+                if b["id"] in target_uuids or b["identifier"] in target_idents
+            ]
+        else:
+            candidates = self.station.store.items_archive_unpruned()
+
+        pruned_books = 0
+        deleted_files = 0
+        freed_bytes = 0
+        pruned_ids: list[str] = []
+        errors: list[str] = []
+        actor = {"username": f"portal:{req_by}", "name": req_by, "role": "admin"}
+        for bk in candidates:
+            if mode == "full_local" and bk.get("local_pruned_at"):
+                continue
+            if mode == "raw_only" and (bk.get("local_pruned_at") or bk.get("raw_pruned_at")):
+                continue
+            try:
+                res = self.station.prune_verified_local(bk["id"], mode=mode, actor=actor)
+                pruned_books += 1
+                deleted_files += int(res.get("deleted_files") or 0)
+                freed_bytes += int(res.get("freed_bytes") or 0)
+                pruned_ids.append(bk["identifier"])
+            except Exception as exc:
+                errors.append(f"{bk.get('identifier')}: {exc}")
+
+        return {
+            "at": time.time(),
+            "mode": mode,
+            "requested_by": req_by,
+            "deferred": False,
+            "pruned_books": pruned_books,
+            "pruned_identifiers": pruned_ids[:50],
+            "deleted_files": deleted_files,
+            "freed_bytes": freed_bytes,
+            "errors": errors[:10],
+        }
 
     def _apply(self, cfg: dict, startup: bool = False) -> None:
         """Put the portal's answer into effect: collection sets, central settings, agents."""

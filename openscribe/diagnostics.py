@@ -897,6 +897,7 @@ def collect_diagnostics(station, *, cameras: list[dict] | None = None) -> dict:
         "disk_total_gb": disk["total_gb"],
         "disk_used_pct": disk["used_pct"],
         "disk_high": disk["high_usage"],
+        "last_cleanup": getattr(station, "last_remote_cleanup", None),
         "outbox_count": outbox_count,
         "repub_configured": bool(station.s.repub_url),
         "repub_url": station.s.repub_url,

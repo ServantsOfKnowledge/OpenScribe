@@ -636,6 +636,69 @@ def test_mantapa_operator_name_syncs_and_backfills_portal(portal, tmp_path):
         st.close()
 
 
+def test_portal_verifies_backup_and_triggers_remote_station_cleanup(portal, tmp_path):
+    """Portal verifies Primary + backup copies before queuing remote cleanup; Station prunes safely and reports freed bytes."""
+    import shutil
+
+    primary = tmp_path / "srv_primary"
+    secondary = tmp_path / "srv_secondary"
+    assert portal.put("/api/archive/settings", json={
+        "primary_dir": str(primary),
+        "secondary_dir": str(secondary),
+    }).status_code == 200
+
+    client, st, ps = connect(portal, tmp_path)
+    try:
+        portal.patch(f"/api/stations/{ps['id']}/settings", json={"archive_auto_prune": "off"})
+        client.post("/api/portal/sync")
+
+        item = client.post("/api/items", json={"identifier": "remote_clean_1", "title": "Remote Clean Test"}).json()
+        uid = item["id"]
+        assert client.post(f"/api/items/{uid}/shoot").status_code == 200
+        assert client.post(f"/api/items/{uid}/shoot").status_code == 200
+        assert client.post(f"/api/items/{uid}/finish").status_code == 200
+        assert client.post(f"/api/items/{uid}/package").status_code == 200
+
+        st.archive_sync.sync_item(uid)
+        assert client.post("/api/portal/sync").status_code == 200
+        assert (st.item_dir(uid) / "package" / "remote_clean_1_preimage.zip").is_file()
+        assert (st.item_dir(uid) / "raw" / "0000.jpg").is_file()
+
+        st_info_before = portal.get(f"/api/stations/{ps['id']}").json()
+        assert st_info_before["archive_verified_books"] == 1
+        assert st_info_before["cleanup_ready_full"] == 1
+
+        # Break secondary copy temporarily -> Portal refuses to queue cleanup (409)
+        sec_book = list(secondary.rglob("remote_clean_1_preimage.zip"))[0]
+        sec_bak = sec_book.with_suffix(".bak")
+        shutil.move(str(sec_book), str(sec_bak))
+        fail = portal.post(f"/api/stations/{ps['id']}/cleanup", json={"mode": "full_local"})
+        assert fail.status_code == 409
+
+        # Restore secondary copy -> Portal live-verifies & queues verify_and_prune
+        shutil.move(str(sec_bak), str(sec_book))
+        q = portal.post(f"/api/stations/{ps['id']}/cleanup", json={"mode": "full_local"})
+        assert q.status_code == 200, q.text
+        qj = q.json()
+        assert qj["queued"] is True and qj["verified_count"] == 1
+        assert qj["verified_identifiers"] == ["remote_clean_1"]
+
+        # Station sync picks up verify_and_prune command, deletes local files safely, and reports back
+        st._last_capture_at = 0.0
+        assert client.post("/api/portal/sync").status_code == 200
+        assert not (st.item_dir(uid) / "package").exists()
+        assert not (st.item_dir(uid) / "raw").exists()
+        assert st._item(uid)["local_pruned_at"] is not None
+
+        st_info_after = portal.get(f"/api/stations/{ps['id']}").json()
+        assert st_info_after["cleanup_ready_full"] == 0
+        assert st_info_after["last_cleanup"]["pruned_books"] == 1
+        assert st_info_after["last_cleanup"]["freed_bytes"] > 0
+    finally:
+        st.close()
+
+
+
 
 
 
