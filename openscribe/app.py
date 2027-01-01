@@ -879,6 +879,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def list_archive_logs(identifier: str = "", limit: int = 100, op: dict = Depends(current_agent)):
         return station.archive_logs(identifier=identifier, limit=limit)
 
+    @app.post("/api/archive/sync")
     @app.post("/api/archive/sync-pending")
     def sync_pending_archives(op: dict = Depends(current_agent)):
         return station.archive_sync.sync_pending()

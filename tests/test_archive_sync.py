@@ -467,5 +467,15 @@ def test_package_builds_cropped_zip_and_originals_fallback_sync(tmp_path):
         station.close()
 
 
+def test_archive_sync_endpoints_accept_both_sync_paths(tmp_path):
+    from tests.test_flow import signed_in_client
+
+    c = signed_in_client(tmp_path)
+    for path in ("/api/archive/sync", "/api/archive/sync-pending"):
+        r = c.post(path)
+        assert r.status_code == 200 and r.json()["synced"] == 0
+
+
+
 
 

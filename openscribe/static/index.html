@@ -989,10 +989,11 @@ function renderDiskBanner(d) {
   if ($('#diskSyncNowBtn', b)) $('#diskSyncNowBtn', b).onclick = async () => {
     const btn = $('#diskSyncNowBtn', b); btn.disabled = true;
     try {
-      const r = await api('POST', '/api/archive/sync');
+      const r = await api('POST', '/api/archive/sync-pending');
       const s = await api('GET', '/api/auth/status');
       renderDiskBanner(s.disk);
-      say(`Synced ${r.synced || 0} book(s) and cleaned ${r.pruned || 0} verified book(s). Ready/un-packaged books can be opened from Books to finish & package.`);
+      const errNote = (r.errors && r.errors.length) ? ` (${r.errors[0]})` : '';
+      say(`Synced ${r.synced || 0} book(s) and cleaned ${r.pruned || 0} verified book(s).${errNote}`, !!(r.errors && r.errors.length));
       if (!item && location.hash === '#/') await showBooks();
     } catch (err) { say(err.message, true); }
     finally { if (btn) btn.disabled = false; }
@@ -1408,9 +1409,10 @@ async function showBooks() {
   if ($('#syncArchiveAllBtn')) $('#syncArchiveAllBtn').onclick = async () => {
     const btn = $('#syncArchiveAllBtn'); btn.disabled = true;
     try {
-      const r = await api('POST', '/api/archive/sync');
+      const r = await api('POST', '/api/archive/sync-pending');
       await showBooks();
-      say(`Archive sync checked: ${r.synced || 0} synced/verified, ${r.pruned || 0} auto-cleaned locally.`);
+      const errNote = (r.errors && r.errors.length) ? ` (${r.errors[0]})` : '';
+      say(`Archive sync checked: ${r.synced || 0} synced/verified, ${r.pruned || 0} auto-cleaned locally.${errNote}`, !!(r.errors && r.errors.length));
     } catch (err) { btn.disabled = false; say(err.message, true); }
   };
   $('#newBookBtn').onclick = openNewBookModal;
