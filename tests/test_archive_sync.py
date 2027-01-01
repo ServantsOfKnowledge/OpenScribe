@@ -476,6 +476,55 @@ def test_archive_sync_endpoints_accept_both_sync_paths(tmp_path):
         assert r.status_code == 200 and r.json()["synced"] == 0
 
 
+def test_recheck_verified_reuploads_files_missing_from_portal_disk(tmp_path):
+    import shutil
+
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    assert portal.put("/api/archive/settings", json={"primary_dir": str(primary)}).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "repair.local", "center_id": cid}).json()
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={"archive_auto_prune": "off"}).status_code == 200
+
+    settings = Settings(
+        data_dir=tmp_path / "station", sim_size=(400, 300), jp2_workers=2,
+        portal_sync_seconds=0, background_jp2=True, background_process=False, archive_auto_prune="off",
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        actor = {"id": 1, "username": "om@sok.in", "name": "Om", "role": "admin"}
+        item = station.create_item(
+            identifier="lost_overlay_book", title="Lost Overlay Book",
+            collection_set="ServantsOfKnowledge-Print", actor=actor,
+        )
+        uid = item["id"]
+        station.shoot_spread(uid, actor=actor)
+        station.shoot_spread(uid, actor=actor)
+        station.finish(uid, actor=actor)
+        station.package(uid, actor=actor)
+
+        first = station.archive_sync.sync_item(uid)
+        assert first["ok"] is True and first["state"] == "verified"
+
+        # Simulate container overlay wipe losing server Primary folder even though station still thinks it's verified
+        srv_book_dir = primary / f"tt_sok/repair.local/{uid}"
+        assert srv_book_dir.is_dir()
+        shutil.rmtree(srv_book_dir)
+
+        # Background poll without recheck doesn't touch verified items; explicit recheck repairs & re-uploads cleanly
+        station._last_capture_at = 0.0
+        recheck = station.archive_sync.sync_pending(recheck_verified=True)
+        assert recheck["errors"] == [], recheck
+        assert recheck["synced"] == 1, recheck
+        assert (srv_book_dir / "lost_overlay_book_preimage.zip").is_file()
+    finally:
+        station.close()
+
+
+
 
 
 

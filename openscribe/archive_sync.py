@@ -408,14 +408,20 @@ class ArchiveSyncWorker:
             log.debug("Deferred auto-prune (%s) for %s: %s", mode, item.get("identifier"), exc)
             return None
 
-    def sync_pending(self) -> dict:
+    def sync_pending(self, *, recheck_verified: bool = False) -> dict:
         if not (self.station.s.archive_sync_enabled and self.station.portal.enrolled):
             return {"synced": 0, "errors": []}
         if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
             return {"synced": 0, "paused_maintenance": True, "errors": []}
         if hasattr(self.station, "is_capturing") and self.station.is_capturing():
             return {"synced": 0, "deferred_capture": True, "errors": []}
-        pending = self.station.store.items_archive_pending()
+        pending = list(self.station.store.items_archive_pending())
+        if recheck_verified and hasattr(self.station.store, "items_archive_recheck"):
+            seen_ids = {it["id"] for it in pending}
+            for it in self.station.store.items_archive_recheck():
+                if it["id"] not in seen_ids:
+                    pending.append(it)
+                    seen_ids.add(it["id"])
         synced = 0
         pruned = 0
         errors = []
@@ -427,7 +433,8 @@ class ArchiveSyncWorker:
                 continue
             try:
                 res = self.sync_item(item["id"])
-                synced += 1
+                if not res.get("already_on_server"):
+                    synced += 1
                 if res.get("auto_pruned"):
                     pruned += 1
             except ArchiveSyncError as exc:

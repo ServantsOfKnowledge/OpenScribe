@@ -383,7 +383,7 @@ class PortalLink:
                         if hasattr(self.station, "is_capturing") and self.station.is_capturing():
                             self.station.archive_sync.wake()
                         else:
-                            self.station.archive_sync.sync_pending()
+                            self.station.archive_sync.sync_pending(recheck_verified=True)
                     ran = True
             # Track / auto-apply when Portal advertises a target_release
             target_rel = answer.get("target_release")

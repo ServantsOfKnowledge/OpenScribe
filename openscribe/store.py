@@ -750,3 +750,14 @@ class Store:
                 "ORDER BY updated_at ASC"
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def items_archive_recheck(self) -> list[dict]:
+        """Already-synced items still present locally so manual/Portal sync can re-verify and repair missing server copies."""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT * FROM items WHERE state IN ('packaging_completed', 'upload_queued', 'uploaded') "
+                "AND (local_pruned_at IS NULL) "
+                "AND archive_sync_state IN ('verified', 'synced_unverified') "
+                "ORDER BY updated_at ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]

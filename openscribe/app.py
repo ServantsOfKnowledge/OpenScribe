@@ -882,7 +882,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/archive/sync")
     @app.post("/api/archive/sync-pending")
     def sync_pending_archives(op: dict = Depends(current_agent)):
-        return station.archive_sync.sync_pending()
+        return station.archive_sync.sync_pending(recheck_verified=True)
 
     @app.post("/api/items/{identifier}/ocr-pdf")
     def generate_ocr_pdf(identifier: str, body: dict | None = None, op: dict = Depends(current_agent)):
