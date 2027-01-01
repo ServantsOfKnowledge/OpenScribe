@@ -106,6 +106,7 @@ class Station:
         self.last_detected: dict | None = None
         self.last_camera_configs: dict | None = None
         self.migrate_uuid_storage(dry_run=False)
+        self._clear_finalized_undo_dirs()
         self.portal = PortalLink(self, http=portal_http)
         self.archive_sync = ArchiveSyncWorker(self, http=portal_http)
         self.mantapa = MantapaLink(self, http=mantapa_http)
@@ -1911,7 +1912,7 @@ class Station:
             self._validate_rename_identifier(old_id, new_id)
         else:
             clean.pop("identifier", None)
-        self._push_undo(item, "Edit book details")
+        self._push_undo(item, "Edit book details", leaf_numbers=[])
         if renamed:
             self._apply_rename_identifier_fs(old_id, new_id)
         self.store.update_item(item["id"], **clean)
@@ -1961,8 +1962,8 @@ class Station:
             self.portal.request_sync()
         return {"deleted": identifier, "title": item.get("title") or ""}
 
-    # ---- undo stack per book (bounded last 10 actions) --------------------
-    _UNDO_LIMIT = 10
+    # ---- undo stack per book (surgical last-5 actions; cleared on finalize) ---
+    _UNDO_LIMIT = 5
 
     @staticmethod
     def _link_or_copy(src: Path, dst: Path) -> None:
@@ -1971,6 +1972,18 @@ class Station:
             os.link(src, dst)
         except OSError:
             shutil.copy2(src, dst)
+
+    def _clear_undo(self, identifier: str) -> None:
+        """Remove all temporary .undo snapshots for an item (e.g. once finalized/packaged)."""
+        shutil.rmtree(self.item_dir(identifier) / ".undo", ignore_errors=True)
+
+    def _clear_finalized_undo_dirs(self) -> None:
+        """Reclaim legacy .undo directories left on finalized books at station startup."""
+        for it in self.store.list_items():
+            if it.get("state") in ("packaging_completed", "upload_queued"):
+                undo_dir = self.item_dir(it["id"]) / ".undo"
+                if undo_dir.exists():
+                    shutil.rmtree(undo_dir, ignore_errors=True)
 
     def _undo_steps(self, identifier: str) -> list[Path]:
         root = self.item_dir(identifier) / ".undo"
@@ -2010,19 +2023,53 @@ class Station:
         (step_dir / "meta.json").write_text(json.dumps(meta))
         self._trim_undo(identifier)
 
-    def _push_undo(self, item: dict, label: str) -> None:
+    def _push_undo(
+        self,
+        item: dict,
+        label: str,
+        *,
+        leaf_numbers: list[int] | None = None,
+        kind: str | None = None,
+        extra: dict | None = None,
+    ) -> None:
+        """Store a surgical undo checkpoint keeping ONLY the affected working leaf files (never the whole book)."""
         identifier = item["identifier"]
         folder = self.item_dir(identifier)
         step_dir = self._new_undo_dir(identifier)
         leaves = self.store.list_leaves(item["id"])
-        for sub in ("capture", "raw", "originals"):
-            sdir = folder / sub
-            if sdir.exists():
-                for f in sdir.glob("*.jpg"):
-                    self._link_or_copy(f, step_dir / sub / f.name)
-        meta = {"kind": "snapshot", "label": label, "item": dict(item), "leaves": leaves}
+        nums = sorted({int(n) for n in leaf_numbers}) if leaf_numbers is not None else []
+        eff_kind = kind or ("meta" if leaf_numbers is not None and not nums else ("partial" if nums else "snapshot"))
+        if eff_kind in ("partial", "delete"):
+            for n in nums:
+                for sub in ("capture", "raw", "originals"):
+                    f = folder / sub / f"{n:04d}.jpg"
+                    if f.exists():
+                        self._link_or_copy(f, step_dir / sub / f.name)
+        elif eff_kind == "snapshot":
+            for sub in ("capture", "raw", "originals"):
+                sdir = folder / sub
+                if sdir.exists():
+                    for f in sdir.glob("*.jpg"):
+                        self._link_or_copy(f, step_dir / sub / f.name)
+        meta = {
+            "kind": eff_kind,
+            "label": label,
+            "item": dict(item),
+            "leaves": leaves,
+            **({"affected_leaves": nums} if nums else {}),
+            **(extra or {}),
+        }
         (step_dir / "meta.json").write_text(json.dumps(meta))
         self._trim_undo(identifier)
+
+    def _remove_leaf_work_files(self, folder: Path, leaf_number: int) -> None:
+        n = int(leaf_number)
+        for rel in (f"capture/{n:04d}.jpg", f"raw/{n:04d}.jpg", f"originals/{n:04d}.jpg",
+                    f"thumbs/{n:04d}.jpg", f"thumbs/small/{n:04d}.jpg", f"jp2/{n:04d}.jp2",
+                    f"ocr/{n:04d}.pdf", f"ocr/{n:04d}.hocr", f"ocr/{n:04d}.txt"):
+            (folder / rel).unlink(missing_ok=True)
+        for uf in (folder / "upright").glob(f"{n:04d}_*.jpg"):
+            uf.unlink(missing_ok=True)
 
     def undo(self, identifier: str, actor: dict | None = None) -> dict:
         """Undo the most recent capture, insert, retake, delete, crop/skew, or edit on this book."""
@@ -2034,33 +2081,128 @@ class Station:
         step_dir = steps[-1]
         meta = json.loads((step_dir / "meta.json").read_text())
         label = str(meta.get("label") or "last action")
+        kind = str(meta.get("kind") or "snapshot")
 
         self._wait_processing(identifier)
         self._wait_jp2(identifier)
         self._wait_ocr(identifier)
         self._wait_meta(identifier)
-        folder = self.item_dir(identifier)
-        if meta.get("kind") == "append":
+        uid = item["id"]
+        folder = self.item_dir(uid)
+
+        if kind == "append":
             start_leaf = int(meta.get("start_leaf", 0))
-            leaves_now = self.store.list_leaves(item["id"])
-            for lf in leaves_now:
-                n = lf["leaf_number"]
-                if n < start_leaf:
-                    continue
-                for rel in (f"capture/{n:04d}.jpg", f"raw/{n:04d}.jpg", f"originals/{n:04d}.jpg",
-                            f"thumbs/{n:04d}.jpg", f"thumbs/small/{n:04d}.jpg", f"jp2/{n:04d}.jp2",
-                            f"ocr/{n:04d}.pdf", f"ocr/{n:04d}.hocr", f"ocr/{n:04d}.txt"):
-                    (folder / rel).unlink(missing_ok=True)
-                for uf in (folder / "upright").glob(f"{n:04d}_*.jpg"):
-                    uf.unlink(missing_ok=True)
-            self.store.delete_leaves_from(item["id"], start_leaf)
+            for lf in self.store.list_leaves(uid):
+                n = int(lf["leaf_number"])
+                if n >= start_leaf:
+                    self._remove_leaf_work_files(folder, n)
+            self.store.delete_leaves_from(uid, start_leaf)
             target_state = meta.get("state") or ("identifier_assigned" if start_leaf == 0 else "scribing")
-            self.store.set_state(item["id"], target_state)
+            self.store.set_state(uid, target_state)
             shutil.rmtree(step_dir, ignore_errors=True)
             self._event(item, f"undo ({label})", actor)
-            self._notify_mantapa(item["id"], immediate=False)
-            return {"undone": label, "item": self.get_item(identifier)}
+            self._notify_mantapa(uid, immediate=False)
+            return {"undone": label, "item": self.get_item(uid)}
 
+        if kind == "meta":
+            old_rot = {int(lf["leaf_number"]): int(lf.get("rotate_degree") or 0) for lf in (meta.get("leaves") or [])}
+            cur_rot = {int(lf["leaf_number"]): int(lf.get("rotate_degree") or 0) for lf in self.store.list_leaves(uid)}
+            self.store.restore_book_snapshot(uid, meta["item"], meta["leaves"])
+            for n, rot in old_rot.items():
+                if cur_rot.get(n) != rot and (self._capture_path(uid, n).exists() or self._raw_path(uid, n).exists()):
+                    self._write_thumbs(uid, n, rot)
+            shutil.rmtree(step_dir, ignore_errors=True)
+            restored = self.store.get_item_by_id(uid) or item
+            self._write_item_manifest(restored, folder)
+            self._event(restored, f"undo ({label})", actor)
+            self._notify_mantapa(uid, immediate=False)
+            return {"undone": label, "item": self.get_item(uid)}
+
+        if kind == "insert":
+            insert_at = int(meta.get("insert_at", 0))
+            count = max(1, int(meta.get("count", 1)))
+            for n in range(insert_at, insert_at + count):
+                self._remove_leaf_work_files(folder, n)
+            cur_leaves = self.store.list_leaves(uid)
+            shift_down = sorted(
+                [(int(lf["leaf_number"]), int(lf["leaf_number"]) - count) for lf in cur_leaves if int(lf["leaf_number"]) >= insert_at + count],
+                key=lambda x: x[0],
+            )
+            if shift_down:
+                self._rename_leaf_files(uid, shift_down)
+            self.store.restore_book_snapshot(uid, meta["item"], meta["leaves"])
+            shutil.rmtree(step_dir, ignore_errors=True)
+            restored = self.store.get_item_by_id(uid) or item
+            self._write_item_manifest(restored, folder)
+            self._event(restored, f"undo ({label})", actor)
+            self._notify_mantapa(uid, immediate=False)
+            return {"undone": label, "item": self.get_item(uid)}
+
+        if kind == "delete":
+            deleted = sorted(int(n) for n in (meta.get("deleted_leaves") or meta.get("affected_leaves") or []))
+            deleted_set = set(deleted)
+            orig_leaves = meta.get("leaves") or []
+            surviving_orig = [int(lf["leaf_number"]) for lf in orig_leaves if int(lf["leaf_number"]) not in deleted_set]
+            cur_leaves = self.store.list_leaves(uid)
+            shift_up = sorted(
+                [(int(cur["leaf_number"]), orig_n) for cur, orig_n in zip(cur_leaves, surviving_orig) if int(cur["leaf_number"]) != orig_n],
+                key=lambda x: x[0],
+                reverse=True,
+            )
+            if shift_up:
+                self._rename_leaf_files(uid, shift_up)
+            for n in deleted:
+                for sub in ("capture", "raw", "originals"):
+                    src_f = step_dir / sub / f"{n:04d}.jpg"
+                    if src_f.exists():
+                        dst_f = folder / sub / src_f.name
+                        dst_f.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_f, dst_f)
+            self.store.restore_book_snapshot(uid, meta["item"], orig_leaves)
+            orig_by_num = {int(lf["leaf_number"]): lf for lf in orig_leaves}
+            for n in deleted:
+                if self._capture_path(uid, n).exists() or self._raw_path(uid, n).exists():
+                    rot = int((orig_by_num.get(n) or {}).get("rotate_degree") or 0)
+                    self._write_thumbs(uid, n, rot)
+                    self._queue_jp2(uid, n)
+            shutil.rmtree(step_dir, ignore_errors=True)
+            restored = self.store.get_item_by_id(uid) or item
+            self._write_item_manifest(restored, folder)
+            self._event(restored, f"undo ({label})", actor)
+            self._notify_mantapa(uid, immediate=False)
+            return {"undone": label, "item": self.get_item(uid)}
+
+        if kind == "partial":
+            affected = sorted(int(n) for n in (meta.get("affected_leaves") or []))
+            orig_leaves = meta.get("leaves") or []
+            orig_by_num = {int(lf["leaf_number"]): lf for lf in orig_leaves}
+            cur_by_num = {int(lf["leaf_number"]): lf for lf in self.store.list_leaves(uid)}
+            for n in affected:
+                self._remove_leaf_work_files(folder, n)
+                old_retakes = int((orig_by_num.get(n) or {}).get("retakes") or 0)
+                cur_retakes = int((cur_by_num.get(n) or {}).get("retakes") or 0)
+                for r in range(old_retakes + 1, cur_retakes + 1):
+                    (folder / "retakes" / f"{n:04d}_r{r}.jpg").unlink(missing_ok=True)
+                for sub in ("capture", "raw", "originals"):
+                    src_f = step_dir / sub / f"{n:04d}.jpg"
+                    if src_f.exists():
+                        dst_f = folder / sub / src_f.name
+                        dst_f.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_f, dst_f)
+            self.store.restore_book_snapshot(uid, meta["item"], orig_leaves)
+            for n in affected:
+                if self._capture_path(uid, n).exists() or self._raw_path(uid, n).exists():
+                    rot = int((orig_by_num.get(n) or {}).get("rotate_degree") or 0)
+                    self._write_thumbs(uid, n, rot)
+                    self._queue_jp2(uid, n)
+            shutil.rmtree(step_dir, ignore_errors=True)
+            restored = self.store.get_item_by_id(uid) or item
+            self._write_item_manifest(restored, folder)
+            self._event(restored, f"undo ({label})", actor)
+            self._notify_mantapa(uid, immediate=False)
+            return {"undone": label, "item": self.get_item(uid)}
+
+        # Legacy full snapshot fallback
         for sub in ("capture", "raw", "originals", "thumbs", "upright", "jp2", "ocr"):
             target = folder / sub
             if target.exists():
@@ -2073,8 +2215,7 @@ class Station:
                 for f in src_sub.glob("*.jpg"):
                     shutil.copy2(f, dst_sub / f.name)
 
-        self.store.restore_book_snapshot(item["id"], meta["item"], meta["leaves"])
-        uid = item["id"]
+        self.store.restore_book_snapshot(uid, meta["item"], meta["leaves"])
         for leaf in self.store.list_leaves(uid):
             n = leaf["leaf_number"]
             if self._capture_path(uid, n).exists() or self._raw_path(uid, n).exists():
@@ -2488,7 +2629,7 @@ class Station:
         with self._capture_guard():
             shots = self.rig.shoot(list(SPREAD_SIDES), {"left": "color_card", "right": "cover"} if first else None)
             if inserting:
-                self._push_undo(item, "Insert spread")
+                self._push_undo(item, "Insert spread", kind="insert", extra={"insert_at": insert_at, "count": 2})
                 mapping = self.store.shift_leaves_from(item["id"], insert_at, 2)
                 self._rename_leaf_files(identifier, mapping)
             else:
@@ -2543,7 +2684,7 @@ class Station:
         with self._capture_guard():
             shot = self.rig.shoot(["insert"], {"insert": "color_card"} if first_card else None)["insert"]
             if inserting:
-                self._push_undo(item, "Insert leaf")
+                self._push_undo(item, "Insert leaf", kind="insert", extra={"insert_at": insert_at, "count": 1})
                 mapping = self.store.shift_leaves_from(item["id"], insert_at, 1)
                 self._rename_leaf_files(identifier, mapping)
             else:
@@ -2596,7 +2737,7 @@ class Station:
             pt = page_type if (page_type and page_type in PAGE_TYPES) else "Normal"
             scene = self._scene(pt)
             shots = self.rig.shoot(list(SPREAD_SIDES), {r: scene for r in SPREAD_SIDES} if scene else None)
-            self._push_undo(item, "Insert spread")
+            self._push_undo(item, "Insert spread", kind="insert", extra={"insert_at": insert_at, "count": 2})
             if inserting:
                 mapping = self.store.shift_leaves_from(item["id"], insert_at, 2)
                 self._rename_leaf_files(identifier, mapping)
@@ -2636,7 +2777,12 @@ class Station:
             self._wait_ocr(identifier)
         scene = "color_card" if kind == "color_card" else self._scene(pt)
         shot = self.rig.shoot([chosen_side], {chosen_side: scene} if scene else None)[chosen_side]
-        self._push_undo(item, "Insert Color Card" if kind == "color_card" else "Insert page")
+        self._push_undo(
+            item,
+            "Insert Color Card" if kind == "color_card" else "Insert page",
+            kind="insert",
+            extra={"insert_at": insert_at, "count": 1},
+        )
         if inserting:
             mapping = self.store.shift_leaves_from(item["id"], insert_at, 1)
             self._rename_leaf_files(identifier, mapping)
@@ -2700,7 +2846,7 @@ class Station:
             raise WorkflowError(f"No leaf {leaf_number}", 404)
         role = leaf["side"]
         shot = self.rig.shoot([role], {role: self._scene(leaf["page_type"])})[role]
-        self._push_undo(item, f"Retake leaf {leaf_number}")
+        self._push_undo(item, f"Retake leaf {leaf_number}", leaf_numbers=[leaf_number])
         out_leaf = self._retake_one_leaf(item, leaf, shot, actor)
         self._notify_mantapa(item["id"], immediate=False)
         return out_leaf
@@ -2718,7 +2864,7 @@ class Station:
         roles = [t["side"] for t in targets]
         scenes = {t["side"]: self._scene(t["page_type"]) for t in targets if self._scene(t["page_type"])}
         shots = self.rig.shoot(roles, scenes or None)
-        self._push_undo(item, f"Retake spread {pair_nums[0]}–{pair_nums[-1]}")
+        self._push_undo(item, f"Retake spread {pair_nums[0]}–{pair_nums[-1]}", leaf_numbers=pair_nums)
         out = [self._retake_one_leaf(item, t, shots[t["side"]], actor) for t in targets]
         if not self.s.background_process and len(out) == 2 and out[0]["leaf_number"] > 0:
             self._check_spread_lamp_balance(item, out[0], out[1])
@@ -2764,7 +2910,7 @@ class Station:
             fields["printed_page"] = pn
         if not fields:
             raise WorkflowError("Nothing to change", 422)
-        self._push_undo(item, f"Edit leaf {leaf_number}")
+        self._push_undo(item, f"Edit leaf {leaf_number}", leaf_numbers=[])
         cap = self._capture_path(identifier, leaf_number)
         if cap.exists() and (page_type is not None or rotate_degree is not None):
             eff_type = fields.get("page_type", leaf["page_type"])
@@ -2817,7 +2963,13 @@ class Station:
         identifier = item["identifier"]
         remove_nums = sorted({int(n) for n in remove_nums})
         self._wait_processing(identifier)
-        self._push_undo(item, "Delete spread" if len(remove_nums) == 2 and event_name == "spread_deleted" else (f"Delete {len(remove_nums)} leaves" if len(remove_nums) > 1 else f"Delete leaf {remove_nums[0]}"))
+        self._push_undo(
+            item,
+            "Delete spread" if len(remove_nums) == 2 and event_name == "spread_deleted" else (f"Delete {len(remove_nums)} leaves" if len(remove_nums) > 1 else f"Delete leaf {remove_nums[0]}"),
+            leaf_numbers=remove_nums,
+            kind="delete",
+            extra={"deleted_leaves": remove_nums},
+        )
         self._wait_jp2(identifier)
         self._wait_ocr(identifier)
         self._wait_meta(identifier)
@@ -3011,7 +3163,7 @@ class Station:
             if not restore_src:
                 raise WorkflowError("No original capture saved to reset", 404)
             if push_undo:
-                self._push_undo(item, f"Restore raw leaf {leaf_number}")
+                self._push_undo(item, f"Restore raw leaf {leaf_number}", leaf_numbers=[leaf_number])
             self._wait_jp2(identifier)
             self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
             if clear_upright:
@@ -3124,7 +3276,7 @@ class Station:
             return False, 0.0, msg
 
         if push_undo:
-            self._push_undo(item, f"{action.replace('_', ' ')} leaf {leaf_number}")
+            self._push_undo(item, f"{action.replace('_', ' ')} leaf {leaf_number}", leaf_numbers=[leaf_number])
         self._wait_jp2(identifier)
         if not raw_p.exists():
             self._hardlink_or_copy(src, raw_p)
@@ -3237,7 +3389,7 @@ class Station:
                 raise WorkflowError("No original capture saved to reset", 404)
             targets = resettable
         target_nums = [lf["leaf_number"] for lf in targets]
-        self._push_undo(item, f"{action.replace('_', ' ')} leaves {', '.join(map(str, target_nums))}")
+        self._push_undo(item, f"{action.replace('_', ' ')} leaves {', '.join(map(str, target_nums))}", leaf_numbers=target_nums)
         self._wait_jp2(identifier)
         shutil.rmtree(folder / "upright", ignore_errors=True)
         any_changed = False
@@ -3596,7 +3748,7 @@ class Station:
             targets = [all_by_num[int(n)] for n in apply_leaves if int(n) in all_by_num]
             targets = [lf for lf in targets if lf["page_type"] != "Color Card" and cur.get(lf["side"])]
             if targets:
-                self._push_undo(item, "Apply locked laser crop")
+                self._push_undo(item, "Apply locked laser crop", leaf_numbers=[lf["leaf_number"] for lf in targets])
                 for lf in targets:
                     n = lf["leaf_number"]
                     role = lf["side"]
@@ -4583,6 +4735,7 @@ class Station:
             except WorkflowError:
                 pass
         self.store.set_state(item["id"], "ready_for_packaging")
+        self._clear_undo(item["id"])
         self._event(item, "ready_for_packaging", actor)
         self._notify_mantapa(item["id"], immediate=True)
         if self.s.auto_package_on_finish:
@@ -4672,6 +4825,7 @@ class Station:
             raise
         self._event(item, "packaging_completed", actor)
         self.store.set_state(item["id"], "packaging_completed")
+        self._clear_undo(item["id"])
         self._notify_mantapa(item["id"], immediate=True)
         if self.s.archive_sync_enabled and self.portal.enrolled:
             self.store.set_archive_sync(item["id"], archive_sync_state="pending", archive_last_error="")
@@ -4749,6 +4903,7 @@ class Station:
                     )
                 self._event(cur, "packaging_completed", actor)
                 self.store.set_state(uid, "packaging_completed")
+                self._clear_undo(uid)
                 if self.s.archive_sync_enabled and self.portal.enrolled:
                     self.store.set_archive_sync(uid, archive_sync_state="pending", archive_last_error="")
                     self.archive_sync.wake()
@@ -4967,7 +5122,7 @@ class Station:
         else:
             clean.pop("identifier", None)
 
-        self._push_undo(item, "Confirm metadata & rights" if "rights_status" in clean else "Confirm extracted metadata")
+        self._push_undo(item, "Confirm metadata & rights" if "rights_status" in clean else "Confirm extracted metadata", leaf_numbers=[])
         if renamed:
             self._apply_rename_identifier_fs(old_id, new_id)
         if fields or "rights_status" in clean:
@@ -5393,11 +5548,12 @@ class Station:
 
         targets: list[Path] = []
         if mode == "raw_only":
-            targets.extend([item_dir / "raw", item_dir / "originals", item_dir / "jp2", staged_dir / "raw"])
+            targets.extend([item_dir / "raw", item_dir / "originals", item_dir / "jp2", item_dir / ".undo", staged_dir / "raw"])
         else:
             targets.extend([
                 item_dir / "raw", item_dir / "originals", item_dir / "jp2",
-                item_dir / "capture", item_dir / "thumb", item_dir / "small",
+                item_dir / "capture", item_dir / "thumbs", item_dir / "retakes",
+                item_dir / "upright", item_dir / "ocr", item_dir / ".undo",
                 item_dir / "package", staged_dir,
             ])
 

@@ -1719,6 +1719,62 @@ def test_persistent_gphoto2_shell_and_o1_undo_and_cached_raw_info(tmp_path, monk
     assert cached_item["leaves"][0]["raw_bytes"] > 0
 
 
+def test_surgical_undo_only_backs_up_affected_leaf_and_clears_on_finalize(tmp_path):
+    from openscribe.config import Settings
+    from openscribe.service import Station
+
+    client = signed_in_client(tmp_path, sim_size=(600, 400))
+    assert client.post("/api/items", json={"identifier": "surgical-undo-book", "title": "Surgical Undo"}).status_code == 201
+    base = "/api/items/surgical-undo-book"
+    for _ in range(3):  # 6 leaves: 0..5
+        assert client.post(f"{base}/shoot").status_code == 200
+
+    undo_dir = client.app.state.station.item_dir("surgical-undo-book") / ".undo"
+
+    # 1. Book details & leaf type edits -> meta checkpoint with ZERO .jpg files
+    assert client.patch(base, json={"title": "Edited Title"}).status_code == 200
+    step_meta = sorted(undo_dir.iterdir())[-1]
+    assert json.loads((step_meta / "meta.json").read_text())["kind"] == "meta"
+    assert list(step_meta.rglob("*.jpg")) == []
+
+    # 2. Cropping leaf 2 -> partial checkpoint containing ONLY 0002.jpg (never 0000/0001/0003/0004/0005)
+    assert client.post(f"{base}/leaves/2/process", json={"action": "crop", "crop_box": [0.1, 0.1, 0.9, 0.9]}).status_code == 200
+    step_crop = sorted(undo_dir.iterdir())[-1]
+    assert json.loads((step_crop / "meta.json").read_text())["kind"] == "partial"
+    assert {p.name for p in step_crop.rglob("*.jpg")} == {"0002.jpg"}
+
+    # 3. Retaking leaf 3 -> partial checkpoint containing ONLY 0003.jpg
+    assert client.post(f"{base}/leaves/3/retake").status_code == 200
+    step_retake = sorted(undo_dir.iterdir())[-1]
+    assert json.loads((step_retake / "meta.json").read_text())["kind"] == "partial"
+    assert {p.name for p in step_retake.rglob("*.jpg")} == {"0003.jpg"}
+
+    # 4. Mid-book insert -> insert checkpoint with ZERO .jpg files
+    assert client.post(f"{base}/insert", json={"kind": "page", "side": "right", "after_leaf": 1}).status_code == 200
+    step_ins = sorted(undo_dir.iterdir())[-1]
+    assert json.loads((step_ins / "meta.json").read_text())["kind"] == "insert"
+    assert list(step_ins.rglob("*.jpg")) == []
+    assert client.post(f"{base}/undo").status_code == 200
+    assert len(client.get(base).json()["leaves"]) == 6
+
+    # 5. Finish capture clears capture-phase .undo immediately
+    assert client.post(f"{base}/finish").status_code == 200
+    assert not undo_dir.exists()
+
+    # 6. Review-stage edit still supports undo, and Package clears .undo completely
+    assert client.post(f"{base}/leaves/2/retake").status_code == 200
+    assert undo_dir.exists()
+    assert client.post(f"{base}/package").status_code == 200
+    assert not undo_dir.exists()
+
+    # 7. Leftover legacy .undo on already-finalized books is cleared on Station startup
+    stale = undo_dir / "9999_legacy"
+    stale.mkdir(parents=True, exist_ok=True)
+    (stale / "meta.json").write_text('{"kind": "snapshot"}')
+    Station(Settings(data_dir=client.app.state.station.root, portal_sync_seconds=0))
+    assert not undo_dir.exists()
+
+
 def test_station_auto_updater_and_portal_fleet_sync(tmp_path, monkeypatch):
     from openscribe import updater
 
