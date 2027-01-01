@@ -456,6 +456,17 @@ class Store:
                       [*fields.values(), item_id, leaf_number])
         return self.get_leaf(item_id, leaf_number)
 
+    def bulk_update_printed_pages(self, item_id: str, updates: list[tuple[int, int | None]]) -> int:
+        """Update printed_page across many leaves of an item in one transaction."""
+        if not updates:
+            return 0
+        with self.conn() as c:
+            c.executemany(
+                "UPDATE leaves SET printed_page = ? WHERE item_id = ? AND leaf_number = ?",
+                [(int(pg) if pg is not None else None, item_id, int(ln)) for ln, pg in updates],
+            )
+        return len(updates)
+
     def delete_leaves_and_renumber(self, item_id: str, remove_numbers: list[int]) -> list[tuple[int, int]]:
         """Delete the specified leaves and renumber remaining leaves contiguously 0..N-1.
         Returns a list of (old_leaf_number, new_leaf_number) pairs for the surviving leaves."""

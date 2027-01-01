@@ -41,7 +41,7 @@ from .auth import AuthError
 from .diagnostics import StationLogBuffer
 from .metadata_extract import build_metadata_suggestion, suggestion_signature
 from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
-from .pagination import analyze_page_sequence, extract_printed_page_number, propagate_page_numbers
+from .pagination import analyze_page_sequence, extract_printed_page_number, infer_page_number_plan, propagate_page_numbers
 from .portal_link import PortalError, PortalLink
 from .archive_sync import ArchiveSyncError, ArchiveSyncWorker, sha256_file
 from .mantapa_link import MantapaError, MantapaLink
@@ -108,6 +108,12 @@ class Station:
         self.migrate_uuid_storage(dry_run=False)
         self._clear_finalized_undo_dirs()
         self._recover_interrupted_packaging()
+        try:
+            self.resolve_all_existing_page_numbers(
+                only_with_issues=True, fallback_start_first=False, include_packaged=True, strong_only=True, quiet=True,
+            )
+        except Exception as exc:
+            log.debug("Startup existing-book pagination sweep skipped: %s", exc)
         self.portal = PortalLink(self, http=portal_http)
         self.archive_sync = ArchiveSyncWorker(self, http=portal_http)
         self.mantapa = MantapaLink(self, http=mantapa_http)
@@ -3019,9 +3025,126 @@ class Station:
     ) -> int:
         leaves = self.store.list_leaves(item_id)
         pairs = propagate_page_numbers(leaves, anchor_leaf_number, start_page, overwrite=overwrite)
-        for ln, pg in pairs:
-            self.store.update_leaf(item_id, ln, printed_page=int(pg))
-        return len(pairs)
+        return self.store.bulk_update_printed_pages(item_id, pairs)
+
+    def resolve_page_numbers(
+        self,
+        identifier: str,
+        *,
+        anchor_leaf: int | None = None,
+        start_page: int | None = None,
+        fallback_start_first: bool = False,
+        include_packaged: bool = False,
+        strong_only: bool = False,
+        quiet: bool = False,
+        actor: dict | None = None,
+    ) -> dict:
+        """Resolve noisy or missing printed page numbers on an already-scanned book."""
+        item = self._item(identifier)
+        allowed = LEAF_EDITABLE + (("packaging_completed", "upload_queued", "uploaded") if include_packaged else ())
+        self._require_state(item, allowed, "resolve page numbers")
+        leaves = self.store.list_leaves(item["id"])
+        seq_before = analyze_page_sequence(leaves, item.get("page_progression") or "lr")
+        plan = infer_page_number_plan(
+            leaves,
+            anchor_leaf=anchor_leaf,
+            start_page=start_page,
+            fallback_start_first=fallback_start_first,
+            strong_only=strong_only,
+        )
+        if not plan:
+            return {
+                "ok": True,
+                "repaired": False,
+                "reason": "no_consensus",
+                "anchor_leaf": None,
+                "start_page": None,
+                "updated_count": 0,
+                "gaps_before": len(seq_before.get("gaps") or []),
+                "gaps_after": len(seq_before.get("gaps") or []),
+                "item": self.get_item(identifier) if not quiet else None,
+            }
+        updates = plan["updates"]
+        updated_count = self.store.bulk_update_printed_pages(item["id"], updates)
+        leaves_after = self.store.list_leaves(item["id"])
+        seq_after = analyze_page_sequence(leaves_after, item.get("page_progression") or "lr")
+        if updated_count and not quiet:
+            self._event(
+                item,
+                f"pages_resolved ({plan['reason']} from L{plan['anchor_leaf']}=p.{plan['start_page']}, {updated_count} updated, {len(seq_after.get('gaps') or [])} gap(s))",
+                actor,
+            )
+        return {
+            "ok": True,
+            "repaired": updated_count > 0 or len(seq_after.get("gaps") or []) < len(seq_before.get("gaps") or []),
+            "reason": plan["reason"],
+            "anchor_leaf": plan["anchor_leaf"],
+            "start_page": plan["start_page"],
+            "updated_count": updated_count,
+            "gaps_before": len(seq_before.get("gaps") or []),
+            "gaps_after": len(seq_after.get("gaps") or []),
+            "item": self.get_item(identifier) if not quiet else None,
+        }
+
+    def resolve_all_existing_page_numbers(
+        self,
+        *,
+        only_with_issues: bool = True,
+        fallback_start_first: bool = False,
+        include_packaged: bool = True,
+        strong_only: bool = False,
+        quiet: bool = False,
+        actor: dict | None = None,
+    ) -> dict:
+        """Scan already-scanned books on this station and fix OCR/missing page-number sequences."""
+        rows = self.store.list_items()
+        scanned_books = 0
+        repaired_books = 0
+        updated_leaves_total = 0
+        details: list[dict] = []
+        allowed = set(LEAF_EDITABLE + (("packaging_completed", "upload_queued", "uploaded") if include_packaged else ()))
+        for row in rows:
+            if row.get("state") not in allowed:
+                continue
+            leaves = self.store.list_leaves(row["id"])
+            if not leaves:
+                continue
+            scanned_books += 1
+            seq = analyze_page_sequence(leaves, row.get("page_progression") or "lr")
+            has_gaps = bool(seq.get("gaps") or seq.get("outliers"))
+            obs_cnt = int(seq.get("observed_count") or 0)
+            tot_body = int(seq.get("total_body_leaves") or 0)
+            missing_body = obs_cnt < tot_body
+            if only_with_issues and not has_gaps and not (obs_cnt >= 2 and missing_body) and not (fallback_start_first and missing_body):
+                continue
+            res = self.resolve_page_numbers(
+                row["identifier"],
+                fallback_start_first=fallback_start_first,
+                include_packaged=include_packaged,
+                strong_only=strong_only,
+                quiet=quiet,
+                actor=actor,
+            )
+            if res.get("repaired"):
+                repaired_books += 1
+                updated_leaves_total += int(res.get("updated_count") or 0)
+                details.append({
+                    "identifier": row["identifier"],
+                    "title": row.get("title") or row["identifier"],
+                    "anchor_leaf": res.get("anchor_leaf"),
+                    "start_page": res.get("start_page"),
+                    "updated_count": res.get("updated_count", 0),
+                    "gaps_before": res.get("gaps_before", 0),
+                    "gaps_after": res.get("gaps_after", 0),
+                })
+        return {
+            "ok": True,
+            "scanned_books": scanned_books,
+            "repaired_books": repaired_books,
+            "skipped_books": max(0, scanned_books - repaired_books),
+            "updated_leaves": updated_leaves_total,
+            "details": details,
+        }
 
     def auto_number_pages(
         self,

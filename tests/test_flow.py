@@ -2089,6 +2089,85 @@ def test_cover_page_1_and_two_page_auto_numbering_never_blocks_packaging(tmp_pat
     assert sc["pageData"]["3"]["pageNumber"] == "3"
 
 
+def test_resolve_existing_scanned_books_page_numbers_on_boot_and_api(tmp_path):
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from tests.test_flow import signed_in_client
+
+    c = signed_in_client(tmp_path)
+    # Book 1: ready_for_packaging with OCR consensus + noise spikes + unnumbered tail
+    b1 = c.post("/api/items", json={"identifier": "existing-noisy-book", "title": "Existing Noisy Book"}).json()["identifier"]
+    for _ in range(6):
+        assert c.post(f"/api/items/{b1}/shoot").status_code == 200
+    assert c.post(f"/api/items/{b1}/finish").status_code == 200
+    item1 = c.get(f"/api/items/{b1}").json()
+    assert item1["state"] == "ready_for_packaging"
+    # Simulate legacy OCR results directly in SQLite (no auto-propagation yet)
+    # Leaves 0..11: 0=CC, 1=Cover, 2..9=Normal, 10=Cover(back), 11=CC
+    st = c.app.state.station
+    st.store.bulk_update_printed_pages(item1["id"], [
+        (2, 2), (3, 3), (4, 4), (5, 5), (6, 942), (7, 1), (8, 8), (9, None),
+    ])
+    gapped = c.get(f"/api/items/{b1}").json()
+    assert len(gapped["pagination_check"]["gaps"]) >= 1
+
+    # Book 2: zero consensus (only pre-anchor noise on L1) -> manual anchor resolve
+    b2 = c.post("/api/items", json={"identifier": "existing-unnumbered-book", "title": "Existing Unnumbered Book"}).json()["identifier"]
+    for _ in range(4):
+        assert c.post(f"/api/items/{b2}/shoot").status_code == 200
+    assert c.post(f"/api/items/{b2}/finish").status_code == 200
+    item2 = c.get(f"/api/items/{b2}").json()
+    st.store.bulk_update_printed_pages(item2["id"], [(1, 1993)])
+
+    # Station-wide endpoint fixes Book 1 consensus without guessing Book 2
+    bulk = c.post("/api/items/resolve-page-numbers", json={"fallback_start_first": False, "include_packaged": True})
+    assert bulk.status_code == 200
+    bd = bulk.json()
+    assert bd["repaired_books"] == 1
+    assert bd["details"][0]["identifier"] == b1
+    assert bd["details"][0]["gaps_after"] == 0
+
+    fixed1 = c.get(f"/api/items/{b1}").json()
+    by1 = {l["leaf_number"]: l["printed_page"] for l in fixed1["leaves"]}
+    assert [by1[i] for i in range(1, 10)] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert by1[10] is None and by1[11] is None
+    assert fixed1["pagination_check"]["gaps"] == []
+
+    # Manual anchor resolution on Book 2 clears noisy L1=1993 and numbers Normal body leaves 1..N
+    no_auto = c.post(f"/api/items/{b2}/resolve-page-numbers", json={}).json()
+    assert no_auto["repaired"] is False
+    man = c.post(f"/api/items/{b2}/resolve-page-numbers", json={"anchor_leaf": 2, "start_page": 1})
+    assert man.status_code == 200
+    md = man.json()
+    assert md["repaired"] is True and md["gaps_after"] == 0
+    by2 = {l["leaf_number"]: l["printed_page"] for l in md["item"]["leaves"]}
+    assert by2[1] is None
+    assert [by2[i] for i in range(2, 6)] == [1, 2, 3, 4]
+
+    # Simulate legacy noisy existing book already packaged + verify Station.__init__ repairs it automatically on startup
+    b3 = c.post("/api/items", json={"identifier": "boot-sweep-book", "title": "Boot Sweep Book"}).json()["identifier"]
+    for _ in range(5):
+        assert c.post(f"/api/items/{b3}/shoot").status_code == 200
+    assert c.post(f"/api/items/{b3}/finish").status_code == 200
+    assert c.post(f"/api/items/{b3}/package").status_code == 200
+    item3 = c.get(f"/api/items/{b3}").json()
+    st.store.bulk_update_printed_pages(item3["id"], [
+        (2, 2), (3, 3), (4, 4), (5, 1), (6, 6), (7, 7),
+    ])
+    c.app.state.station.close()
+
+    reloaded = Station(Settings(data_dir=tmp_path))
+    try:
+        fixed3 = reloaded.get_item(b3)
+        by3 = {l["leaf_number"]: l["printed_page"] for l in fixed3["leaves"]}
+        assert [by3[i] for i in range(1, 8)] == [1, 2, 3, 4, 5, 6, 7]
+        assert fixed3["pagination_check"]["gaps"] == []
+    finally:
+        reloaded.close()
+        # Prevent outer TestClient shutdown from double-closing cleanly if needed
+        c.app.state.station = Station(Settings(data_dir=tmp_path))
+
+
 
 
 def test_camera_keepalive_if_idle_and_jp2_encoders(tmp_path, monkeypatch):

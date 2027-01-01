@@ -1424,6 +1424,7 @@ async function showBooks() {
       <div class="books-head">
         <h2>Books <span class="muted num small" id="booksCountLabel">${items.length}</span></h2>
         <div class="right">
+          ${items.length ? `<button type="button" class="sm" id="fixAllBookPagesBtn" title="Auto-resolve OCR gaps and missing page numbers across existing scanned books on this station">Fix existing page #s</button>` : ''}
           ${cfg?.portal?.enrolled ? `<select id="booksArchFilter" aria-label="Filter by Portal server sync"><option value="">All archive states</option><option value="on_server">Already on server ✓</option><option value="removed">On server &amp; removed from station ✓</option><option value="on_server_local">On server · still on station</option><option value="needs_push">Pending server push</option></select><button type="button" class="sm ico" id="syncArchiveAllBtn" title="Check &amp; push pending packaged books to Portal storage">${ico('upload')}<span>Sync archives</span></button>` : ''}
           <select id="booksDateField" aria-label="Filter date by" title="Choose whether date filter checks Date created or Last modified">
             <option value="updated_at" ${booksDateField === 'updated_at' ? 'selected' : ''}>Modified date</option>
@@ -1491,6 +1492,16 @@ async function showBooks() {
       await showBooks();
       const errNote = (r.errors && r.errors.length) ? ` (${r.errors[0]})` : '';
       say(`Archive sync checked: ${r.synced || 0} synced/verified, ${r.pruned || 0} auto-cleaned locally.${errNote}`, !!(r.errors && r.errors.length));
+    } catch (err) { btn.disabled = false; say(err.message, true); }
+  };
+  if ($('#fixAllBookPagesBtn')) $('#fixAllBookPagesBtn').onclick = async () => {
+    const btn = $('#fixAllBookPagesBtn'); btn.disabled = true;
+    try {
+      const r = await api('POST', '/api/items/resolve-page-numbers', {fallback_start_first: false, include_packaged: true});
+      await showBooks();
+      say(r.repaired_books
+        ? `Fixed page numbers on ${r.repaired_books} existing book(s) (${r.updated_leaves.toLocaleString()} pages updated).`
+        : `Checked ${r.scanned_books} scanned book(s) — no conflicting sequences needed auto-repair (open un-numbered books to set p. 1).`);
     } catch (err) { btn.disabled = false; say(err.message, true); }
   };
   $('#newBookBtn').onclick = openNewBookModal;
@@ -2499,6 +2510,7 @@ function pagesTab() {
     <span class="qa-acts">
       ${isOpen() && pgGaps[0].after_leaf !== undefined ? `<button type="button" class="sm primary" data-insert-gap="${pgGaps[0].after_leaf}" ${busy ? 'disabled' : ''}>${bookMode() === 'folio' ? `Insert after L${pgGaps[0].after_leaf}` : `Insert spread after L${pgGaps[0].after_leaf}`}</button>` : ''}
       ${pgGaps[0].before_leaf !== undefined ? `<button type="button" class="sm" data-set-pnum="${pgGaps[0].before_leaf}" ${busy ? 'disabled' : ''}>Fix L${pgGaps[0].before_leaf} #</button>` : ''}
+      ${can ? `<button type="button" class="sm primary" id="pagesFixAllPgBtn" ${busy ? 'disabled' : ''} title="Automatically fix mismatched OCR numbers and fill sequential page #s across this book">Fix all #s (auto)</button>` : ''}
       <button type="button" class="sm" id="pagesCheckPgBtn" ${busy ? 'disabled' : ''}>Re-check #s</button>
     </span>
   </div>` : '';
@@ -2510,6 +2522,7 @@ function pagesTab() {
           ${can && hasFlagged ? `<button type="button" class="sm" id="selFlagged" title="Select all QA-flagged / attention leaves for batch crop, deskew, or delete">Select flagged</button>` : ''}
           ${can && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
           ${can && missedCount ? `<button type="button" class="sm" id="selMissed" title="Select all leaves flagged with missing or mismatched page numbers">Select missed (${missedCount})</button>` : ''}
+          ${can && !pgGaps.length && item.leaves.some(x => !['Color Card', 'Delete'].includes(x.page_type) && !x.printed_page) ? `<button type="button" class="sm" id="pagesAutoNumBtn" ${busy ? 'disabled' : ''} title="Auto-number pages sequentially across this book">Auto-number #s</button>` : ''}
           ${can && selectedLeaves.size ? `
             <button type="button" class="sm ico" data-batch-proc="auto_crop" ${busy ? 'disabled' : ''} title="Re-run Auto-crop on ${selectedLeaves.size} selected leaf(ves)">${ico('autoCrop')}<span>Auto-crop (${selectedLeaves.size})</span></button>
             <button type="button" class="sm ico" data-batch-proc="auto_deskew" ${busy ? 'disabled' : ''} title="Re-run Auto-deskew on ${selectedLeaves.size} selected leaf(ves)">${ico('straighten')}<span>Deskew</span></button>
@@ -3187,6 +3200,8 @@ function bindBook() {
     render();
   };
   if ($('#pagesCheckPgBtn')) $('#pagesCheckPgBtn').onclick = runCheckPageNumbers;
+  if ($('#pagesFixAllPgBtn')) $('#pagesFixAllPgBtn').onclick = () => runResolveBookPages(false);
+  if ($('#pagesAutoNumBtn')) $('#pagesAutoNumBtn').onclick = () => runResolveBookPages(true);
   if ($('#clearSelLeaves')) $('#clearSelLeaves').onclick = () => { selectedLeaves.clear(); render(); };
   if ($('#delSelected')) $('#delSelected').onclick = () => openBatchDeleteModal([...selectedLeaves]);
   $$('[data-batch-proc]').forEach(b => b.onclick = () => runBatchProcess(b.dataset.batchProc, [...selectedLeaves]));
@@ -4485,6 +4500,75 @@ function openCustomScanNoteModal(defaultLeaf) {
     closeModal();
     await logConditionNote(ln, code, note, sev);
   };
+}
+
+function openResolvePagesModal() {
+  if (!item) return;
+  closeModal();
+  const nonCards = item.leaves.filter(x => !['Color Card', 'Delete'].includes(x.page_type));
+  const coverLeaf = nonCards.find(x => x.page_type === 'Cover') || nonCards[0];
+  const firstBody = nonCards.find(x => x.page_type === 'Normal' || x.page_type === 'Index') || nonCards[0];
+  if (!coverLeaf) return;
+  const el = document.createElement('div');
+  el.className = 'modal-back';
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Fix book page numbers" style="max-width:440px">
+    <div class="modal-head"><h2>Auto-number Existing Book</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+    <p class="small muted" style="margin:0 0 10px">Not enough consistent OCR page numbers were detected automatically. Choose where <b>p. 1</b> begins (or pick any anchor leaf):</p>
+    <div class="del-opts">
+      ${coverLeaf && firstBody && coverLeaf.leaf_number !== firstBody.leaf_number ? `<button type="button" class="primary" id="rpStartCover">Start p. 1 on Cover (Leaf ${coverLeaf.leaf_number})</button>` : ''}
+      ${firstBody ? `<button type="button" class="${coverLeaf && firstBody.leaf_number !== coverLeaf.leaf_number ? '' : 'primary'}" id="rpStartBody">Start p. 1 on first Normal page (Leaf ${firstBody.leaf_number})</button>` : ''}
+    </div>
+    <form id="rpCustomForm" style="display:flex;gap:8px;align-items:end;margin-top:10px">
+      <label class="f" style="flex:1">Anchor Leaf #<input id="rp-leaf" type="number" min="0" value="${esc(firstBody ? firstBody.leaf_number : coverLeaf.leaf_number)}"></label>
+      <label class="f" style="flex:1">Page #<input id="rp-page" type="number" min="1" value="1"></label>
+      <button type="submit">Apply</button>
+    </form>
+  </div>`;
+  document.body.appendChild(el); modalEl = el;
+  const applyAnchor = async (ln, pg) => {
+    closeModal();
+    const ep = navEpoch;
+    beginBusy('Applying sequential page numbers…', false); render();
+    try {
+      const r = await api('POST', `${base()}/resolve-page-numbers`, {anchor_leaf: ln, start_page: pg, include_packaged: false});
+      if (ep !== navEpoch) return;
+      if (r.item) item = r.item; else await reload();
+      say(`Numbered pages sequentially from Leaf ${ln} = p. ${pg} (${r.updated_count} updated, ${r.gaps_after} gap(s)).`);
+    } catch (err) { if (ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); } }
+  };
+  $('#m-close', el).onclick = closeModal;
+  el.onclick = e => { if (e.target === el) closeModal(); };
+  if ($('#rpStartCover', el)) $('#rpStartCover', el).onclick = () => applyAnchor(coverLeaf.leaf_number, 1);
+  if ($('#rpStartBody', el)) $('#rpStartBody', el).onclick = () => applyAnchor(firstBody.leaf_number, 1);
+  $('#rpCustomForm', el).onsubmit = e => {
+    e.preventDefault();
+    const ln = +$('#rp-leaf', el).value;
+    const pg = +$('#rp-page', el).value;
+    if (!Number.isNaN(ln) && pg >= 1) applyAnchor(ln, pg);
+  };
+}
+
+async function runResolveBookPages(promptIfUncertain = true) {
+  if (!item || busy) return;
+  const ep = navEpoch;
+  beginBusy('Resolving page numbers across book…', true); render();
+  try {
+    const r = await api('POST', `${base()}/resolve-page-numbers`, {fallback_start_first: false}, busyAbort?.signal);
+    if (ep !== navEpoch) return;
+    if (r.repaired) {
+      if (r.item) item = r.item; else await reload();
+      say(`Resolved page numbers from Leaf ${r.anchor_leaf} = p. ${r.start_page} (${r.updated_count} updated, ${r.gaps_after} gap(s)).`);
+      return;
+    }
+    endBusy(); render();
+    if (promptIfUncertain || r.reason === 'no_consensus') openResolvePagesModal();
+    else say('No clear OCR page-number pattern found — pick a starting leaf.', false);
+  } catch (err) {
+    if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true);
+  } finally {
+    if (ep === navEpoch && busy) { endBusy(); render(); }
+  }
 }
 
 function openPrintedPageModal(leafNum) {

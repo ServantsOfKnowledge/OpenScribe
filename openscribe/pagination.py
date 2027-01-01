@@ -231,6 +231,118 @@ def propagate_page_numbers(
     return updates
 
 
+def _sequence_leaves(leaves: list[dict]) -> list[dict]:
+    """Return paginated leaves in leaf order excluding Color Cards, Delete, and closing back covers."""
+    ordered = sorted(leaves, key=lambda l: int(l.get("leaf_number") or 0))
+    closing_cover = _closing_cover_leaf_number(ordered)
+    seq: list[dict] = []
+    for idx_o, leaf in enumerate(ordered):
+        ln = int(leaf["leaf_number"])
+        pt = str(leaf.get("page_type") or "")
+        if pt in _NON_PAGINATED_TYPES:
+            continue
+        if closing_cover is not None and ln == closing_cover:
+            continue
+        if pt in ("Cover", "Bookplate") and idx_o >= len(ordered) - 2 and len(ordered) >= 4:
+            continue
+        seq.append(leaf)
+    return seq
+
+
+def infer_page_number_plan(
+    leaves: list[dict],
+    *,
+    anchor_leaf: int | None = None,
+    start_page: int | None = None,
+    fallback_start_first: bool = False,
+    min_consensus: int = 2,
+    strong_only: bool = False,
+) -> dict | None:
+    """Infer or build a clean sequential page-number repair plan for an existing book."""
+    seq = _sequence_leaves(leaves)
+    if not seq:
+        return None
+
+    observed_pos: list[tuple[int, int, int]] = []
+    votes: dict[int, list[int]] = {}
+    for pos, leaf in enumerate(seq):
+        raw_pn = leaf.get("printed_page")
+        try:
+            pn = int(raw_pn) if raw_pn is not None and str(raw_pn).strip() != "" else None
+        except (TypeError, ValueError):
+            pn = None
+        if pn is not None and pn > 0:
+            off = pn - pos
+            observed_pos.append((pos, int(leaf["leaf_number"]), pn))
+            votes.setdefault(off, []).append(int(leaf["leaf_number"]))
+
+    target_pos: int | None = None
+    target_start: int | None = None
+    best_votes = 0
+    reason = ""
+
+    if anchor_leaf is not None and start_page is not None and int(start_page) >= 1:
+        for pos, leaf in enumerate(seq):
+            if int(leaf["leaf_number"]) == int(anchor_leaf):
+                target_pos = pos
+                target_start = int(start_page)
+                reason = "manual_anchor"
+                break
+        if target_pos is None:
+            return None
+    else:
+        if votes:
+            ranked = sorted(votes.items(), key=lambda kv: (-len(kv[1]), kv[0] < 0, abs(kv[0])))
+            best_off, best_lns = ranked[0]
+            best_votes = len(best_lns)
+            second_votes = len(ranked[1][1]) if len(ranked) > 1 else 0
+            strong = (best_votes >= 3 and best_votes >= second_votes * 2) or (best_votes >= 2 and second_votes == 0)
+            passes = strong if strong_only else (best_votes >= min_consensus)
+            if passes:
+                for pos, leaf in enumerate(seq):
+                    cand = pos + best_off
+                    if cand >= 1:
+                        target_pos = pos
+                        target_start = cand
+                        reason = "consensus"
+                        break
+        if target_pos is None and fallback_start_first:
+            first_body = next((pos for pos, l in enumerate(seq) if str(l.get("page_type") or "") in _BODY_PAGE_TYPES), 0)
+            target_pos = first_body
+            target_start = 1
+            reason = "fallback_first_page"
+
+    if target_pos is None or target_start is None:
+        return None
+
+    updates: list[tuple[int, int | None]] = []
+    next_pg = int(target_start)
+    for pos, leaf in enumerate(seq):
+        ln = int(leaf["leaf_number"])
+        raw_cur = leaf.get("printed_page")
+        try:
+            cur_val = int(raw_cur) if raw_cur is not None and str(raw_cur).strip() != "" else None
+        except (TypeError, ValueError):
+            cur_val = None
+        if pos < target_pos:
+            if cur_val is not None:
+                updates.append((ln, None))
+            continue
+        if next_pg <= 9999:
+            if cur_val != next_pg:
+                updates.append((ln, next_pg))
+            next_pg += 1
+
+    return {
+        "anchor_leaf": int(seq[target_pos]["leaf_number"]),
+        "start_page": int(target_start),
+        "consensus_votes": best_votes,
+        "observed_count": len(observed_pos),
+        "reason": reason,
+        "updates": updates,
+    }
+
+
 def analyze_page_sequence(leaves: list[dict], page_progression: str = "lr") -> dict:
     """Analyze observed printed page numbers across sequential leaves (and explicitly tagged Covers) for gaps or out-of-order pages."""
     body_leaves = [

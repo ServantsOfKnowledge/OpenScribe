@@ -73,6 +73,18 @@ class AutoNumberPagesIn(BaseModel):
     overwrite: bool = True
 
 
+class ResolvePageNumbersIn(BaseModel):
+    anchor_leaf: int | None = None
+    start_page: int | None = None
+    fallback_start_first: bool = False
+    include_packaged: bool = False
+
+
+class ResolveAllPageNumbersIn(BaseModel):
+    fallback_start_first: bool = False
+    include_packaged: bool = True
+
+
 class LeafProcess(BaseModel):
     action: str
     angle: float | None = None
@@ -861,6 +873,18 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def package_jobs(op: dict = Depends(current_agent)):
         return station.package_jobs_summary()
 
+    @app.post("/api/items/resolve-page-numbers")
+    def resolve_all_item_page_numbers(
+        body: ResolveAllPageNumbersIn | None = Body(default=None),
+        op: dict = Depends(current_agent),
+    ):
+        b = body or ResolveAllPageNumbersIn()
+        return station.resolve_all_existing_page_numbers(
+            fallback_start_first=b.fallback_start_first,
+            include_packaged=b.include_packaged,
+            actor=op,
+        )
+
     @app.get("/api/items/{identifier}/output")
     def inspect_output(identifier: str, op: dict = Depends(current_agent)):
         return station.inspect_output(identifier)
@@ -1021,6 +1045,22 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     def auto_number_item_pages(identifier: str, body: AutoNumberPagesIn, op: dict = Depends(current_agent)):
         return station.auto_number_pages(
             identifier, body.anchor_leaf, body.start_page, overwrite=body.overwrite, actor=op,
+        )
+
+    @app.post("/api/items/{identifier}/resolve-page-numbers")
+    def resolve_item_page_numbers(
+        identifier: str,
+        body: ResolvePageNumbersIn | None = Body(default=None),
+        op: dict = Depends(current_agent),
+    ):
+        b = body or ResolvePageNumbersIn()
+        return station.resolve_page_numbers(
+            identifier,
+            anchor_leaf=b.anchor_leaf,
+            start_page=b.start_page,
+            fallback_start_first=b.fallback_start_first,
+            include_packaged=b.include_packaged,
+            actor=op,
         )
 
     @app.delete("/api/items/{identifier}/leaves/{leaf}")
