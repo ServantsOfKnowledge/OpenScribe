@@ -1274,12 +1274,15 @@ async function showBooks() {
   let stageFilter = '';
   const stateOrder = ['identifier_assigned', 'scribing', 'ready_for_packaging', 'packaging', 'packaging_completed', 'upload_queued', 'uploaded'];
   const stageCounts = {};
-  let totalPages = 0, syncedServerCnt = 0, pendingPushCnt = 0, qaFlaggedBooks = 0, mantapaSyncedCnt = 0;
+  let totalPages = 0, syncedServerCnt = 0, removedStationCnt = 0, pendingPushCnt = 0, qaFlaggedBooks = 0, mantapaSyncedCnt = 0;
   items.forEach(it => {
     stageCounts[it.state] = (stageCounts[it.state] || 0) + 1;
     totalPages += bookPageCount(it);
     const a = it.archive || {};
-    if (a.sync_state === 'verified' || a.local_pruned_at) syncedServerCnt += 1;
+    if (a.sync_state === 'verified' || a.local_pruned_at) {
+      syncedServerCnt += 1;
+      if (a.local_pruned_at) removedStationCnt += 1;
+    }
     else if (['packaging_completed', 'upload_queued', 'uploaded'].includes(it.state) && cfg?.portal?.enrolled) pendingPushCnt += 1;
     if ((it.qa_flagged_count || 0) > 0) qaFlaggedBooks += 1;
     if (it.sok_sync && it.sok_sync.enabled && (it.sok_sync.book_id || it.sok_sync.manual_id)) mantapaSyncedCnt += 1;
@@ -1315,13 +1318,15 @@ async function showBooks() {
   const archiveBadge = i => {
     const a = i.archive || {};
     const packagedState = ['packaging_completed', 'upload_queued', 'uploaded'].includes(i.state);
+    const tiers = a.backups_count ? `${a.backups_count} tier${a.backups_count === 1 ? '' : 's'}` : 'server';
     if (a.local_pruned_at) {
-      const tiers = a.backups_count ? `${a.backups_count} tier${a.backups_count === 1 ? '' : 's'}` : 'server';
-      return `<span class="qa-pill ok" title="Verified on ${tiers} and local book files cleaned up">Archived &amp; cleaned ✓</span>`;
+      return `<span class="qa-pill ok" title="Verified on ${tiers} and all local book files removed from station">On server (${tiers}) · Removed from station ✓</span>`;
+    }
+    if (a.sync_state === 'verified' && a.raw_pruned_at) {
+      return `<span class="qa-pill ok" title="Verified on ${tiers}; raw/capture freed from station (package kept for Repub)">On server (${tiers}) · Raw freed (pkg kept)</span>`;
     }
     if (a.sync_state === 'verified') {
-      const tiers = a.backups_count ? `${a.backups_count} tier${a.backups_count === 1 ? '' : 's'}` : 'Portal';
-      return `<span class="qa-pill ok" title="Pushed &amp; SHA-256 verified on ${tiers}">On server (${tiers}) ✓</span>`;
+      return `<span class="qa-pill ok" title="Pushed &amp; SHA-256 verified on ${tiers}; local files still on station until cleanup runs">On server (${tiers}) · Still on station ✓</span>`;
     }
     if (a.sync_state === 'synced_unverified') return `<span class="qa-pill warn" title="On Portal Primary; waiting for backup verification">On Primary · backup pending</span>`;
     if (a.sync_state === 'syncing') return `<span class="qa-pill">Syncing to server…</span>`;
@@ -1345,6 +1350,8 @@ async function showBooks() {
       if (stageFilter && i.state !== stageFilter) return false;
       const archFilter = $('#booksArchFilter')?.value || '';
       if (archFilter === 'on_server' && !((i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
+      if (archFilter === 'removed' && !(i.archive || {}).local_pruned_at) return false;
+      if (archFilter === 'on_server_local' && (!((i.archive || {}).sync_state === 'verified') || (i.archive || {}).local_pruned_at)) return false;
       if (archFilter === 'needs_push' && (!['packaging_completed', 'upload_queued', 'uploaded'].includes(i.state) || (i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
       if (q) {
         const hay = `${i.identifier || ''} ${i.title || ''} ${i.isbn || ''} ${i.collection_set || ''}`.toLowerCase();
@@ -1395,7 +1402,7 @@ async function showBooks() {
       <div class="books-head">
         <h2>Books <span class="muted num small" id="booksCountLabel">${items.length}</span></h2>
         <div class="right">
-          ${cfg?.portal?.enrolled ? `<select id="booksArchFilter" aria-label="Filter by Portal server sync"><option value="">All archive states</option><option value="on_server">Already on server ✓</option><option value="needs_push">Pending server push</option></select><button type="button" class="sm ico" id="syncArchiveAllBtn" title="Check &amp; push pending packaged books to Portal storage">${ico('upload')}<span>Sync archives</span></button>` : ''}
+          ${cfg?.portal?.enrolled ? `<select id="booksArchFilter" aria-label="Filter by Portal server sync"><option value="">All archive states</option><option value="on_server">Already on server ✓</option><option value="removed">On server &amp; removed from station ✓</option><option value="on_server_local">On server · still on station</option><option value="needs_push">Pending server push</option></select><button type="button" class="sm ico" id="syncArchiveAllBtn" title="Check &amp; push pending packaged books to Portal storage">${ico('upload')}<span>Sync archives</span></button>` : ''}
           <select id="booksDateField" aria-label="Filter date by" title="Choose whether date filter checks Date created or Last modified">
             <option value="updated_at" ${booksDateField === 'updated_at' ? 'selected' : ''}>Modified date</option>
             <option value="created_at" ${booksDateField === 'created_at' ? 'selected' : ''}>Created date</option>
@@ -1416,7 +1423,7 @@ async function showBooks() {
       ${items.length ? `<div class="small" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft)">
         <button type="button" class="chip" data-bkstage="" style="cursor:pointer" title="Show all books"><b>${items.length}</b> scanned (${totalPages.toLocaleString()} pages)</button>
         ${stateOrder.filter(st => stageCounts[st] > 0).map(st => `<button type="button" class="chip ${esc(st)}" data-bkstage="${esc(st)}" style="cursor:pointer">${stageCounts[st]} ${esc(stateLabelFor({state: st}))}</button>`).join('')}
-        ${cfg?.portal?.enrolled ? `<button type="button" class="qa-pill ok" id="stStatServerBtn" style="cursor:pointer" title="Filter books verified on Portal server">${syncedServerCnt} on server ✓</button>` : ''}
+        ${cfg?.portal?.enrolled ? `<button type="button" class="qa-pill ok" id="stStatServerBtn" style="cursor:pointer" title="Filter books verified on Portal server">${syncedServerCnt} on server ✓</button><button type="button" class="qa-pill ok" id="stStatRemovedBtn" style="cursor:pointer" title="Filter books verified on server and deleted from station disk">${removedStationCnt} removed from station ✓</button>` : ''}
         ${cfg?.portal?.enrolled && pendingPushCnt ? `<button type="button" class="qa-pill" id="stStatPendingBtn" style="cursor:pointer" title="Filter books waiting to sync to Portal">${pendingPushCnt} pending sync</button>` : ''}
         ${qaFlaggedBooks ? `<span class="qa-pill warn" title="Books with QA flags needing attention">${qaFlaggedBooks} QA flagged</span>` : ''}
         ${mantapaSyncedCnt ? `<span class="qa-pill ok" title="Books synced with SOK Mantapa">${mantapaSyncedCnt} Mantapa ✓</span>` : ''}
@@ -1438,6 +1445,12 @@ async function showBooks() {
     stageFilter = '';
     $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
     if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
+    renderBookRows();
+  };
+  if ($('#stStatRemovedBtn')) $('#stStatRemovedBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'removed' ? '' : 'removed';
     renderBookRows();
   };
   if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
@@ -1480,6 +1493,12 @@ async function showBooks() {
     if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
     renderBookRows();
   };
+  if ($('#stStatRemovedBtn')) $('#stStatRemovedBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'removed' ? '' : 'removed';
+    renderBookRows();
+  };
   if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
     stageFilter = '';
     $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
@@ -1503,6 +1522,12 @@ async function showBooks() {
     if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
     renderBookRows();
   };
+  if ($('#stStatRemovedBtn')) $('#stStatRemovedBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'removed' ? '' : 'removed';
+    renderBookRows();
+  };
   if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
     stageFilter = '';
     $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
@@ -1524,6 +1549,12 @@ async function showBooks() {
     stageFilter = '';
     $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
     if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
+    renderBookRows();
+  };
+  if ($('#stStatRemovedBtn')) $('#stStatRemovedBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'removed' ? '' : 'removed';
     renderBookRows();
   };
   if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
