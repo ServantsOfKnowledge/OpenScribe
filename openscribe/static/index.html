@@ -533,6 +533,7 @@ tr.inactive td{color:#9a9a98}
     <a href="#/" id="nav-books">Books</a>
     <a href="#/guide" id="nav-guide">Scribe Guide</a>
     <a href="#/station" id="nav-station">Station</a>
+    <a href="#/station/settings" id="nav-settings">Settings</a>
   </nav>
   <span class="spacer"></span>
   <a class="cams" id="cams" href="#/station/cameras" title="Camera status" aria-live="polite"></a>
@@ -995,6 +996,7 @@ function setNav(page) {
   $('#nav-books').toggleAttribute('aria-current', page === 'books'); if (page === 'books') $('#nav-books').setAttribute('aria-current', 'page');
   if ($('#nav-guide')) { $('#nav-guide').toggleAttribute('aria-current', page === 'guide'); if (page === 'guide') $('#nav-guide').setAttribute('aria-current', 'page'); }
   $('#nav-station').toggleAttribute('aria-current', page === 'station'); if (page === 'station') $('#nav-station').setAttribute('aria-current', 'page');
+  if ($('#nav-settings')) { $('#nav-settings').toggleAttribute('aria-current', page === 'settings'); if (page === 'settings') $('#nav-settings').setAttribute('aria-current', 'page'); }
 }
 
 /* ---------- routing: #/  #/guide[/section]  #/station[/section]  #/book/<id>[/capture|pages|details] ---------- */
@@ -1005,7 +1007,7 @@ async function route() {
     if (!me) return;
     if (parts[0] === 'station' && me.role !== 'admin') { location.hash = '#/'; return; }
     if (parts[0] === 'guide') { setNav('guide'); await showGuide(parts[1]); }
-    else if (parts[0] === 'station') { setNav('station'); await showStation(parts[1]); }
+    else if (parts[0] === 'station') { setNav(parts[1] === 'settings' ? 'settings' : 'station'); await showStation(parts[1]); }
     else if (parts[0] === 'account') { setNav(''); showAccount(); }
     else if (parts[0] === 'book' && parts[1]) { setNav('books'); await openBook(parts[1], parts[2] || 'capture'); }
     else { setNav('books'); await showBooks(); }
@@ -1852,6 +1854,7 @@ function render() {
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
         <a class="calib-pill" id="fsPkgJobsBtn" ${fsOn && pkgBadgeData().running.length ? '' : 'hidden'} style="text-decoration:none"></a>
+        ${me && me.role === 'admin' && fsOn ? `<a class="sm" href="#/station/settings" title="Open Station Settings (G)" style="text-decoration:none;color:var(--ink);padding:4px 8px;border:1px solid var(--line2);border-radius:6px;white-space:nowrap">Settings</a>` : ''}
         ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS' : 'OS'}</span></button>` : ''}` : ''}
       </div>
     </div>
@@ -5881,7 +5884,7 @@ document.addEventListener('keydown', e => {
 
 /* ---------- station: everything that applies to every book ---------- */
 let st = null, stDirty = false, detected = [], stManaged = false, stPortal = null, stMantapa = null, stCamToken = '', stMobileBase = '', stTab = 'cameras';
-const lockNote = () => stManaged ? `<p class="managed-note">Set in the central portal (${esc(stPortal.url)}). Change it there; the station applies it on the next sync.</p>` : '';
+const lockNote = () => stManaged ? `<p class="managed-note">Centrally managed fields below sync from <a href="${esc(stPortal.url)}/#/stations" target="_blank" rel="noopener">${esc(stPortal.url)}</a> (Stations → Settings). Local OCR, <code>scribe_books</code> folder, cameras &amp; scanning type remain editable on this station.</p>` : '';
 function mantapaSection() {
   const m = stMantapa || {};
   const enabled = Boolean(m.enabled || st.sok_portal_enabled);
@@ -6068,8 +6071,7 @@ function renderStation(res) {
           <div class="fields"><label class="f">JP2 compression ratio<input data-k="jp2_ratio" type="number" min="1" max="200" step="1" value="${esc(st.jp2_ratio)}"><span class="hint">30 ≈ 2.4 MB per 24 MP page.</span></label>
             <label class="f">JP2 workers<input data-k="jp2_workers" type="number" min="0" max="64" value="${esc(st.jp2_workers)}"><span class="hint">0 = CPUs − 1.</span></label>
             <label class="f">Repub server URL<input data-k="repub_url" value="${esc(st.repub_url || '')}" placeholder="https://repub.servantsofknowledge.in"><span class="hint">Blank or offline = saved under local books folder.</span></label>
-            <label class="f">Repub API token<input data-k="repub_token" type="password" value="${esc(st.repub_token || '')}" autocomplete="off"></label>
-            <label class="f">Local books folder<input data-k="local_books_dir" value="${esc(st.local_books_dir || 'scribe_books')}" placeholder="scribe_books"><span class="hint">Stores each book under &lt;folder&gt;/&lt;identifier&gt;/ when Repub is blank or unreachable.</span></label></div>
+            <label class="f">Repub API token<input data-k="repub_token" type="password" value="${esc(st.repub_token || '')}" autocomplete="off"></label></div>
           <label class="check" style="margin-top:12px"><input type="checkbox" data-k="background_jp2" ${st.background_jp2 ? 'checked' : ''}><span>Convert to JP2 in the background<small>Converts each leaf right after capture so packaging only zips.</small></span></label>
           <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_package_on_finish" ${st.auto_package_on_finish ? 'checked' : ''}><span>Auto-package in background immediately on Finish<small>Starts building JP2 ZIP, _cropped.zip, _orig_raw.zip &amp; Portal sync automatically so the operator can begin the next book without waiting.</small></span></label>
           <label class="check" style="margin-top:8px"><input type="checkbox" data-k="include_orig_raw_zip" ${st.include_orig_raw_zip !== false ? 'checked' : ''}><span>Include untouched raw masters (<code>_orig_raw.zip</code>)<small>Stores original uncropped camera JPEGs verbatim inside <code>&lt;id&gt;_orig_raw.zip</code> (ZIP_STORED) for server archival.</small></span></label>
@@ -6077,11 +6079,8 @@ function renderStation(res) {
           <label class="check" style="margin-top:8px"><input type="checkbox" data-k="archive_sync_enabled" ${st.archive_sync_enabled !== false ? 'checked' : ''}><span>Auto-sync packaged archives to Portal Primary &amp; Backup folders<small>Resumable chunked transfer with SHA-256 verification across all server storage tiers.</small></span></label>
           <label class="f" style="margin-top:8px;max-width:460px">Auto-cleanup after server SHA-256 confirmation<select data-k="archive_auto_prune"><option value="full_local" ${st.archive_auto_prune === 'full_local' ? 'selected' : ''}>Remove all local book files after server &amp; backup verification (full_local)</option><option value="raw_only" ${st.archive_auto_prune === 'raw_only' ? 'selected' : ''}>Remove raw/JP2 working masters only, keep ZIPs locally (raw_only)</option><option value="off" ${!st.archive_auto_prune || st.archive_auto_prune === 'off' ? 'selected' : ''}>Off — manual cleanup only</option></select><span class="hint">Only deletes local files after live SHA-256 proof confirms Primary + every configured Backup folder on Portal matches. Never runs mid-capture.</span></label>
           <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px">
-            <label class="check"><input type="checkbox" data-k="generate_pdf_ocr" ${st.generate_pdf_ocr ? 'checked' : ''}><span>Generate searchable PDF &amp; IA OCR files on packaging (<code>.pdf</code>, <code>_hocr.html.gz</code>, <code>_djvu.txt</code>)<small>Useful when saving locally to <code>scribe_books</code> or delivering offline. Leave off if Repub / Archive.org derive handles OCR.</small></span></label>
-            <label class="check"><input type="checkbox" data-k="background_ocr" ${st.background_ocr ? 'checked' : ''}><span>Run per-leaf OCR in the background between page turns<small>Pre-builds single-page PDF/hOCR/TXT during capture so packaging assembles PDF + OCR immediately.</small></span></label>
             <label class="check"><input type="checkbox" data-k="pdf_identifier_qr" ${st.pdf_identifier_qr !== false ? 'checked' : ''}><span>Embed transparent identifier QR code on 1st page of Spread 2 (page after Cover) in generated PDF<small>Stamped only in the deliverable <code>&lt;identifier&gt;.pdf</code> without any opaque background box — keeps untouched <code>raw/</code> masters and preimage JP2s unmodified.</small></span></label>
-            <div class="fields"><label class="f">OCR language(s)<input data-k="ocr_language" value="${esc(st.ocr_language || 'eng')}" placeholder="eng"><span class="hint">Tesseract language codes (e.g. <code>eng</code>, <code>eng+hin</code>, <code>eng+kan</code>). Installed: ${esc(((cfg.ocr && cfg.ocr.languages) || ['eng']).join(', '))}.</span></label>
-              <label class="f">PDF QR URL prefix (optional)<input data-k="pdf_qr_url_prefix" value="${esc(st.pdf_qr_url_prefix || '')}" placeholder="Blank = identifier string only (e.g. https://archive.org/details/)"><span class="hint">Leave blank to encode the book identifier; set a base URL (locally or via Portal) to encode full links.</span></label></div>
+            <label class="f" style="max-width:460px">PDF QR URL prefix (optional)<input data-k="pdf_qr_url_prefix" value="${esc(st.pdf_qr_url_prefix || '')}" placeholder="Blank = identifier string only (e.g. https://archive.org/details/)"><span class="hint">Leave blank to encode the book identifier; set a base URL (locally or via Portal) to encode full links.</span></label>
           </div></section>
         <section id="st-rules"><h2>Page-type rules</h2>
           <label class="check"><input type="checkbox" data-k="auto_assert_first" ${st.auto_assert_first ? 'checked' : ''}><span>First spread is Color Card (left) and Cover (right)</span></label>
@@ -6093,11 +6092,18 @@ function renderStation(res) {
             <label class="f">Page progression<select data-d="page_progression">${options(cfg.page_progressions, d.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
             <label class="f">PPI<input data-d="ppi" type="number" min="72" max="1200" value="${esc(d.ppi)}"></label>
             <label class="f">Default destination<select data-d="destination"><option value="repub" ${(d.destination || 'repub') === 'repub' ? 'selected' : ''}>Repub / Research Desk</option><option value="ia" ${d.destination === 'ia' ? 'selected' : ''}>Internet Archive</option></select></label>
-            ${stManaged ? '' : `<label class="f">Default scanning type<select id="stDefaultScanMode">${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${(st.scan_mode || 'book_folio') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span class="hint">Applied automatically to new books so operators don&apos;t have to select it each time.</span></label>`}
           </div></section>
         ${stManaged ? '</fieldset>' : ''}
-        ${stManaged ? `<section id="st-rig-local"><h2>Station default scanning type</h2>
-          <div class="fields"><label class="f">Default scanning type<select id="stDefaultScanMode">${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${(st.scan_mode || 'book_folio') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span class="hint">Local rig default for new books started at this station.</span></label></div></section>` : ''}
+        <section id="st-rig-local"><h2>Local Station Storage, OCR &amp; Working Mode</h2>
+          <div class="fields">
+            <label class="f">Local books folder<input data-k="local_books_dir" value="${esc(st.local_books_dir || 'scribe_books')}" placeholder="scribe_books"><span class="hint">Stores each book under &lt;folder&gt;/&lt;identifier&gt;/ when Repub is blank or unreachable.</span></label>
+            <label class="f">OCR language(s)<input data-k="ocr_language" value="${esc(st.ocr_language || 'eng')}" placeholder="eng"><span class="hint">Tesseract language codes (e.g. <code>eng</code>, <code>eng+hin</code>, <code>eng+kan</code>). Installed: ${esc(((cfg.ocr && cfg.ocr.languages) || ['eng']).join(', '))}.</span></label>
+            <label class="f">Default scanning type<select id="stDefaultScanMode">${Object.entries(SCAN_MODE_LABEL).map(([k, l]) => `<option value="${k}" ${(st.scan_mode || 'book_folio') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span class="hint">Applied automatically to new books on this station.</span></label>
+          </div>
+          <div style="display:grid;gap:8px;margin-top:10px">
+            <label class="check"><input type="checkbox" data-k="generate_pdf_ocr" ${st.generate_pdf_ocr ? 'checked' : ''}><span>Generate searchable PDF &amp; IA OCR files locally on packaging (<code>.pdf</code>, <code>_hocr.html.gz</code>, <code>_djvu.txt</code>)<small>Useful for offline deliveries. Leave off if Portal server or Archive.org builds PDF &amp; OCR.</small></span></label>
+            <label class="check"><input type="checkbox" data-k="background_ocr" ${st.background_ocr ? 'checked' : ''}><span>Run per-leaf OCR in the background between page turns<small>Pre-builds single-page PDF/hOCR/TXT during capture so packaging assembles PDF + OCR immediately.</small></span></label>
+          </div></section>
       </div>
       <div ${hide('sets')}><section id="st-sets"><h2>Collection sets</h2><p>Only allowed collections appear when starting or editing a book. ${stManaged ? 'Managed in the central portal.' : 'Stored locally in <code>collection_sets.json</code> and <code>station.json</code>.'}</p>
         <div style="border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--soft);margin-bottom:12px;display:grid;gap:10px">
@@ -6125,7 +6131,7 @@ function renderStation(res) {
           <label class="f">Contributor<input id="cs-contrib" value="Servants of Knowledge"></label>
           <label class="f">Sponsor<input id="cs-sponsor" value="No Sponsor"></label></div>
           <p style="margin-top:10px"><button type="button" id="cs-add">Add collection set</button> <span class="small" id="cs-msg"></span></p></details>`}</section></div>
-      <div class="savebar" ${stTab === 'cameras' || (stTab === 'settings' && !stManaged) ? '' : 'hidden'}><button class="primary" type="submit" id="stsave">Save station settings</button><span id="msg" class="msg small" role="status">${esc(message.text)}</span><span class="spacer" style="flex:1"></span><span class="small">Saved to ${esc(res.saved_to)}</span></div>
+      <div class="savebar" ${stTab === 'cameras' || stTab === 'settings' ? '' : 'hidden'}><button class="primary" type="submit" id="stsave">Save station settings</button><span id="msg" class="msg small" role="status">${esc(message.text)}</span><span class="spacer" style="flex:1"></span><span class="small">Saved to ${esc(res.saved_to)}</span></div>
     </form>
     <div ${hide('agents')}><section id="st-agents"><h2>Agents</h2><p>Scan agents sign in to this station. Admins can also change these settings and manage agents.</p>
         <div id="agentsbox"><p class="small">Loading…</p></div></section></div>
@@ -6971,6 +6977,7 @@ function signedIn(agent) {
   me = agent;
   $('#mainnav').hidden = false;
   $('#nav-station').hidden = me.role !== 'admin';
+  if ($('#nav-settings')) $('#nav-settings').hidden = me.role !== 'admin';
   $('#cams').href = me.role === 'admin' ? '#/station/cameras' : '#/guide/diagnosis';
   const chip = $('#agent');
   chip.hidden = false;
