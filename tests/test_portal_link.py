@@ -513,6 +513,7 @@ def test_station_identifier_rename_and_delete_propagate_to_portal(portal, tmp_pa
 
 
 def test_station_auto_update_pauses_captures_and_waits_for_active_jobs(portal, tmp_path, monkeypatch):
+    import time
     from openscribe import updater
 
     client, st, ps = connect(portal, tmp_path)
@@ -526,7 +527,7 @@ def test_station_auto_update_pauses_captures_and_waits_for_active_jobs(portal, t
         },
     )
 
-    # 1. While packaging/capture is active, _pause_and_apply_update does not run apply_update yet
+    # 1. While packaging/capture is active, _pause_and_apply_update does not run apply_update yet and does NOT lock capture
     with st._jobs_lock:
         st._pkg_jobs["busy-pkg"] = {"status": "running"}
     try:
@@ -537,17 +538,22 @@ def test_station_auto_update_pauses_captures_and_waits_for_active_jobs(portal, t
         assert res_busy["deferred_until_idle"] is True
         assert applied == []
         assert updater.load_update_state(st.root)["state"] == "waiting_for_idle"
+        assert st.is_maintenance_paused() is False
     finally:
         with st._jobs_lock:
             st._pkg_jobs.pop("busy-pkg", None)
 
-    # 2. Local update pause blocks new capture/sync operations cleanly while held
-    st.set_update_pause(True, "Applying update")
+    # 2. Local update pause blocks new capture/sync operations while held, and auto-expires after TTL
+    st.set_update_pause(True, "Applying update", ttl_s=5.0)
     try:
         assert st.is_maintenance_paused() is True
         assert client.post("/api/items", json={"identifier": "sok.paused.upd", "title": "Paused Test"}).status_code == 201
         shoot_r = client.post("/api/items/sok.paused.upd/shoot")
         assert shoot_r.status_code == 503
+        # Simulate stale pause past TTL -> clears automatically so station never stays trapped
+        with st._capture_lock:
+            st._update_pause["started_at"] = time.time() - 60.0
+        assert st.is_maintenance_paused() is False
     finally:
         st.set_update_pause(False)
 
@@ -560,6 +566,22 @@ def test_station_auto_update_pauses_captures_and_waits_for_active_jobs(portal, t
     assert len(applied) == 1 and applied[0]["target_commit"] == "abc9999"
     assert st.is_maintenance_paused() is True
     st.set_update_pause(False)
+
+    # 4. Docker host-queued updates do NOT trap station in maintenance mode
+    monkeypatch.setattr(
+        updater,
+        "apply_update",
+        lambda repo_dir, data_dir, **kw: {
+            "ok": True, "changed": False, "queued_for_host": True,
+            "update_state": {"state": "queued_host_update", "pending_request": True},
+        },
+    )
+    res_dock = st.portal._pause_and_apply_update(
+        target_commit="abc9999", trigger="auto", requested_by="portal-auto",
+        restart=True, quiesce_timeout_s=0.05, _allow_bg_wait=False,
+    )
+    assert res_dock["queued_for_host"] is True
+    assert st.is_maintenance_paused() is False
 
 
 def test_apply_update_handles_moved_remote_tag(tmp_path):

@@ -165,8 +165,10 @@ class Station:
         while self.is_capturing(0.4) and time.monotonic() < deadline:
             time.sleep(0.03)
 
-    def set_update_pause(self, enabled: bool, reason: str = "", *, started_by: str = "station-auto") -> dict:
-        """Temporarily pause new captures, packaging, and uploads during local update & restart."""
+    def set_update_pause(
+        self, enabled: bool, reason: str = "", *, started_by: str = "station-auto", ttl_s: float = 30.0,
+    ) -> dict:
+        """Temporarily pause new captures, packaging, and uploads during the final seconds of a restart."""
         with self._capture_lock:
             if enabled:
                 self._update_pause = {
@@ -174,9 +176,10 @@ class Station:
                     "reason": str(reason or "Software update & restart in progress").strip(),
                     "started_at": self._update_pause.get("started_at") or time.time(),
                     "started_by": started_by,
+                    "ttl_s": max(5.0, float(ttl_s or 30.0)),
                 }
             else:
-                self._update_pause = {"enabled": False, "reason": "", "started_at": None, "started_by": ""}
+                self._update_pause = {"enabled": False, "reason": "", "started_at": None, "started_by": "", "ttl_s": 0.0}
             return dict(self._update_pause)
 
     def active_work_summary(self, *, capture_window_s: float = 2.0) -> dict:
@@ -221,6 +224,12 @@ class Station:
     def maintenance_status(self) -> dict:
         with self._capture_lock:
             up = dict(self._update_pause)
+            if up.get("enabled"):
+                ttl = float(up.get("ttl_s") or 30.0)
+                started = float(up.get("started_at") or 0.0)
+                if started and (time.time() - started) > ttl:
+                    self._update_pause = {"enabled": False, "reason": "", "started_at": None, "started_by": "", "ttl_s": 0.0}
+                    up = dict(self._update_pause)
         if up.get("enabled"):
             return {
                 "enabled": True,

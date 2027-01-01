@@ -566,7 +566,21 @@ def apply_update(
     new_build = current_build_info(repo_dir, data_dir, fallback_version=fallback_version, env_prefix=env_prefix)
     changed = bool(new_build.get("commit") and new_build.get("commit") != prev_commit)
     req_txt = repo_dir / "requirements.txt"
+    deps_changed = False
     if changed and req_txt.exists():
+        if prev_commit:
+            diff_res = subprocess.run(
+                ["git", "-c", "safe.directory=*", "-C", str(repo_dir), "diff", "--name-only", prev_commit, "HEAD"],
+                capture_output=True, text=True, timeout=15,
+            )
+            if diff_res.returncode == 0:
+                changed_files = {ln.strip() for ln in (diff_res.stdout or "").splitlines() if ln.strip()}
+                deps_changed = bool({"requirements.txt", "pyproject.toml"} & changed_files)
+            else:
+                deps_changed = True
+        else:
+            deps_changed = True
+    if deps_changed:
         subprocess.run(
             [sys.executable, "-m", "pip", "install", "-q", "-r", str(req_txt)],
             capture_output=True, text=True, timeout=120,

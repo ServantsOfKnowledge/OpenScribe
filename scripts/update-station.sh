@@ -115,7 +115,7 @@ fi
 
 # Restart systemd service in native mode, otherwise rebuild Docker container
 if [[ "${OPENSCRIBE_DEPLOY_MODE:-}" == "native" ]] || (command -v systemctl >/dev/null 2>&1 && systemctl is-enabled openscribe.service >/dev/null 2>&1); then
-  if [[ -x "${REPO_DIR}/.venv/bin/pip" ]]; then
+  if [[ -x "${REPO_DIR}/.venv/bin/pip" ]] && git -c safe.directory=* diff --name-only "${LOCAL_SHA}" "${NEW_SHA}" 2>/dev/null | grep -Eq '^(requirements\.txt|pyproject\.toml)$'; then
     "${REPO_DIR}/.venv/bin/pip" install -q -r "${REPO_DIR}/requirements.txt" || true
   fi
   echo "Restarting native OpenScribe service at ${NEW_SHORT}..."
