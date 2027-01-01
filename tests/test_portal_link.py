@@ -667,6 +667,7 @@ def test_portal_verifies_backup_and_triggers_remote_station_cleanup(portal, tmp_
     assert portal.put("/api/archive/settings", json={
         "primary_dir": str(primary),
         "secondary_dir": str(secondary),
+        "require_all_backups_before_delete": True,
     }).status_code == 200
 
     client, st, ps = connect(portal, tmp_path)
