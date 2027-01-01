@@ -327,8 +327,18 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         orig_zip_path: Path | None = None
         orig_raw_files: list[Path] = []
         raw_dir = item_dir / "raw"
-        if getattr(settings, "include_orig_raw_zip", True) and raw_dir.is_dir():
-            orig_raw_files = sorted(p for p in raw_dir.iterdir() if p.is_file() and not p.name.startswith("."))
+        orig_dir = item_dir / "originals"
+        if getattr(settings, "include_orig_raw_zip", True):
+            raw_by_name: dict[str, Path] = {}
+            if orig_dir.is_dir():
+                for p in orig_dir.iterdir():
+                    if p.is_file() and not p.name.startswith("."):
+                        raw_by_name[p.name] = p
+            if raw_dir.is_dir():
+                for p in raw_dir.iterdir():
+                    if p.is_file() and not p.name.startswith("."):
+                        raw_by_name[p.name] = p
+            orig_raw_files = [raw_by_name[nm] for nm in sorted(raw_by_name)]
         if orig_raw_files:
             orig_zip_path = pkg_dir / f"{identifier}_orig_raw.zip"
             with zipfile.ZipFile(orig_zip_path, "w", zipfile.ZIP_STORED) as zf:  # untouched masters stored verbatim
@@ -340,6 +350,27 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
             raw_hashes = list(pool.map(digests, orig_raw_files))
         else:
             raw_hashes = []
+
+        cropped_zip_path: Path | None = None
+        cropped_members: list[Path] = []
+        cap_dir = item_dir / "capture"
+        if getattr(settings, "include_cropped_zip", True) and cap_dir.is_dir():
+            leaf_jpegs = [cap_dir / f"{leaf['leaf_number']:04d}.jpg" for leaf in leaves]
+            cropped_jpegs = [p for p in leaf_jpegs if p.is_file()]
+            if cropped_jpegs:
+                cropped_members = cropped_jpegs + [scandata_path]
+                cropped_zip_path = pkg_dir / f"{identifier}_cropped.zip"
+                with zipfile.ZipFile(cropped_zip_path, "w", zipfile.ZIP_STORED) as zf:
+                    for cf in cropped_members:
+                        if yield_fn:
+                            yield_fn()
+                        zf.write(cf, arcname=cf.name)
+                files_map[cropped_zip_path.name] = digests(cropped_zip_path)
+                cropped_hashes = list(pool.map(digests, cropped_members))
+            else:
+                cropped_hashes = []
+        else:
+            cropped_hashes = []
 
         hist_log = item_dir / "status_history.log"
         if hist_log.is_file():
@@ -355,6 +386,8 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         }
         if orig_zip_path and orig_raw_files:
             checksums["orig_raw_members"] = {rf.name: h for rf, h in zip(orig_raw_files, raw_hashes)}
+        if cropped_zip_path and cropped_members:
+            checksums["cropped_members"] = {cf.name: h for cf, h in zip(cropped_members, cropped_hashes)}
     (pkg_dir / f"{identifier}_checksums.json").write_text(json.dumps(checksums, indent=1))
 
     log("clean_imagestack")
@@ -375,4 +408,8 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         out["orig_raw_zip"] = str(orig_zip_path)
         out["orig_raw_files"] = len(orig_raw_files)
         out["orig_raw_bytes"] = orig_zip_path.stat().st_size
+    if cropped_zip_path and cropped_zip_path.is_file():
+        out["cropped_zip"] = str(cropped_zip_path)
+        out["cropped_files"] = len(cropped_members)
+        out["cropped_bytes"] = cropped_zip_path.stat().st_size
     return out

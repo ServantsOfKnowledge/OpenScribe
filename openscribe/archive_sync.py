@@ -126,6 +126,7 @@ class ArchiveSyncWorker:
             f"{ident}_meta.xml",
             f"{ident}_checksums.json",
             f"{ident}_preimage.zip",
+            f"{ident}_cropped.zip",
             f"{ident}_orig_raw.zip",
             f"{ident}.pdf",
             f"{ident}_hocr.html.gz",

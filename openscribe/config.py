@@ -86,7 +86,7 @@ STATION_FILE = "station.json"
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
                 "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update",
                 "auto_assert_first", "auto_assert_last", "auto_package_on_finish",
-                "include_orig_raw_zip", "archive_sync_enabled", "archive_auto_prune",
+                "include_orig_raw_zip", "include_cropped_zip", "archive_sync_enabled", "archive_auto_prune",
                 "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token")
 
@@ -170,7 +170,8 @@ class Settings:
     background_process: bool = True     # run auto-deskew, crop & QA in a background thread after shot
     auto_package_on_finish: bool = False  # package immediately in background when book is marked Finished
     include_orig_raw_zip: bool = True   # pack untouched raw/ master JPEGs into <id>_orig_raw.zip on package
-    archive_sync_enabled: bool = True   # sync packaged deliverables + _orig_raw.zip to Portal storage/backups
+    include_cropped_zip: bool = True    # pack cropped/straightened working JPEGs + scandata.json into <id>_cropped.zip
+    archive_sync_enabled: bool = True   # sync packaged deliverables + _orig_raw.zip + _cropped.zip to Portal storage/backups
     archive_auto_prune: str = "off"     # 'off' | 'raw_only' | 'full_local' after live SHA-256 verification
     generate_pdf_ocr: bool = False      # optionally generate searchable <id>.pdf, _hocr.html[.gz], and _djvu.txt
     background_ocr: bool = False        # run per-leaf OCR on a background thread while capturing
@@ -216,7 +217,7 @@ class Settings:
 
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
                 "background_jp2", "background_process", "auto_package_on_finish", "include_orig_raw_zip",
-                "archive_sync_enabled", "archive_auto_prune", "generate_pdf_ocr", "background_ocr", "ocr_language",
+                "include_cropped_zip", "archive_sync_enabled", "archive_auto_prune", "generate_pdf_ocr", "background_ocr", "ocr_language",
                 "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update", "require_approved_auth",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token", "local_books_dir", "blur_threshold",

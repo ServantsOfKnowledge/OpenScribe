@@ -380,4 +380,92 @@ def test_archive_sync_skips_reupload_when_already_on_portal(tmp_path, monkeypatc
         station.close()
 
 
+def test_package_builds_cropped_zip_and_originals_fallback_sync(tmp_path):
+    """Packaging creates _cropped.zip (capture/*.jpg + scandata.json), falls back to originals/ for _orig_raw.zip, and syncs all archives."""
+    import json
+    import shutil
+    import zipfile
+
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    secondary = tmp_path / "srv_secondary"
+    assert portal.put("/api/archive/settings", json={
+        "primary_dir": str(primary),
+        "secondary_dir": str(secondary),
+    }).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "bundle.local", "center_id": cid}).json()
+
+    settings = Settings(
+        data_dir=tmp_path / "station", sim_size=(400, 300), jp2_workers=2,
+        portal_sync_seconds=0, background_jp2=True, background_process=False,
+        include_orig_raw_zip=True, include_cropped_zip=True, archive_auto_prune="off",
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        actor = {"id": 1, "username": "om@sok.in", "name": "Om", "role": "admin"}
+        item = station.create_item(
+            identifier="cropped_and_raw_bundle",
+            title="Cropped + Raw Bundle",
+            collection_set="ServantsOfKnowledge-Print",
+            actor=actor,
+        )
+        uid = item["id"]
+        station.shoot_spread(uid, actor=actor)
+        station.shoot_spread(uid, actor=actor)
+
+        # Simulate one leaf whose untouched master sits in originals/ rather than raw/
+        idir = station.item_dir(uid)
+        raw0 = idir / "raw" / "0000.jpg"
+        orig0 = idir / "originals" / "0000.jpg"
+        orig0.parent.mkdir(parents=True, exist_ok=True)
+        if raw0.is_file() and not orig0.is_file():
+            shutil.move(str(raw0), str(orig0))
+        else:
+            orig0.write_bytes(b"\xff\xd8\xff\xe0synthetic-original-leaf-0")
+
+        station.finish(uid, actor=actor)
+        summary = station.package(uid, actor=actor)
+        pkg_dir = idir / "package"
+
+        cropped_zip = pkg_dir / "cropped_and_raw_bundle_cropped.zip"
+        orig_zip = pkg_dir / "cropped_and_raw_bundle_orig_raw.zip"
+        pre_zip = pkg_dir / "cropped_and_raw_bundle_preimage.zip"
+        assert cropped_zip.is_file() and summary.get("cropped_zip") == str(cropped_zip)
+        assert orig_zip.is_file() and summary.get("orig_raw_zip") == str(orig_zip)
+        assert pre_zip.is_file()
+
+        with zipfile.ZipFile(cropped_zip, "r") as zf:
+            names = set(zf.namelist())
+            assert "scandata.json" in names
+            assert {"0000.jpg", "0001.jpg", "0002.jpg", "0003.jpg"}.issubset(names)
+
+        with zipfile.ZipFile(orig_zip, "r") as zf:
+            assert "0000.jpg" in zf.namelist()
+
+        chk = json.loads((pkg_dir / "cropped_and_raw_bundle_checksums.json").read_text())
+        assert "cropped_and_raw_bundle_cropped.zip" in chk["files"]
+        assert "0000.jpg" in chk["cropped_members"]
+
+        out = station.inspect_output(uid)
+        assert out["cropped_zip"]["name"] == "cropped_and_raw_bundle_cropped.zip"
+        _, dl_path, dl_name, _ = station.output_download(uid, "cropped_zip")
+        assert dl_name == "cropped_and_raw_bundle_cropped.zip" and dl_path == cropped_zip
+
+        res = station.archive_sync.sync_item(uid)
+        assert res["ok"] is True
+        srv_files = {p.name for p in (primary / f"tt_sok/bundle.local/{uid}").iterdir()}
+        assert "cropped_and_raw_bundle_cropped.zip" in srv_files
+        assert "cropped_and_raw_bundle_orig_raw.zip" in srv_files
+        assert "cropped_and_raw_bundle_preimage.zip" in srv_files
+        sec_files = {p.name for p in (secondary / f"tt_sok/bundle.local/{uid}").iterdir()}
+        assert "cropped_and_raw_bundle_cropped.zip" in sec_files
+    finally:
+        station.close()
+
+
+
 

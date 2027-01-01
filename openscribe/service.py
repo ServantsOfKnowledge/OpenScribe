@@ -1864,7 +1864,7 @@ class Station:
                 shutil.rmtree(new_local, ignore_errors=True)
             new_local.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(old_local), str(new_local))
-            for suf in ("_preimage.zip", "_meta.xml", "_checksums.json", "_corrections.zip",
+            for suf in ("_preimage.zip", "_cropped.zip", "_orig_raw.zip", "_meta.xml", "_checksums.json", "_corrections.zip",
                         ".pdf", "_hocr.html", "_hocr.html.gz", "_djvu.txt"):
                 (new_local / f"{old_id}{suf}").unlink(missing_ok=True)
         outbox = getattr(self.repub, "outbox", None)
@@ -5315,10 +5315,11 @@ class Station:
     def inspect_output(self, identifier: str) -> dict:
         """Inspect final packaged deliverables (or live preimage preview before packaging)."""
         item = self._item(identifier)
+        ident = item["identifier"]
         leaves = self.store.list_leaves(item["id"])
         cset = self.collection_sets.get(item["collection_set"]) or next(iter(self.collection_sets.values()))
         ppi = int(item.get("ppi") or self.s.ppi)
-        pkg_dir, staged_dir = self._package_locations(identifier)
+        pkg_dir, staged_dir = self._package_locations(item["id"])
         cands = self._package_candidate_dirs(item, staged_first=False)
         active_dir = pkg_dir
 
@@ -5329,14 +5330,15 @@ class Station:
                     return p
             return active_dir / fname
 
-        zip_path = _find_out(f"{identifier}_preimage.zip")
-        orig_raw_zip_path = _find_out(f"{identifier}_orig_raw.zip")
-        meta_path = _find_out(f"{identifier}_meta.xml")
-        chk_path = _find_out(f"{identifier}_checksums.json")
-        pdf_path = _find_out(f"{identifier}.pdf")
-        hocr_path = _find_out(f"{identifier}_hocr.html")
-        hocr_gz_path = _find_out(f"{identifier}_hocr.html.gz")
-        txt_path = _find_out(f"{identifier}_djvu.txt")
+        zip_path = _find_out(f"{ident}_preimage.zip")
+        cropped_zip_path = _find_out(f"{ident}_cropped.zip")
+        orig_raw_zip_path = _find_out(f"{ident}_orig_raw.zip")
+        meta_path = _find_out(f"{ident}_meta.xml")
+        chk_path = _find_out(f"{ident}_checksums.json")
+        pdf_path = _find_out(f"{ident}.pdf")
+        hocr_path = _find_out(f"{ident}_hocr.html")
+        hocr_gz_path = _find_out(f"{ident}_hocr.html.gz")
+        txt_path = _find_out(f"{ident}_djvu.txt")
         packaged = zip_path.exists()
 
         files: list[dict] = []
@@ -5390,16 +5392,26 @@ class Station:
                 checksums_obj = None
 
         return {
-            "identifier": identifier,
+            "identifier": ident,
             "state": item["state"],
             "packaged": packaged,
-            "staged_locally": (staged_dir / f"{identifier}_preimage.zip").exists(),
+            "staged_locally": (staged_dir / f"{ident}_preimage.zip").exists(),
             "package_dir": str(pkg_dir) if pkg_dir.exists() else "",
             "local_books_path": str(staged_dir) if staged_dir.exists() else "",
             "files": files,
             "raw_dir": str(raw_dir) if raw_files else "",
             "raw_count": len(raw_files),
             "raw_bytes": raw_bytes,
+            "cropped_zip": (
+                {
+                    "kind": "cropped_zip",
+                    "name": cropped_zip_path.name,
+                    "size": cropped_zip_path.stat().st_size,
+                    "path": str(cropped_zip_path),
+                }
+                if cropped_zip_path.is_file()
+                else None
+            ),
             "orig_raw_zip": (
                 {
                     "kind": "orig_raw_zip",
@@ -5492,14 +5504,26 @@ class Station:
             raise WorkflowError("Cannot prune local files: packaged deliverables are missing.", 409)
 
         raw_dir = item_dir / "raw"
-        has_local_raw = raw_dir.is_dir() and any(p.is_file() for p in raw_dir.iterdir())
+        orig_dir = item_dir / "originals"
+        cap_dir = item_dir / "capture"
+        has_local_raw = (raw_dir.is_dir() and any(p.is_file() for p in raw_dir.iterdir())) or (
+            orig_dir.is_dir() and any(p.is_file() for p in orig_dir.iterdir())
+        )
+        has_local_cropped = cap_dir.is_dir() and any(p.is_file() and p.suffix.lower() == ".jpg" for p in cap_dir.iterdir())
         orig_zip = pkg_dir / f"{ident}_orig_raw.zip"
+        cropped_zip = pkg_dir / f"{ident}_cropped.zip"
         if has_local_raw and self.s.include_orig_raw_zip and not orig_zip.is_file():
             self.store.add_archive_log(
                 item_id=uid, identifier=ident, action="prune_blocked", status="error",
                 detail={"mode": mode, "reason": f"{orig_zip.name} missing while untouched raw files exist"},
             )
             raise WorkflowError(f"Cannot delete raw files before {orig_zip.name} is packaged and archived.", 409)
+        if mode == "full_local" and has_local_cropped and getattr(self.s, "include_cropped_zip", True) and not cropped_zip.is_file():
+            self.store.add_archive_log(
+                item_id=uid, identifier=ident, action="prune_blocked", status="error",
+                detail={"mode": mode, "reason": f"{cropped_zip.name} missing while cropped working images exist"},
+            )
+            raise WorkflowError(f"Cannot delete working captures before {cropped_zip.name} is packaged and archived.", 409)
 
         # Verify local package SHA-256 matches recorded checksums before comparing with Portal
         try:
@@ -5507,7 +5531,12 @@ class Station:
         except (OSError, ValueError) as exc:
             raise WorkflowError(f"Corrupt local checksums manifest: {exc}", 409) from exc
         recorded_files = chk_data.get("files") or {}
-        for fname in (pre_zip.name, f"{ident}_meta.xml", orig_zip.name if orig_zip.is_file() else ""):
+        for fname in (
+            pre_zip.name,
+            f"{ident}_meta.xml",
+            orig_zip.name if orig_zip.is_file() else "",
+            cropped_zip.name if cropped_zip.is_file() else "",
+        ):
             if not fname:
                 continue
             p = pkg_dir / fname
@@ -5625,55 +5654,62 @@ class Station:
 
     def output_download(self, identifier: str, kind: str) -> tuple[bytes | None, Path | None, str, str]:
         """Return packaged file (Path) or generated preview bytes for archival derivatives."""
-        if kind not in ("zip", "orig_raw_zip", "meta", "checksums", "scandata", "pdf", "hocr", "hocr_gz", "txt"):
+        if kind not in ("zip", "cropped_zip", "orig_raw_zip", "meta", "checksums", "scandata", "pdf", "hocr", "hocr_gz", "txt"):
             raise WorkflowError(f"Unknown output kind: {kind}", 404)
         info = self.inspect_output(identifier)
+        ident = info["identifier"]
         candidates = [d for d in self._package_candidate_dirs(identifier, staged_first=False) if d.exists()]
         if kind == "zip":
             for d in candidates:
-                p = d / f"{identifier}_preimage.zip"
+                p = d / f"{ident}_preimage.zip"
                 if p.exists():
                     return None, p, p.name, "application/zip"
             raise WorkflowError("Book is not packaged yet — finish capture and click Package first.", 404)
+        if kind == "cropped_zip":
+            for d in candidates:
+                p = d / f"{ident}_cropped.zip"
+                if p.exists():
+                    return None, p, p.name, "application/zip"
+            raise WorkflowError("Cropped images archive (_cropped.zip) has not been generated for this book.", 404)
         if kind == "orig_raw_zip":
             for d in candidates:
-                p = d / f"{identifier}_orig_raw.zip"
+                p = d / f"{ident}_orig_raw.zip"
                 if p.exists():
                     return None, p, p.name, "application/zip"
             raise WorkflowError("Untouched raw master archive (_orig_raw.zip) has not been generated for this book.", 404)
         if kind == "meta":
             for d in candidates:
-                p = d / f"{identifier}_meta.xml"
+                p = d / f"{ident}_meta.xml"
                 if p.exists():
                     return None, p, p.name, "application/xml"
-            return info["meta_xml"].encode("utf-8"), None, f"{identifier}_meta.xml", "application/xml"
+            return info["meta_xml"].encode("utf-8"), None, f"{ident}_meta.xml", "application/xml"
         if kind == "checksums":
             for d in candidates:
-                p = d / f"{identifier}_checksums.json"
+                p = d / f"{ident}_checksums.json"
                 if p.exists():
                     return None, p, p.name, "application/json"
             raise WorkflowError("Checksums are generated once the book is packaged.", 404)
         if kind == "pdf":
             for d in candidates:
-                p = d / f"{identifier}.pdf"
+                p = d / f"{ident}.pdf"
                 if p.exists():
                     return None, p, p.name, "application/pdf"
             raise WorkflowError("Searchable PDF has not been generated yet.", 404)
         if kind == "hocr":
             for d in candidates:
-                p = d / f"{identifier}_hocr.html"
+                p = d / f"{ident}_hocr.html"
                 if p.exists():
                     return None, p, p.name, "application/xhtml+xml"
             raise WorkflowError("hOCR file has not been generated yet.", 404)
         if kind == "hocr_gz":
             for d in candidates:
-                p = d / f"{identifier}_hocr.html.gz"
+                p = d / f"{ident}_hocr.html.gz"
                 if p.exists():
                     return None, p, p.name, "application/gzip"
             raise WorkflowError("Gzipped hOCR file has not been generated yet.", 404)
         if kind == "txt":
             for d in candidates:
-                p = d / f"{identifier}_djvu.txt"
+                p = d / f"{ident}_djvu.txt"
                 if p.exists():
                     return None, p, p.name, "text/plain; charset=utf-8"
             raise WorkflowError("OCR text (_djvu.txt) has not been generated yet.", 404)

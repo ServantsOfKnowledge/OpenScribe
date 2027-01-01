@@ -18,7 +18,7 @@ This document describes how books move from **OpenScribe Capture Stations** to *
                                    v
 +----------------------------------------------------------------------+
 | 2. PACKAGING (<data>/items/<item_uuid>/package/)                     |
-|    _preimage.zip · _orig_raw.zip · _meta.xml · _checksums.json · OCR |
+|    _preimage.zip · _cropped.zip · _orig_raw.zip · _meta.xml · JSON   |
 +----------------------------------+-----------------------------------+
                                    | ArchiveSyncWorker (4 MiB chunks)
                                    v
@@ -33,7 +33,7 @@ This document describes how books move from **OpenScribe Capture Stations** to *
 | 4A. PORTAL FINAL QA (#/books)   |  | 4B. CORRECTION WORKFLOWS        |
 | • Inspect sampled leaves (cover,|  | • Path A (Portal QA): Operator  |
 |   title, evenly spaced spreads) |  |   clicks Reopen on Station ->   |
-| • Download files / Build PDF    |  |   Retakes -> Re-package -> Sync |
+| • Build PDF + hOCR + djvu.txt   |  |   Retakes -> Re-package -> Sync |
 | • Verdict: Approved / Released  |  | • Path B (Repub QA): Station    |
 |   (ia / repub / portal_archive) |  |   pulls under_correction notes  |
 +---------------------------------+  |   -> Uploads _corrections.zip   |
@@ -100,18 +100,19 @@ OpenScribe splits QA into **fast on-station operator checks** (catching bad shot
   - With `auto_package_on_finish = true`, packaging begins immediately in a background thread (`package_async`) and `ArchiveSyncWorker` queues the finished bundle to Portal automatically.
 
 ### Stage 3: Portal Final QA & Release Sign-Off (OpenScribe-Portal — `#/books`)
-Once `<identifier>_preimage.zip` (and/or `_orig_raw.zip`) and `_meta.xml` are verified on Portal storage:
+Once `<identifier>_preimage.zip`, `<identifier>_cropped.zip`, `<identifier>_orig_raw.zip`, and `_meta.xml` are verified on Portal storage:
 
 1. **Queue:** The Portal **Overview** tile (`Awaiting Final QA`) and **Books** filter (**`All QA states` → `Needs Final QA`**, `qa_status=pending`) list every book with `archive_primary_ok = 1` and `qa_status IN ('', 'pending')`.
 2. **Sample Inspection (`GET /api/stations/{id}/books/{identifier}/qa-samples`):**
    - Opening a book shows **Final QA & Release Review** at the top-left (with Book Facts and compact, collapsible **Status history** on the right).
-   - Portal inspects `scandata.json`, `_meta.xml`, `_preimage.zip`, and `_orig_raw.zip` without pulling full archives to the reviewer browser.
+   - Portal inspects `scandata.json`, `_meta.xml`, `_cropped.zip`, `_preimage.zip`, and `_orig_raw.zip` without pulling full archives to the reviewer browser.
    - Selects up to **14 representative leaves**: always includes structural leaves (`Color Card`, `Cover`, `Title`, `Copyright`, `Contents`) plus evenly distributed body spreads from start to finish.
-   - Reviewer clicks any sample card to open a **full-resolution lightbox preview** (`GET /qa-image/{leaf_num}`, auto-rotated per `rotateDegree`).
-3. **Server-Side PDF Assembly (`POST /api/stations/{id}/books/{identifier}/build-pdf`):**
-   - If the station did not build `<identifier>.pdf` locally (`generate_pdf_ocr = false` to save scan PC time), a Portal Admin / Center Admin clicks **`Build PDF on server`**.
-   - Portal renders `<identifier>.pdf` directly on the server from archived `_preimage.zip` (or `_orig_raw.zip` fallback), writes it atomically to Primary, replicates to Secondary/Tertiary backups, and updates `.archive_manifest.json` + `archive_files`.
-   - Archived deliverables (`Download PDF`, `Preimage ZIP`, `Orig Raw ZIP`, `_meta.xml`) can be downloaded directly from the top-right buttons (`GET /api/stations/{id}/books/{identifier}/deliverable/{filename}`).
+   - Reviewer clicks any sample card to open a **full-resolution lightbox preview** (`GET /qa-image/{leaf_num}`, served directly from `_cropped.zip` first, falling back to `_preimage.zip` JP2 or `_orig_raw.zip`, auto-rotated per `rotateDegree`).
+3. **Server-Side PDF & OCR Extractions (`POST /api/stations/{id}/books/{identifier}/build-pdf`):**
+   - Because `generate_pdf_ocr = false` by default on capture stations to keep operator throughput fast, a Portal Admin / Center Admin clicks **`Build PDF & OCR Extractions`**.
+   - Portal prefers clean cropped JPEGs from `_cropped.zip` (falling back to `_preimage.zip` or `_orig_raw.zip`) and, when Tesseract + PyMuPDF are installed on the Portal host, builds all four reader/extraction deliverables in one pass: **`<identifier>.pdf`** (searchable OCR text layer), **`<identifier>_hocr.html`**, **`<identifier>_hocr.html.gz`**, and **`<identifier>_djvu.txt`** (falling back cleanly to image-only PDF if Tesseract is unavailable).
+   - All generated files are written atomically to Primary, replicated & SHA-256 verified to Secondary/Tertiary backups, and registered in `.archive_manifest.json` + `archive_files`.
+   - Archived deliverables (`Download PDF`, `hOCR`, `OCR Text`, `Cropped ZIP`, `Preimage ZIP`, `Orig Raw ZIP`, `_meta.xml`) can be downloaded directly from the top-right buttons (`GET /api/stations/{id}/books/{identifier}/deliverable/{filename}`).
 4. **QA Decision (`POST /api/stations/{id}/books/{identifier}/qa`):**
    - Required roles: **`admin`** or **`center_admin`**.
    - Requires `archive_primary_ok = 1` before setting `approved` or `released` (`409` otherwise).
@@ -168,13 +169,14 @@ Uploaded via `POST /api/station/archive/{init, chunk, commit}` in priority order
 | Priority | Filename | Required? | Format / Contents | Destination Storage |
 | --- | --- | --- | --- | --- |
 | 1 | `<identifier>_meta.xml` | Always | IA-compatible Dublin Core / SOK XML metadata (title, creator, collections, rights, scanner, operator, PPI, dates) | Portal Primary + Secondary + Tertiary |
-| 2 | `<identifier>_checksums.json` | Always | JSON manifest with MD5, SHA-1, SHA-256, CRC32 & byte sizes for deliverable files, `zip_members` (`preimage.zip`), and `orig_raw_members` (`orig_raw.zip`) | Portal Primary + Secondary + Tertiary |
+| 2 | `<identifier>_checksums.json` | Always | JSON manifest with MD5, SHA-1, SHA-256, CRC32 & byte sizes for deliverable files, `zip_members` (`_preimage.zip`), `cropped_members` (`_cropped.zip`), and `orig_raw_members` (`_orig_raw.zip`) | Portal Primary + Secondary + Tertiary |
 | 3 | `<identifier>_preimage.zip` | Always | `ZIP_STORED` archive containing processed `0000.jp2`…`NNNN.jp2` + `scandata.json` (`bookData` + per-leaf `pageData`, `rotateDegree`, `pageType`, `handSide`, `pageNumber`) | Portal Primary + Secondary + Tertiary |
-| 4 | `<identifier>_orig_raw.zip` | Default On (`include_orig_raw_zip`) | `ZIP_STORED` archive of untouched camera JPEGs (`0000.jpg`…) copied verbatim from `raw/` | Portal Primary + Secondary + Tertiary |
-| 5 | `<identifier>.pdf` | Optional | Searchable or image PDF (built on Station if `generate_pdf_ocr=true`, OR built on Portal via **Build Server PDF**) | Portal Primary + Secondary + Tertiary |
-| 6 | `<identifier>_hocr.html.gz` / `_hocr.html` | Optional (`generate_pdf_ocr`) | Compressed (or plain) Tesseract hOCR layout file | Portal Primary + Secondary + Tertiary |
-| 7 | `<identifier>_djvu.txt` | Optional (`generate_pdf_ocr`) | Plain extracted OCR text stream | Portal Primary + Secondary + Tertiary |
-| 8 | `<identifier>_status_history.log` | Always | Epoch-timestamped lifecycle audit log copied & refreshed from `status_history.log` | Portal Primary + Secondary + Tertiary |
+| 4 | `<identifier>_cropped.zip` | Default On (`include_cropped_zip`) | `ZIP_STORED` archive of cropped & straightened working JPEGs (`capture/0000.jpg`…) + `scandata.json` for fast server OCR/PDF build & sample QA | Portal Primary + Secondary + Tertiary |
+| 5 | `<identifier>_orig_raw.zip` | Default On (`include_orig_raw_zip`) | `ZIP_STORED` archive of untouched camera JPEGs (`0000.jpg`…) copied verbatim from `raw/` (with per-leaf fallback to `originals/`) | Portal Primary + Secondary + Tertiary |
+| 6 | `<identifier>.pdf` | Server-built or Station OCR | Searchable PDF (built on Portal via **Build PDF & OCR Extractions** using Tesseract + PyMuPDF, or built on Station when `generate_pdf_ocr=true`) | Portal Primary + Secondary + Tertiary |
+| 7 | `<identifier>_hocr.html.gz` / `_hocr.html` | Server-built or Station OCR | Compressed & plain Tesseract hOCR word/box XHTML extractions | Portal Primary + Secondary + Tertiary |
+| 8 | `<identifier>_djvu.txt` | Server-built or Station OCR | Plain extracted UTF-8 page text (`\f`-separated) | Portal Primary + Secondary + Tertiary |
+| 9 | `<identifier>_status_history.log` | Always | Epoch-timestamped lifecycle audit log copied & refreshed from `status_history.log` | Portal Primary + Secondary + Tertiary |
 | — | Any extra non-dot file in `package/` | Automatic | Any remaining deliverable in `<item_uuid>/package/` (excluding hidden `.` files) | Portal Primary + Secondary + Tertiary |
 
 > **Server-side Portal files written alongside deliverables (do NOT come from station):**
