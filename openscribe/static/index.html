@@ -573,7 +573,7 @@ const ROLE_HINT = {left:'Captures the Left page (mounted on the Right side of a 
 const BACKEND = {simulated:'Simulated (no hardware)', gphoto2:'gphoto2 over USB', ptp:'PTP (USB or network)', http:'HTTP snapshot URL', v4l2:'Video device (v4l2 / Mac)', mobile:'Mobile phone (browser)'};
 const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:port for PTP/IP', http:'http://camera/snapshot.jpg', v4l2:'/dev/video0 or 0 on Mac', mobile:'left, right, or insert'};
 const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];
-let cfg = null, me = null, item = null, busy = false, message = {text:'', err:false};
+let cfg = null, me = null, item = null, busy = false, busyLabel = '', busyAbort = null, navEpoch = 0, message = {text:'', err:false};
 let captureInFlight = false, captureStartedAt = 0, queuedCapture = null;
 let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, procTimer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
 let selectedLeaves = new Set();
@@ -818,10 +818,10 @@ async function copyText(text, btn = null, label = 'identifier') {
   return ok;
 }
 
-async function api(method, url, body) {
+async function api(method, url, body, signal = null) {
   const headers = {'X-OpenScribe': '1'};
   if (body) headers['Content-Type'] = 'application/json';
-  const res = await fetch(url, {method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin'});
+  const res = await fetch(url, {method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', signal: signal || undefined});
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith('/api/auth/')) { showSignIn('Your sign-in has ended. Sign in again.'); throw new Error('Signed out'); }
   if (!res.ok) {
@@ -844,6 +844,27 @@ function renderCalibBtn() {
   btn.title = cal ? `${label} rig calibrated — click to adjust` : `Calibrate ${label} rig orientation, scale & cameras`;
   btn.innerHTML = `<i class="dot ${cal ? 'ok' : ''}"></i><span>${cal ? 'Calibrated' : 'Calibrate rig'}</span>`;
   btn.onclick = () => openScaleCalib(sel, {stationMode: activeMode});
+}
+function beginBusy(label, abortable = true) {
+  busy = true;
+  busyLabel = label || 'Working…';
+  busyAbort = abortable ? new AbortController() : null;
+  renderEdgeNotices();
+}
+function endBusy() {
+  busy = false;
+  busyLabel = '';
+  busyAbort = null;
+}
+function cancelBusyWork(msg = 'Stopped active operation.') {
+  navEpoch += 1;
+  try { busyAbort?.abort(); } catch (_) {}
+  endBusy();
+  captureInFlight = false;
+  queuedCapture = null;
+  if (msg) say(msg);
+  render();
+  watchJp2();
 }
 function say(text, err = false, action = null) {
   message = {text, err};
@@ -1246,6 +1267,7 @@ if ($('#helpBtn')) $('#helpBtn').onclick = openShortcuts;
 
 async function showBooks() {
   closeModal(); closeFullView();
+  navEpoch += 1; try { busyAbort?.abort(); } catch (_) {} endBusy(); captureInFlight = false; queuedCapture = null;
   item = null; sel = null; shown = []; message = {text:'', err:false}; edgeToastAction = null; bookIdx = -1;
   renderCalibBtn();
   renderEdgeNotices();
@@ -1716,6 +1738,9 @@ function spreadUnits() {
 
 async function openBook(id, which) {
   const switching = !item || item.identifier !== id;
+  if (switching) {
+    navEpoch += 1; try { busyAbort?.abort(); } catch (_) {} endBusy(); captureInFlight = false; queuedCapture = null;
+  }
   item = await api('GET', '/api/items/' + encodeURIComponent(id));
   tab = ['capture', 'pages', 'details', 'output'].includes(which) ? which : 'capture';
   if (switching) {
@@ -1940,6 +1965,12 @@ function renderEdgeNotices() {
   lastCheckSig = sig;
   const sev = chk.errors.length ? 'err' : chk.warnings.length ? 'warn' : '';
   let out = '';
+  if (busy && !$('#signin') && !$('#setupform') && !$('#enroll')) {
+    out += `<div class="edge-toast" role="status">
+      <span>${esc(busyLabel || 'Working…')}</span>
+      <span class="edge-acts">${busyAbort ? `<button type="button" class="sm" id="edgeStopBusyBtn" title="Cancel and re-enable buttons">Stop</button>` : ''}</span>
+    </div>`;
+  }
   if (message.text && !$('#signin') && !$('#setupform') && !$('#enroll')) {
     out += `<div class="edge-toast ${message.err ? 'err' : ''}" role="status">
       <span>${esc(message.text)}</span>
@@ -1955,6 +1986,7 @@ function renderEdgeNotices() {
         </div>`;
   }
   stack.innerHTML = out;
+  if ($('#edgeStopBusyBtn', stack)) $('#edgeStopBusyBtn', stack).onclick = () => cancelBusyWork('Stopped current operation.');
   if ($('#edgeToastClose', stack)) $('#edgeToastClose', stack).onclick = () => { message = {text: '', err: false}; edgeToastAction = null; renderEdgeNotices(); };
   if ($('#edgeActBtn', stack) && edgeToastAction) $('#edgeActBtn', stack).onclick = () => { const fn = edgeToastAction.onClick; edgeToastAction = null; message = {text: '', err: false}; renderEdgeNotices(); fn(); };
   if ($('#edgeMinBtn', stack)) $('#edgeMinBtn', stack).onclick = () => { edgeCollapsed = true; renderEdgeNotices(); };
@@ -3315,29 +3347,33 @@ function bindBook() {
     if (!item || busy) return;
     const allInside = item.leaves.filter(x => x.page_type !== 'Color Card').map(x => x.leaf_number);
     const visLeaves = shown.filter(n => { const lf = leafBy(n); return lf && lf.page_type !== 'Color Card'; });
-    busy = true; say('Detecting page edges & applying equal spread outline across book…'); render();
+    const ep = navEpoch;
+    beginBusy('Detecting page edges & applying equal spread outline across book…'); render();
     try {
       const payload = {auto_detect: true, locked: true, apply: true, equalize: true};
       if (visLeaves.length) payload.detect_leaves = visLeaves;
       if (allInside.length) payload.apply_leaves = allInside;
-      const res = await api('POST', `${base()}/laser-crop`, payload);
+      const res = await api('POST', `${base()}/laser-crop`, payload, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       adjustLaserOpen = false; laserDraft = {}; item = res.item;
       const sides = (res.detected_sides || []).map(s => SIDE[s] || s).join(', ');
       const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
       say(sides ? `Auto-detected page edges (${sides}) and locked laser outline${bsz}.` : 'Could not detect clear page edges — drag laser lines manually and click Apply & Lock.', !sides);
-    } catch (err) { say(err.message, true); }
-    busy = false; render(); watchJp2();
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); watchJp2(); } }
   };
   if ($('#reuseLaserBtn')) $('#reuseLaserBtn').onclick = async () => {
     if (!item || busy) return;
-    busy = true; say('Applying last saved laser crop preset…'); render();
+    const ep = navEpoch;
+    beginBusy('Applying last saved laser crop preset…'); render();
     try {
-      const res = await api('POST', `${base()}/laser-crop`, {use_preset: true, locked: true, apply: true});
+      const res = await api('POST', `${base()}/laser-crop`, {use_preset: true, locked: true, apply: true}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       adjustLaserOpen = false; laserDraft = {}; item = res.item;
       const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
       say(`Reused laser preset — Spread 2+ will auto-crop & straighten in the background${bsz}.`);
-    } catch (err) { say(err.message, true); }
-    busy = false; render(); watchJp2();
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); watchJp2(); } }
   };
   if ($('#lockLaserBtn')) $('#lockLaserBtn').onclick = async () => {
     if (!item || busy) return;
@@ -3346,16 +3382,18 @@ function bindBook() {
     const boxes = {};
     roles.forEach(r => { boxes[r] = laserBoxForSide(r); });
     const applyLeaves = item.leaves.filter(x => x.page_type !== 'Color Card').map(x => x.leaf_number);
-    busy = true; say('Applying & locking uniform laser crop outline across book…'); render();
+    const ep = navEpoch;
+    beginBusy('Applying & locking uniform laser crop outline across book…'); render();
     try {
-      const res = await api('POST', `${base()}/laser-crop`, {boxes, locked: true, equalize: true, apply: true, apply_leaves: applyLeaves});
+      const res = await api('POST', `${base()}/laser-crop`, {boxes, locked: true, equalize: true, apply: true, apply_leaves: applyLeaves}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       adjustLaserOpen = false;
       laserDraft = {};
       item = res.item;
       const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
       say(`Laser outline locked — Spread 1 & all following spreads crop automatically in the background${bsz}.`);
-    } catch (err) { say(err.message, true); }
-    busy = false; render(); watchJp2();
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); watchJp2(); } }
   };
   if ($('#adjustLaserBtn')) $('#adjustLaserBtn').onclick = () => {
     adjustLaserOpen = true;
@@ -3380,13 +3418,15 @@ function bindBook() {
   if ($('#genOcrPdfBtn')) $('#genOcrPdfBtn').onclick = async () => {
     if (busy) return;
     const lang = ($('#ocrLangInput')?.value || 'eng').trim() || 'eng';
-    busy = true; say(`Generating searchable PDF & IA OCR (${lang})…`); render();
+    const ep = navEpoch;
+    beginBusy(`Generating searchable PDF & IA OCR (${lang})…`); render();
     try {
-      const res = await api('POST', `${base()}/ocr-pdf`, {language: lang});
+      const res = await api('POST', `${base()}/ocr-pdf`, {language: lang}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       outputData = await api('GET', `${base()}/output`);
       say(`Generated ${res.pages}-page searchable PDF + hOCR + djvu.txt in ${res.seconds} s (${res.ocr_reused} cached, ${res.ocr_generated} OCRd).`);
-    } catch (err) { say(err.message, true); }
-    busy = false; render();
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); } }
   };
   if ($('#copyOutDoc')) $('#copyOutDoc').onclick = async () => {
     const pre = $('.out-code'); if (!pre) return;
@@ -3394,25 +3434,29 @@ function bindBook() {
   };
   if ($('#archSyncBtn')) $('#archSyncBtn').onclick = async () => {
     if (busy) return;
-    busy = true; say('Uploading packaged archive & _orig_raw.zip to Portal storage…'); render();
+    const ep = navEpoch;
+    beginBusy('Uploading packaged archive & _orig_raw.zip to Portal storage…'); render();
     try {
-      const r = await api('POST', `${base()}/archive-sync`, {});
+      const r = await api('POST', `${base()}/archive-sync`, {}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       item = await api('GET', base());
       outputData = await api('GET', `${base()}/output`);
       say(r.state === 'verified' ? `Archive synced & verified across ${item.archive?.backups_count || 1} folder tier(s) ✓` : `Archive synced (state: ${r.state})`, r.state !== 'verified');
-    } catch (err) { say(err.message, true); }
-    busy = false; render();
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); } }
   };
   if ($('#archVerifyBtn')) $('#archVerifyBtn').onclick = async () => {
     if (busy) return;
-    busy = true; say('Running live SHA-256 verification across Portal folders…'); render();
+    const ep = navEpoch;
+    beginBusy('Running live SHA-256 verification across Portal folders…'); render();
     try {
-      const r = await api('POST', `${base()}/archive-verify`, {});
+      const r = await api('POST', `${base()}/archive-verify`, {}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       item = await api('GET', base());
       outputData = await api('GET', `${base()}/output`);
       say(r.safe_to_delete ? 'Live verification passed across Primary & Backup folders ✓' : `Verification failed: ${(r.errors || []).slice(0, 2).join('; ')}`, !r.safe_to_delete);
-    } catch (err) { say(err.message, true); }
-    busy = false; render();
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); } }
   };
   const runPrune = async mode => {
     if (busy) return;
@@ -3420,14 +3464,16 @@ function bindBook() {
       ? 'Delete local raw camera JPEGs for this book? Packaged ZIPs & _orig_raw.zip will first be live-verified (SHA-256) on Portal Primary + all configured Backup folders.'
       : 'Remove ALL local book files (raw, captures, thumbnails & packages) from this station? Live SHA-256 verification on Portal + all Backup folders is enforced first.';
     if (!confirm(msg)) return;
-    busy = true; say(`Verifying Portal + Backup copies before pruning (${mode})…`); render();
+    const ep = navEpoch;
+    beginBusy(`Verifying Portal + Backup copies before pruning (${mode})…`); render();
     try {
-      const r = await api('POST', `${base()}/prune`, {mode});
+      const r = await api('POST', `${base()}/prune`, {mode}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       item = r.item;
       outputData = await api('GET', `${base()}/output`);
       say(`Verified safe prune (${mode}): removed ${r.deleted_files} file(s), freed ${fmtBytes(r.freed_bytes)}.`);
-    } catch (err) { say(err.message, true); }
-    busy = false; render();
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); } }
   };
   if ($('#pruneRawBtn')) $('#pruneRawBtn').onclick = () => runPrune('raw_only');
   if ($('#pruneFullBtn')) $('#pruneFullBtn').onclick = () => runPrune('full_local');
@@ -3471,14 +3517,18 @@ async function executeDelete(leafNum, asSpread, onDone) {
   const pair = asSpread ? (spreadMap().get(leafNum)?.pair || [leafNum]) : [leafNum];
   const label = pair.length === 2 ? `spread (leaves ${pair[0]} and ${pair[1]})` : `leaf ${pair[0]}`;
   closeModal();
-  busy = true; say(`Deleting ${label}…`); render();
+  const ep = navEpoch;
+  beginBusy(`Deleting ${label}…`, false); render();
   try {
     const res = await api('DELETE', `${base()}/leaves/${leafNum}?spread=${asSpread ? 'true' : 'false'}`);
+    if (ep !== navEpoch) return;
     applyDeletedState(res, res.deleted || pair, onDone);
     say(`Deleted ${label}. Remaining leaves renumbered.`);
-  } catch (err) { queuedCapture = null; say(err.message, true); }
-  captureInFlight = false;
-  busy = false; render(); watchJp2();
+  } catch (err) { queuedCapture = null; if (ep === navEpoch) say(err.message, true); }
+  finally {
+    captureInFlight = false;
+    if (ep === navEpoch) { endBusy(); render(); watchJp2(); }
+  }
 }
 
 function openDeleteModal(leafNum, presetSpread = false, onDone = null) {
@@ -3548,72 +3598,127 @@ function openBatchDeleteModal(nums) {
   const go = $('#m-del-batch', el);
   go.onclick = async () => {
     closeModal();
-    busy = true; say(`Deleting ${targets.length} selected leaf${targets.length === 1 ? '' : 'ves'}…`); render();
+    const ep = navEpoch;
+    beginBusy(`Deleting ${targets.length} selected leaf${targets.length === 1 ? '' : 'ves'}…`, false); render();
     try {
       const res = await api('POST', `${base()}/leaves/delete`, {leaves: targets});
+      if (ep !== navEpoch) return;
       applyDeletedState(res, res.deleted || targets);
       say(`Deleted ${targets.length} page${targets.length === 1 ? '' : 's'}. Remaining leaves renumbered.`);
-    } catch (err) { say(err.message, true); }
-    busy = false; render(); watchJp2();
+    } catch (err) { if (ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); watchJp2(); } }
   };
   go.focus();
 }
 
+function chunkLeafBatches(nums, targetSize = 12) {
+  if (nums.length <= targetSize) return [nums];
+  const smap = spreadMap();
+  const numSet = new Set(nums);
+  const visited = new Set();
+  const groups = [];
+  for (const n of nums) {
+    if (visited.has(n)) continue;
+    const pair = (smap.get(n)?.pair || [n]).filter(x => numSet.has(x) && !visited.has(x));
+    const unit = pair.length ? pair : [n];
+    unit.forEach(x => visited.add(x));
+    groups.push(unit);
+  }
+  const chunks = [];
+  let cur = [];
+  for (const g of groups) {
+    if (cur.length && cur.length + g.length > targetSize) { chunks.push(cur); cur = []; }
+    cur.push(...g);
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+}
+
 async function runBatchProcess(action, leavesList, extra = {}) {
   if (busy) return;
-  const nums = [...new Set((leavesList || []).map(Number).filter(n => !Number.isNaN(n) && leafBy(n)))];
+  const nums = [...new Set((leavesList || []).map(Number).filter(n => !Number.isNaN(n) && leafBy(n)))].sort((a, b) => a - b);
   if (!nums.length) return;
-  busy = true;
-  say(action === 'reset' ? `Restoring ${nums.length} leaf(ves) to raw…`
-    : action === 'auto_deskew' ? `Re-running auto-deskew on ${nums.length} leaf(ves)…`
-    : action === 'auto_crop' ? `Re-running auto-crop on ${nums.length} leaf(ves)…`
-    : action === 'auto_all' ? `Re-running deskew + auto-crop on ${nums.length} leaf(ves)…`
-    : `Re-processing ${nums.length} leaf(ves)…`);
+  const verb = action === 'reset' ? 'Restoring raw captures'
+    : action === 'auto_deskew' ? 'Auto-deskewing'
+    : action === 'auto_crop' ? 'Auto-cropping'
+    : action === 'auto_all' ? 'Deskew + auto-cropping'
+    : action === 'auto_crop_laser' ? 'Laser cropping'
+    : 'Re-processing';
+  const ep = navEpoch;
+  const chunks = chunkLeafBatches(nums, 12);
+  beginBusy(`${verb} ${nums.length} leaf(ves)…`, true);
   render();
+  let done = 0, lastDetail = '';
   try {
-    const res = await api('POST', `${base()}/leaves/process`, {leaves: nums, action, ...extra});
-    item = res.item;
+    for (let i = 0; i < chunks.length; i++) {
+      if (ep !== navEpoch || busyAbort?.signal.aborted) break;
+      const chunk = chunks[i];
+      if (chunks.length > 1) {
+        busyLabel = `${verb} ${done} / ${nums.length} leaves…`;
+        renderEdgeNotices();
+      }
+      const res = await api('POST', `${base()}/leaves/process`, {leaves: chunk, action, ...extra}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
+      item = res.item;
+      done += chunk.length;
+      lastDetail = res.detail || lastDetail;
+    }
+    if (ep !== navEpoch) return;
     if (action === 'skew' || action === 'reset') skewDraft = 0;
     if (action === 'crop' || action === 'auto_crop' || action === 'auto_all' || action === 'reset') cropDraft = null;
-    say(res.detail || `Updated ${nums.length} leaf(ves).`);
-  } catch (err) { queuedCapture = null; say(err.message, true); }
-  captureInFlight = false;
-  busy = false; render(); watchJp2();
+    if (busyAbort?.signal.aborted) say(`Stopped after ${done} / ${nums.length} leaves.`);
+    else say(chunks.length > 1 ? `${verb} finished (${done} leaves updated).` : (lastDetail || `Updated ${nums.length} leaf(ves).`));
+  } catch (err) {
+    queuedCapture = null;
+    if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true);
+    else if (ep === navEpoch && err.name === 'AbortError') say(`Stopped after ${done} / ${nums.length} leaves.`);
+  } finally {
+    captureInFlight = false;
+    if (ep === navEpoch) { endBusy(); render(); watchJp2(); }
+  }
 }
 
 async function runProcess(action, extra = {}, leafOverride = null, onDone = null) {
   if (busy) return;
   const visibleNums = shown.map(leafBy).filter(Boolean).map(x => x.leaf_number);
+  const ep = navEpoch;
   if (leafOverride === null || leafOverride === undefined) {
     if (sel === null && visibleNums.length > 1) {
-      busy = true;
-      say(action === 'reset' ? 'Restoring original spread…' : action === 'auto_deskew' ? 'Straightening spread leaves…' : action === 'auto_crop' ? 'Auto-cropping spread leaves…' : 'Adjusting spread leaves…');
+      const lbl = action === 'reset' ? 'Restoring original spread…' : action === 'auto_deskew' ? 'Straightening spread leaves…' : action === 'auto_crop' ? 'Auto-cropping spread leaves…' : 'Adjusting spread leaves…';
+      beginBusy(lbl, true);
       render();
       try {
-        const res = await api('POST', `${base()}/leaves/process`, {leaves: visibleNums, action, ...extra});
+        const res = await api('POST', `${base()}/leaves/process`, {leaves: visibleNums, action, ...extra}, busyAbort?.signal);
+        if (ep !== navEpoch) return;
         item = res.item;
         if (action === 'skew' || action === 'reset') skewDraft = 0;
         if (action === 'crop' || action === 'auto_crop' || action === 'auto_all' || action === 'reset') cropDraft = null;
         say(res.detail || 'Spread updated.');
-      } catch (err) { queuedCapture = null; say(err.message, true); }
-      captureInFlight = false;
-      busy = false; onDone?.(); render(); watchJp2();
+      } catch (err) { queuedCapture = null; if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true); }
+      finally {
+        captureInFlight = false;
+        if (ep === navEpoch) { endBusy(); onDone?.(); render(); watchJp2(); }
+      }
       return;
     }
   }
   const target = leafOverride !== null && leafOverride !== undefined ? leafOverride : (sel !== null ? sel : visibleNums[0]);
   if (target === null || target === undefined) return;
   sel = target;
-  busy = true; say(action === 'reset' ? 'Restoring original…' : action === 'auto_deskew' ? `Straightening leaf ${target}…` : 'Adjusting page…'); render();
+  const lbl = action === 'reset' ? 'Restoring original…' : action === 'auto_deskew' ? `Straightening leaf ${target}…` : 'Adjusting page…';
+  beginBusy(lbl, true); render();
   try {
-    const res = await api('POST', `${base()}/leaves/${target}/process`, {action, ...extra});
+    const res = await api('POST', `${base()}/leaves/${target}/process`, {action, ...extra}, busyAbort?.signal);
+    if (ep !== navEpoch) return;
     item = res.item;
     if (action === 'skew' || action === 'reset') skewDraft = 0;
     if (action === 'crop' || action === 'auto_crop' || action === 'auto_all' || action === 'reset') cropDraft = null;
     say(res.detail || 'Updated.');
-  } catch (err) { queuedCapture = null; say(err.message, true); }
-  captureInFlight = false;
-  busy = false; onDone?.(); render(); watchJp2();
+  } catch (err) { queuedCapture = null; if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true); }
+  finally {
+    captureInFlight = false;
+    if (ep === navEpoch) { endBusy(); onDone?.(); render(); watchJp2(); }
+  }
 }
 
 function shotCropSummary(shotLeaves) {
@@ -3780,9 +3885,11 @@ function openInsertModal() {
 }
 async function runUndo() {
   if (busy || !item || !item.undo_label) return;
-  busy = true; say(`Undoing ${item.undo_label}…`); render();
+  const ep = navEpoch;
+  beginBusy(`Undoing ${item.undo_label}…`, false); render();
   try {
     const res = await api('POST', `${base()}/undo`);
+    if (ep !== navEpoch) return;
     item = res.item;
     selectedLeaves.clear();
     skewDraft = 0; cropDraft = null;
@@ -3795,9 +3902,11 @@ async function runUndo() {
       if (sel !== null && !leafBy(sel)) sel = shown[0] ?? item.leaves[item.leaves.length - 1].leaf_number;
     }
     say(`Undid: ${res.undone}.`);
-  } catch (err) { queuedCapture = null; say(err.message, true); }
-  captureInFlight = false;
-  busy = false; render(); watchJp2();
+  } catch (err) { queuedCapture = null; if (ep === navEpoch) say(err.message, true); }
+  finally {
+    captureInFlight = false;
+    if (ep === navEpoch) { endBusy(); render(); watchJp2(); }
+  }
 }
 function openSpreadCaptureConfirm(kind, leaves, curTail, lastNum) {
   closeModal();
@@ -3845,18 +3954,22 @@ function openSpreadCaptureConfirm(kind, leaves, curTail, lastNum) {
 }
 async function runMetadataExtract({isbn = '', openModal = true} = {}) {
   if (busy || !item) return;
-  busy = true; say(isbn ? `Looking up ISBN ${isbn} & scanning Title/Technical pages…` : 'Running OCR & ISBN lookup on Title / Technical pages…'); render();
+  const ep = navEpoch;
+  beginBusy(isbn ? `Looking up ISBN ${isbn} & scanning Title/Technical pages…` : 'Running OCR & ISBN lookup on Title / Technical pages…', true); render();
+  let ok = false;
   try {
-    const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true, isbn});
+    const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true, isbn}, busyAbort?.signal);
+    if (ep !== navEpoch) return;
     item = res.item;
-    busy = false;
-    render();
+    ok = true;
+  } catch (err) {
+    if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true);
+  } finally {
+    if (ep === navEpoch) { endBusy(); render(); }
+  }
+  if (ok && ep === navEpoch) {
     if (openModal) openMetadataConfirmModal();
     else notifyPendingMetadata();
-  } catch (err) {
-    busy = false;
-    say(err.message, true);
-    render();
   }
 }
 function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null, onSkipPackage = null} = {}) {
@@ -4130,14 +4243,16 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
 }
 async function handlePackageTrigger(inBackground = false) {
   if (!item || busy) return;
+  const ep = navEpoch;
   const doPkg = async () => {
     if (!inBackground) return run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)');
     const dLabel = DEST_LABEL[bookDest()];
-    busy = true; say(`Queueing background Package & ${dLabel} hand-off…`); render();
+    beginBusy(`Queueing background Package & ${dLabel} hand-off…`, true); render();
     try {
-      const r = await api('POST', `${base()}/package-async`, {send_to_repub: true, destination: bookDest()});
+      const r = await api('POST', `${base()}/package-async`, {send_to_repub: true, destination: bookDest()}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
       item = r.item;
-      busy = false;
+      endBusy();
       render();
       watchJp2();
       pollPkgJobs(true);
@@ -4146,7 +4261,9 @@ async function handlePackageTrigger(inBackground = false) {
         onClick: () => { location.hash = '#/'; },
       });
     } catch (err) {
-      busy = false; render(); say(err.message, true);
+      if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true);
+    } finally {
+      if (ep === navEpoch && busy) { endBusy(); render(); }
     }
   };
   const ms = item.metadata_suggestion || {};
@@ -4159,25 +4276,28 @@ async function handlePackageTrigger(inBackground = false) {
   if ((ms.status === 'pending' || needRights) && !item.metadata_needs_extract) {
     return openMetadataConfirmModal({beforePackage: true, onAfterConfirm: doPkg, onSkipPackage: doPkg});
   }
-  busy = true; say('Reviewing Technical page, metadata & ISBN before packaging…'); render();
+  beginBusy('Reviewing Technical page, metadata & ISBN before packaging…', true); render();
+  let aborted = false;
   try {
-    const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true});
+    const res = await api('POST', `${base()}/extract-metadata`, {lookup_isbn: true}, busyAbort?.signal);
+    if (ep !== navEpoch) return;
     item = res.item;
-    busy = false;
-    render();
-    const pend = item.metadata_suggestion && item.metadata_suggestion.status === 'pending'
-      && Object.values(item.metadata_suggestion.proposals || {}).some(p => p.different);
-    if (pend || !(item.effective_rights && item.effective_rights.decided)) {
-      return openMetadataConfirmModal({beforePackage: true, onAfterConfirm: doPkg, onSkipPackage: doPkg});
-    }
-    doPkg();
   } catch (err) {
-    busy = false; render();
-    doPkg();
+    if (err.name === 'AbortError') aborted = true;
+  } finally {
+    if (ep === navEpoch) { endBusy(); render(); }
   }
+  if (ep !== navEpoch || aborted) return;
+  const pend = item.metadata_suggestion && item.metadata_suggestion.status === 'pending'
+    && Object.values(item.metadata_suggestion.proposals || {}).some(p => p.different);
+  if (pend || !(item.effective_rights && item.effective_rights.decided)) {
+    return openMetadataConfirmModal({beforePackage: true, onAfterConfirm: doPkg, onSkipPackage: doPkg});
+  }
+  doPkg();
 }
 async function run(kind, path, working, body = undefined) {
   if (busy) return;
+  const ep = navEpoch;
   const forwardShot = (kind === 'shoot' || kind === 'insert') && !(body && body.after_leaf !== undefined && body.after_leaf !== null);
   captureInFlight = forwardShot;
   captureStartedAt = forwardShot ? Date.now() : 0;
@@ -4185,10 +4305,12 @@ async function run(kind, path, working, body = undefined) {
     ? working
     : (['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread'].includes(kind) && cfg && cfg.auto_crop_on_capture
       ? `${working} & auto-cropping` : working);
-  busy = true; say(pipeWork + '…'); render();
+  const canAbort = !['shoot', 'insert', 'customInsert', 'retake', 'retakeSpread', 'finish', 'reopen'].includes(kind);
+  beginBusy(pipeWork + '…', canAbort); render();
   let stepOk = false, returnedList = null;
   try {
-    const res = await api('POST', `${base()}/${path}`, body);
+    const res = await api('POST', `${base()}/${path}`, body, busyAbort?.signal);
+    if (ep !== navEpoch) return;
     if (kind === 'shoot' || kind === 'customInsert') {
       const list = Array.isArray(res) ? res : [res];
       returnedList = list;
@@ -4238,9 +4360,12 @@ async function run(kind, path, working, body = undefined) {
     else if (kind === 'repubStatus') say(res.repub_state ? `Repub status: ${res.repub_state}` : 'Repub status checked.');
     else if (kind === 'submitCorrections') say(res.detail || 'Corrections submitted to Repub.');
     stepOk = true;
-  } catch (err) { queuedCapture = null; say(err.message, true); }
-  captureInFlight = false;
-  busy = false;
+  } catch (err) { queuedCapture = null; if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true); }
+  finally {
+    captureInFlight = false;
+    if (ep === navEpoch) endBusy();
+  }
+  if (ep !== navEpoch) return;
   if (kind === 'finish' && stepOk) { activeStep = 2; if (tab !== 'pages') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; return; } }
   if (kind === 'reopen') { activeStep = 1; if (tab !== 'capture') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/capture`; return; } }
   if (kind === 'package' && stepOk) { activeStep = 3; if (tab !== 'output') { location.hash = `#/book/${encodeURIComponent(item.identifier)}/output`; return; } }
