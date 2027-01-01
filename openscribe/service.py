@@ -243,11 +243,17 @@ class Station:
         m = self.portal.state.get("maintenance")
         if not isinstance(m, dict):
             return {"enabled": False, "reason": "", "started_at": None, "started_by": ""}
+        enabled = bool(m.get("enabled"))
+        if enabled and m.get("auto_for_update"):
+            started = float(m.get("started_at") or 0.0)
+            ttl = float(m.get("ttl_s") or 30.0)
+            if started and (time.time() - started) > ttl:
+                enabled = False
         return {
-            "enabled": bool(m.get("enabled")),
-            "reason": str(m.get("reason") or ""),
-            "started_at": m.get("started_at"),
-            "started_by": str(m.get("started_by") or ""),
+            "enabled": enabled,
+            "reason": str(m.get("reason") or "") if enabled else "",
+            "started_at": m.get("started_at") if enabled else None,
+            "started_by": str(m.get("started_by") or "") if enabled else "",
         }
 
     def is_maintenance_paused(self) -> bool:

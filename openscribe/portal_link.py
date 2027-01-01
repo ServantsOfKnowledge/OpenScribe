@@ -318,6 +318,8 @@ class PortalLink:
                 "reason": str(raw_maint.get("reason") or ""),
                 "started_at": raw_maint.get("started_at"),
                 "started_by": str(raw_maint.get("started_by") or ""),
+                "auto_for_update": bool(raw_maint.get("auto_for_update", False)),
+                "ttl_s": float(raw_maint.get("ttl_s") or 0.0),
             }
             self.state.update(last_sync=time.time(), last_error=None, revoked=False,
                               station_name=answer["station"]["name"], center=answer["station"].get("center"),
