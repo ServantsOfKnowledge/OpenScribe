@@ -1269,6 +1269,19 @@ async function showBooks() {
     const key = booksSort.startsWith('created_') ? 'created_at' : 'updated_at';
     return list.slice().sort((a, b) => (((a[key] || 0) - (b[key] || 0)) * dir) || String(a.identifier).localeCompare(String(b.identifier)));
   };
+  let stageFilter = '';
+  const stateOrder = ['identifier_assigned', 'scribing', 'ready_for_packaging', 'packaging', 'packaging_completed', 'upload_queued', 'uploaded'];
+  const stageCounts = {};
+  let totalPages = 0, syncedServerCnt = 0, pendingPushCnt = 0, qaFlaggedBooks = 0, mantapaSyncedCnt = 0;
+  items.forEach(it => {
+    stageCounts[it.state] = (stageCounts[it.state] || 0) + 1;
+    totalPages += bookPageCount(it);
+    const a = it.archive || {};
+    if (a.sync_state === 'verified' || a.local_pruned_at) syncedServerCnt += 1;
+    else if (['packaging_completed', 'upload_queued', 'uploaded'].includes(it.state) && cfg?.portal?.enrolled) pendingPushCnt += 1;
+    if ((it.qa_flagged_count || 0) > 0) qaFlaggedBooks += 1;
+    if (it.sok_sync && it.sok_sync.enabled && (it.sok_sync.book_id || it.sok_sync.manual_id)) mantapaSyncedCnt += 1;
+  });
   const parseDateBound = (ymd, endOfDay) => {
     if (!ymd) return null;
     const [y, m, d] = ymd.split('-').map(Number);
@@ -1326,6 +1339,7 @@ async function showBooks() {
     const fromTs = parseDateBound(booksDateFrom, false);
     const toTs = parseDateBound(booksDateTo, true);
     const filtered = sortItems(items).filter(i => {
+      if (stageFilter && i.state !== stageFilter) return false;
       const archFilter = $('#booksArchFilter')?.value || '';
       if (archFilter === 'on_server' && !((i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
       if (archFilter === 'needs_push' && (!['packaging_completed', 'upload_queued', 'uploaded'].includes(i.state) || (i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
@@ -1396,6 +1410,14 @@ async function showBooks() {
           <button type="button" class="primary ico" id="newBookBtn" title="Start a new book (N)">${ico('plus')}<span>New book<kbd>N</kbd></span></button>
         </div>
       </div>
+      ${items.length ? `<div class="small" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft)">
+        <button type="button" class="chip" data-bkstage="" style="cursor:pointer" title="Show all books"><b>${items.length}</b> scanned (${totalPages.toLocaleString()} pages)</button>
+        ${stateOrder.filter(st => stageCounts[st] > 0).map(st => `<button type="button" class="chip ${esc(st)}" data-bkstage="${esc(st)}" style="cursor:pointer">${stageCounts[st]} ${esc(stateLabelFor({state: st}))}</button>`).join('')}
+        ${cfg?.portal?.enrolled ? `<button type="button" class="qa-pill ok" id="stStatServerBtn" style="cursor:pointer" title="Filter books verified on Portal server">${syncedServerCnt} on server ✓</button>` : ''}
+        ${cfg?.portal?.enrolled && pendingPushCnt ? `<button type="button" class="qa-pill" id="stStatPendingBtn" style="cursor:pointer" title="Filter books waiting to sync to Portal">${pendingPushCnt} pending sync</button>` : ''}
+        ${qaFlaggedBooks ? `<span class="qa-pill warn" title="Books with QA flags needing attention">${qaFlaggedBooks} QA flagged</span>` : ''}
+        ${mantapaSyncedCnt ? `<span class="qa-pill ok" title="Books synced with SOK Mantapa">${mantapaSyncedCnt} Mantapa ✓</span>` : ''}
+      </div>` : ''}
       <div class="books-scroll">
         <table class="list books-tbl"><thead><tr><th>Identifier</th><th>Title</th><th>State</th><th class="num">Pages</th><th class="num" title="Active capture time excluding idle breaks &gt;10m">Scan time</th><th>Collection set</th><th class="sort-col" id="hdrCreated" title="Click to sort by Date created">Date created</th><th class="sort-col" id="hdrUpdated" title="Click to sort by Last modified">Last modified</th><th style="width:44px"></th></tr></thead><tbody id="booksTbody">
         </tbody></table>
@@ -1403,6 +1425,24 @@ async function showBooks() {
       </div>
     </div>`;
   renderBookRows();
+  $$('[data-bkstage]').forEach(btn => btn.onclick = () => {
+    stageFilter = btn.dataset.bkstage || '';
+    if (!stageFilter && $('#booksArchFilter')) $('#booksArchFilter').value = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = (b.dataset.bkstage === stageFilter && stageFilter) ? '2px solid var(--ink)' : ''; });
+    renderBookRows();
+  });
+  if ($('#stStatServerBtn')) $('#stStatServerBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
+    renderBookRows();
+  };
+  if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'needs_push' ? '' : 'needs_push';
+    renderBookRows();
+  };
   if ($('#startupCalibBtn')) $('#startupCalibBtn').onclick = () => openScaleCalib(null, {stationMode: activeMode});
   if ($('#skipStartupCalibBtn')) $('#skipStartupCalibBtn').onclick = () => { sessionStorage.skipStartupCalib = '1'; $('#startupCalibBanner')?.remove(); };
   if ($('#booksArchFilter')) $('#booksArchFilter').onchange = renderBookRows;
@@ -1425,16 +1465,70 @@ async function showBooks() {
     if ($('#booksDateFrom')) $('#booksDateFrom').value = '';
     if ($('#booksDateTo')) $('#booksDateTo').value = '';
     renderBookRows();
+  $$('[data-bkstage]').forEach(btn => btn.onclick = () => {
+    stageFilter = btn.dataset.bkstage || '';
+    if (!stageFilter && $('#booksArchFilter')) $('#booksArchFilter').value = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = (b.dataset.bkstage === stageFilter && stageFilter) ? '2px solid var(--ink)' : ''; });
+    renderBookRows();
+  });
+  if ($('#stStatServerBtn')) $('#stStatServerBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
+    renderBookRows();
+  };
+  if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'needs_push' ? '' : 'needs_push';
+    renderBookRows();
+  };
   };
   if ($('#hdrCreated')) $('#hdrCreated').onclick = () => {
     booksSort = booksSort === 'created_desc' ? 'created_asc' : 'created_desc';
     if ($('#booksSort')) $('#booksSort').value = booksSort;
     renderBookRows();
+  $$('[data-bkstage]').forEach(btn => btn.onclick = () => {
+    stageFilter = btn.dataset.bkstage || '';
+    if (!stageFilter && $('#booksArchFilter')) $('#booksArchFilter').value = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = (b.dataset.bkstage === stageFilter && stageFilter) ? '2px solid var(--ink)' : ''; });
+    renderBookRows();
+  });
+  if ($('#stStatServerBtn')) $('#stStatServerBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
+    renderBookRows();
+  };
+  if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'needs_push' ? '' : 'needs_push';
+    renderBookRows();
+  };
   };
   if ($('#hdrUpdated')) $('#hdrUpdated').onclick = () => {
     booksSort = booksSort === 'updated_desc' ? 'updated_asc' : 'updated_desc';
     if ($('#booksSort')) $('#booksSort').value = booksSort;
     renderBookRows();
+  $$('[data-bkstage]').forEach(btn => btn.onclick = () => {
+    stageFilter = btn.dataset.bkstage || '';
+    if (!stageFilter && $('#booksArchFilter')) $('#booksArchFilter').value = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = (b.dataset.bkstage === stageFilter && stageFilter) ? '2px solid var(--ink)' : ''; });
+    renderBookRows();
+  });
+  if ($('#stStatServerBtn')) $('#stStatServerBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'on_server' ? '' : 'on_server';
+    renderBookRows();
+  };
+  if ($('#stStatPendingBtn')) $('#stStatPendingBtn').onclick = () => {
+    stageFilter = '';
+    $$('[data-bkstage]').forEach(b => { b.style.outline = ''; });
+    if ($('#booksArchFilter')) $('#booksArchFilter').value = $('#booksArchFilter').value === 'needs_push' ? '' : 'needs_push';
+    renderBookRows();
+  };
   };
   const filter = $('#filter');
   if (filter) filter.oninput = renderBookRows;
