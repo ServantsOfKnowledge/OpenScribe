@@ -339,7 +339,10 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
 
     @app.get("/")
     def index():
-        return FileResponse(STATIC / "index.html")
+        return FileResponse(
+            STATIC / "index.html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+        )
 
     @app.get("/manifest.webmanifest")
     def manifest():
@@ -348,7 +351,7 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.get("/sw.js")
     def service_worker():
         return FileResponse(STATIC / "sw.js", media_type="application/javascript",
-                            headers={"Service-Worker-Allowed": "/"})
+                            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-store"})
 
     @app.get("/camera")
     def camera_page():

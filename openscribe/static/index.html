@@ -357,29 +357,39 @@ table.pages td select{padding:4px 7px;font-size:13px}
   .viewers{flex:1 0 auto;min-height:380px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
   .viewers.one{grid-template-columns:minmax(0,720px);justify-content:center}
   .viewers figure{min-height:0;display:flex;flex-direction:column}
-  .frame{flex:1 1 auto;min-height:380px;width:100%;aspect-ratio:auto}
-  body.scribe-fs .viewers{min-height:320px;gap:10px}
+  .frame{flex:1 1 auto;min-height:300px;width:100%;aspect-ratio:auto}
+  body.scribe-fs .viewers{flex:1 1 0;min-height:220px;gap:10px}
   body.scribe-fs .viewers.one{grid-template-columns:minmax(0,960px)}
-  body.scribe-fs .frame{min-height:300px}
+  body.scribe-fs .frame{flex:1 1 0;min-height:220px}
   body.scribe-fs .pages-wrap{grid-template-columns:minmax(340px,0.85fr) minmax(0,1.5fr);gap:14px}
   body.scribe-fs .pv{padding:8px 10px}
   body.scribe-fs .pv .frame{flex:1 1 300px;min-height:280px}
 }
 body.scribe-fs header.bar{display:none}
 body.scribe-fs .fs-brand{display:inline-flex}
-@media (max-width:1180px){body.scribe-fs .fs-brand .rel-pill{display:none}}
+body.scribe-fs .fs-brand .rel-pill{display:none}
 @media (max-width:960px){body.scribe-fs .fs-brand-name{display:none}}
-body.scribe-fs main#view{max-width:none;width:100%;padding:6px 12px}
-body.scribe-fs .book-head{margin-bottom:4px}
-body.scribe-fs .book-top{padding-bottom:2px;gap:8px}
-body.scribe-fs .book-top h1{font-size:1.1rem}
-body.scribe-fs .book-head .tabs a{padding:5px 10px;font-size:13px}
+body.scribe-fs main#view{max-width:none;width:100%;padding:4px 10px}
+body.scribe-fs .steps{display:none}
+body.scribe-fs .book-meta-chips{display:none}
+body.scribe-fs .book-head{margin-bottom:3px;gap:4px 8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+body.scribe-fs .book-top{padding-bottom:0;gap:6px;flex-wrap:nowrap;min-width:0}
+body.scribe-fs .book-top h1{font-size:0.98rem;max-width:24ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.scribe-fs .book-top .ident{max-width:17ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+body.scribe-fs .book-head .tabs a{padding:4px 9px;font-size:12.5px}
 body.scribe-fs .legend,body.scribe-fs .tools-hint{display:none}
-body.scribe-fs .steps{margin-bottom:4px}
-body.scribe-fs .step{padding:4px 10px;font-size:12px}
-body.scribe-fs .stage{padding:4px 8px}
-body.scribe-fs .cap-wrap{gap:4px}
-body.scribe-fs .tools{gap:6px 8px;font-size:12.5px}
+body.scribe-fs .cap-wrap{gap:3px}
+body.scribe-fs .tools{gap:4px 6px;font-size:12px}
+body.scribe-fs .tools button.sm,body.scribe-fs .tools .seg button,body.scribe-fs .hud-row button.sm{padding:2px 7px;font-size:11.5px}
+body.scribe-fs .hud-row{gap:4px 5px}
+body.scribe-fs .hud-pill{padding:2px 7px;font-size:11.5px}
+body.scribe-fs .controls{margin:2px 0;gap:6px}
+body.scribe-fs .cond-row{padding:3px 8px;gap:4px;font-size:11.5px}
+body.scribe-fs .cond-row button.sm{padding:2px 6px;font-size:11.5px}
+body.scribe-fs .strip{padding:3px 104px 3px 6px}
+body.scribe-fs .tile{width:36px;height:42px}
+body.scribe-fs figcaption{padding:2px;font-size:11.5px}
+body.scribe-fs .archival-bar{padding:2px 6px;margin-top:2px;font-size:10.5px}
 .details{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
 .output-wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:stretch}
 .out-code{margin:0;padding:12px;background:#1b1d21;color:#edf0f5;border-radius:8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;flex:1;min-height:220px;white-space:pre}
@@ -485,8 +495,9 @@ tr.inactive td{color:#9a9a98}
 .align-overlay .al-h{position:absolute;left:0;right:0;border-top:1px dashed rgba(37,99,235,.48)}
 .align-overlay .al-h.mid{border-top:1.5px solid rgba(37,99,235,.68)}
 .align-overlay .al-v{position:absolute;top:0;bottom:0;border-left:1px dashed rgba(37,99,235,.42)}
-.hud-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.hud-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line2);background:#fff;color:var(--ink)}
+.hud-row{display:flex;align-items:center;gap:5px 6px;flex-wrap:wrap}
+.hud-row .gap{flex:1}
+.hud-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid var(--line2);background:#fff;color:var(--ink)}
 .hud-pill.ok{background:var(--ok-soft);border-color:#bcd6ce;color:var(--ok)}
 .hud-pill.warn{background:var(--warn-soft);border-color:#e3cf74;color:#5c4a00;font-weight:600}
 .hud-pill.bad{background:var(--bad-soft);border-color:#efc4bf;color:var(--bad);font-weight:600}
@@ -1829,14 +1840,19 @@ function render() {
   const fsBadgeCls = fsUpd.restart_required ? 'rel-pill needs-restart' : fsUpd.update_available ? 'rel-pill has-update' : 'rel-pill';
   const fsBadgeTxt = fsUpd.restart_required ? 'Restart required' : fsUpd.update_available ? 'New update' : releaseLabel();
   const fsBadgeHref = (me && me.role === 'admin' && (fsUpd.update_available || fsUpd.restart_required)) ? '#/station/system' : '#/';
+  const fsInfoParts = [
+    item.title,
+    item.scan_seconds != null && item.leaves.length ? `Scan ${fmtScanDur(item.scan_seconds, item.leaves.length)}${item.scan_timing?.pages_per_min ? ` (${item.scan_timing.pages_per_min} p/m)` : ''}` : '',
+    item.book_size ? (item.book_size.format || item.book_size.label) : '',
+  ].filter(Boolean).join(' · ');
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1>${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(stateLabelFor(item))}</span>${item.scan_seconds != null && item.leaves.length ? `<span class="chip num" title="${esc(scanTimeTitle(item))}">Scan ${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}${item.scan_timing?.pages_per_min ? ` · ${esc(item.scan_timing.pages_per_min)} p/m` : ''}</span>` : ''}${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier" style="background:none;border:none;padding:2px 6px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:3px 5px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1 title="${esc(fsInfoParts)}">${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(stateLabelFor(item))}</span><span class="book-meta-chips">${item.scan_seconds != null && item.leaves.length ? `<span class="chip num" title="${esc(scanTimeTitle(item))}">Scan ${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}${item.scan_timing?.pages_per_min ? ` · ${esc(item.scan_timing.pages_per_min)} p/m` : ''}</span>` : ''}${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}</span>${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier (${esc(item.identifier)})" style="background:none;border:none;padding:2px 4px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted" title="${esc(item.identifier)}">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:2px 4px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
         <a class="calib-pill" id="fsPkgJobsBtn" ${fsOn && pkgBadgeData().running.length ? '' : 'hidden'} style="text-decoration:none"></a>
-        ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS fullscreen' : 'OS fullscreen'}</span></button>` : ''}` : ''}
+        ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS' : 'OS'}</span></button>` : ''}` : ''}
       </div>
     </div>
     ${steps()}
@@ -2005,8 +2021,9 @@ function conditionPillsHtml(targetLeaf, {showLogBtn = false} = {}) {
     ${showLogBtn ? `<button type="button" class="sm ico" id="toggleScanLogBtn" aria-pressed="${scanLogOpen}">${ico('note')}<span>Scan Log${noteCount ? ` (${noteCount})` : ''}</span></button>` : ''}
   </div>`;
 }
-function captureStatusBarHtml() {
-  if (!item || !item.leaves.length) return '';
+function captureStatusBarHtml(displayLeaves = [], anyCropped = false) {
+  if (!item) return '';
+  const hasLeaves = item.leaves.length > 0;
   const al = item.alignment || {status: 'idle', max_abs_skew: 0, streak: 0, tilted_leaves: [], hint: 'Waiting for first spread'};
   const pc = item.pagination_check || {status: 'unobserved', observed_count: 0, gaps: [], last_observed: null};
   const alCls = al.status === 'tilted' ? 'warn' : al.status === 'straight' ? 'ok' : 'idle';
@@ -2024,7 +2041,7 @@ function captureStatusBarHtml() {
     pcCls = 'ok';
     pcLabel = `${tail} (${pc.observed_count})`;
   }
-  const flagged = item.leaves.filter(x => leafIssues(x).length > 0);
+  const flagged = hasLeaves ? item.leaves.filter(x => leafIssues(x).length > 0) : [];
   const ms = item.metadata_suggestion || {};
   const er = item.effective_rights || {};
   const pendCount = ms.status === 'pending' ? Object.values(ms.proposals || {}).filter(p => p.different).length : 0;
@@ -2032,15 +2049,41 @@ function captureStatusBarHtml() {
   const needRights = !er.decided && (hasTech || pendCount > 0 || (ms.proposals && Object.keys(ms.proposals).length > 0));
   const mode = bookMode();
   const g0 = gaps[0];
+
+  const lw = item.laser_workflow || {}, lc = item.laser_crops || {};
+  const laserLockedInline = canEditLeaves() && lw.stage === 'locked' && !adjustLaserOpen;
+  const hasDocLeaves = item.leaves.some(x => x.page_type !== 'Color Card');
+
+  const autoCropOn = !!cfg.auto_crop_on_capture;
+  const autoDeskewOn = !!cfg.auto_deskew_on_capture;
+  const cropDetails = displayLeaves.map(x => {
+    const ci = leafCropInfo(x);
+    if (ci.cropped) {
+      const dims = (ci.rw && ci.rh) ? `${ci.rw}×${ci.rh} (${ci.rawMp}MP) → ${ci.pw}×${ci.ph} (${ci.procMp}MP)` : `${ci.pw}×${ci.ph}`;
+      const fsize = (x.raw_bytes && x.cap_bytes) ? ` · ${fmtBytes(x.raw_bytes)}→${fmtBytes(x.cap_bytes)}` : '';
+      return `${SIDE[x.side]} L${x.leaf_number}: 1:1 crop ${dims}${ci.trimPct > 0 ? ` (−${ci.trimPct}%)` : ''} · 0% DPI loss · ${ci.pagePpi} PPI${fsize}`;
+    }
+    return `${SIDE[x.side]} L${x.leaf_number}: ${x.page_type === 'Color Card' ? 'Color Card (kept full)' : `${x.width}×${x.height} · ${ci.pagePpi} PPI`}`;
+  }).join(' | ');
+  const cropShort = displayLeaves.filter(x => leafCropInfo(x).cropped).map(x => {
+    const ci = leafCropInfo(x);
+    return `${SIDE[x.side][0]}−${ci.trimPct || 0}%`;
+  }).join('·');
+  const cropTitle = (autoCropOn || autoDeskewOn ? '0% DPI loss 1:1 crop & straighten (raw untouched master saved). ' : '') + (cropDetails || 'Ready to trim unwanted borders 1:1.');
+
+  if (!hasLeaves && !laserLockedInline && !autoCropOn && !autoDeskewOn) return '';
   return `<div class="hud-row">
-    <span id="alignHud" class="hud-pill ${alCls}" title="${esc(al.hint || '')}">${esc(alLabel)}</span>
-    ${al.status === 'tilted' && canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Straighten L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
-    <span id="pageSeqHud" class="hud-pill ${pcCls}" title="${gaps.length ? esc(gaps[0].message) : 'Observed printed page sequence'}">${esc(pcLabel)}</span>
+    ${hasLeaves ? `<span id="alignHud" class="hud-pill ${alCls}" title="${esc(al.hint || '')}">${esc(alLabel)}</span>` : ''}
+    ${hasLeaves && al.status === 'tilted' && canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Straighten L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
+    ${hasLeaves ? `<span id="pageSeqHud" class="hud-pill ${pcCls}" title="${gaps.length ? esc(gaps[0].message) : 'Observed printed page sequence'}">${esc(pcLabel)}</span>` : ''}
     ${g0 && isOpen() && g0.after_leaf !== undefined ? `<button type="button" class="sm primary" data-insert-gap="${g0.after_leaf}" ${busy ? 'disabled' : ''}>${mode === 'folio' ? `Insert after L${g0.after_leaf}` : `Insert spread after L${g0.after_leaf}`}</button>` : ''}
     ${g0 ? `<button type="button" class="sm" data-set-pnum="${g0.before_leaf}" ${busy ? 'disabled' : ''}>Fix L${g0.before_leaf} #</button>` : ''}
-    <button type="button" class="sm" id="checkPageBtn" ${busy ? 'disabled' : ''} title="Scan margins to verify page sequence">Check #s</button>
-    ${flagged.length ? `<button type="button" class="hud-pill warn" data-jump-leaf="${flagged[0].leaf_number}" title="${esc(flagged.slice(0, 4).map(x => leafPlaceLabel(x)).join(', '))} — click to jump to first flagged leaf" style="cursor:pointer">⚠ ${flagged.length} QA check${flagged.length === 1 ? '' : 's'}</button>` : ''}
+    ${hasLeaves ? `<button type="button" class="sm" id="checkPageBtn" ${busy ? 'disabled' : ''} title="Scan margins to verify page sequence">Check #s</button>` : ''}
+    ${flagged.length ? `<button type="button" class="hud-pill warn" data-jump-leaf="${flagged[0].leaf_number}" title="${esc(flagged.slice(0, 4).map(x => leafPlaceLabel(x)).join(', '))} — click to jump to first flagged leaf" style="cursor:pointer">⚠ ${flagged.length} QA</button>` : ''}
     ${item.metadata_extracting ? '<span class="hud-pill idle">OCR metadata…</span>' : ((pendCount > 0 || needRights) && reviewing() ? `<button type="button" class="sm primary" id="reviewMetaBtn">${needRights ? 'Review Technical &amp; Rights' : `Review metadata (${pendCount})`}</button>` : '')}
+    <span class="gap"></span>
+    ${laserLockedInline ? `<span class="hud-pill ok" title="${esc(lw.message || 'Laser crop outline locked — spreads auto-crop & straighten cleanly.')}">${lc.auto_preset ? 'Laser preset ✓' : 'Laser ✓'}</span>${hasDocLeaves ? `<button type="button" class="sm" id="autoEdgeLaserBtn" ${busy ? 'disabled' : ''} title="Re-detect physical page borders from current book &amp; apply consistently across inside spreads">Auto-detect edges</button>` : ''}<button type="button" class="sm" id="adjustLaserBtn" ${busy ? 'disabled' : ''} title="Adjust locked laser outline">Adjust laser</button>` : ''}
+    ${(autoCropOn || autoDeskewOn || anyCropped) ? `<span class="hud-pill ${autoCropOn || autoDeskewOn ? 'ok' : ''}" title="${esc(cropTitle)}">${autoCropOn ? `Crop ON${cropShort ? ` (${cropShort})` : ''}` : 'Straighten ON'}</span>${anyCropped ? `<button type="button" class="sm" data-toggle-raw title="Switch between Cropped and untouched Raw">${viewRaw ? 'View Cropped' : 'Compare Raw'}</button>${canEditLeaves() && ((sel !== null && leafBy(sel)?.has_original) || (sel === null && displayLeaves.some(x => x.has_original))) ? `<button type="button" class="sm" id="restoreRawBarBtn" ${busy ? 'disabled' : ''} title="${sel !== null ? `Discard crop and restore raw Leaf ${sel}` : 'Discard crop and restore untouched raw capture for both spread leaves'}">${sel !== null ? `Restore L${sel}` : (displayLeaves.filter(x => x.has_original).length > 1 ? 'Restore Raw' : 'Restore')}</button>` : ''}` : ''}` : ''}
   </div>`;
 }
 function tile(l) {
@@ -2082,13 +2125,7 @@ function laserWorkflowBannerHtml() {
     </div>`;
   }
   if (stage === 'locked') {
-    return `<div class="calib-banner" style="padding:6px 12px">
-      <div><span class="qa-pill ok">${lc.auto_preset ? 'Auto-preset locked' : 'Laser outline locked'}</span> <span class="small">${lc.auto_preset && lc.preset_from ? `Using preset from ${esc(lc.preset_from)} — click Adjust laser to refit this book, or shoot directly (small book shifts track automatically).` : esc(lw.message || 'Spreads auto-crop &amp; deskew uniformly across all pages.')}</span></div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        ${hasDocLeaves ? `<button type="button" class="sm" id="autoEdgeLaserBtn" ${busy ? 'disabled' : ''} title="Re-detect physical page borders from current book &amp; apply consistently across inside spreads">Auto-detect edges</button>` : ''}
-        <button type="button" class="sm" id="adjustLaserBtn" ${busy ? 'disabled' : ''}>Adjust laser</button>
-      </div>
-    </div>`;
+    return '';
   }
   return '';
 }
@@ -2135,27 +2172,13 @@ function captureTab() {
     : item.state === 'under_correction' ? `<span class="small">Corrections mode: select a flagged leaf to retake, then submit to Repub.</span>`
     : `<span class="small">Book is packaged. Reopen capture to make changes.</span>`;
   const camRoles = activeRoles(mode);
-  const camSummary = cfg.cameras.filter(c => camRoles.includes(c.role)).map(c => `${c.role === 'insert' && mode === 'folio' ? 'Folio' : SIDE[c.role]}: ${c.model || c.detail || 'Not ready'}`).join(' · ');
+  const camSummary = cfg.cameras.filter(c => camRoles.includes(c.role)).map(c => `${c.role === 'insert' && mode === 'folio' ? 'Folio' : SIDE[c.role][0]}: ${c.ok ? (c.model || 'Ready') : (c.detail || 'Not ready')}`).join(' · ');
   const par = cfg.camera_parity || {ok: true};
   const laserOn = !!(cfg.laser_guide && cfg.laser_guide.enabled);
   const autoCropOn = !!cfg.auto_crop_on_capture;
   const autoDeskewOn = !!cfg.auto_deskew_on_capture;
-  const parBadge = !par.ok ? ` · <span class="badge-blur" title="${esc((par.mismatches || []).join('; '))}">Camera config differs</span>` : '';
-  const anyCropped = leaves.some(x => leafCropInfo(x).cropped);
-  const actHtml = (autoCropOn || autoDeskewOn || anyCropped) ? `<div class="crop-activity ${autoCropOn || autoDeskewOn ? 'on' : ''}">
-    <span class="qa-pill ${autoCropOn || autoDeskewOn ? 'ok' : 'info'}">${autoCropOn && autoDeskewOn ? 'Auto-crop & Straighten: ON' : autoDeskewOn ? 'Auto-straighten: ON' : `On-the-fly crop: ${autoCropOn ? 'ON' : 'OFF'}`}</span>
-    ${leaves.length ? leaves.map(x => {
-      const ci = leafCropInfo(x);
-      if (ci.cropped) {
-        const dims = (ci.rw && ci.rh) ? `${ci.rw}×${ci.rh} (${ci.rawMp}MP) → ${ci.pw}×${ci.ph} (${ci.procMp}MP)` : `${ci.pw}×${ci.ph}`;
-        const fsize = (x.raw_bytes && x.cap_bytes) ? ` · ${fmtBytes(x.raw_bytes)}→${fmtBytes(x.cap_bytes)}` : '';
-        return `<span class="num"><b>${SIDE[x.side]} L${x.leaf_number}:</b> 1:1 crop <b>${dims}</b>${ci.trimPct > 0 ? ` (−${ci.trimPct}% border)` : ''} · <span class="qa-pill ${ci.dpiOk ? 'ok' : 'warn'}" title="Crop trims margins 1:1 without downsampling page pixels. JPEG quality 95, raw untouched master saved.">0% DPI loss · ${ci.pagePpi} PPI${ci.dpiOk ? ' ✓' : ` < ${ci.targetPpi}`}</span>${fsize}</span>`;
-      }
-      return `<span class="small muted num">${SIDE[x.side]} L${x.leaf_number}: ${x.page_type === 'Color Card' ? 'Color Card (kept full)' : `${x.width}×${x.height}${ci.procMp ? ` (${ci.procMp}MP)` : ''} · ${ci.pagePpi} PPI`}</span>`;
-    }).join(' · ') : `<span class="small">Ready — shoots slice unwanted borders 1:1 (preserving page PPI/DPI and untouched raw masters).</span>`}
-    <span class="gap"></span>
-    ${anyCropped ? `<button type="button" class="sm" data-toggle-raw>${viewRaw ? 'Keep / View Cropped' : 'Compare Raw'}</button>${canEditLeaves() && ((sel !== null && leafBy(sel)?.has_original) || (sel === null && leaves.some(x => x.has_original))) ? `<button type="button" class="sm" id="restoreRawBarBtn" ${busy ? 'disabled' : ''} title="${sel !== null ? `Discard crop and restore raw Leaf ${sel}` : 'Discard crop and restore untouched raw capture for both spread leaves'}">${sel !== null ? `Restore L${sel} Raw` : (leaves.filter(x => x.has_original).length > 1 ? 'Restore Both Raw' : 'Restore Raw')}</button>` : ''}` : ''}
-  </div>` : '';
+  const parBadge = !par.ok ? ` · <span class="badge-blur" title="${esc((par.mismatches || []).join('; '))}">Config differs</span>` : '';
+  const anyCropped = displayLeaves.some(x => leafCropInfo(x).cropped);
   return `<div class="cap-wrap">
     <div class="tools">
       <button class="icon" id="toggleShots" aria-pressed="${showShots}" title="${showShots ? 'Hide latest shots (S)' : 'Show latest shots (S)'}" aria-label="${showShots ? 'Hide latest shots' : 'Show latest shots'}">${ico(showShots ? 'eyeOff' : 'eye')}</button>
@@ -2163,17 +2186,16 @@ function captureTab() {
       <button class="icon" id="archScaleToggle" aria-pressed="${showArchScale}" title="Toggle archival scale &amp; Color Card bar" aria-label="Toggle archival scale" style="${showArchScale ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('ruler')}</button>
       <button class="sm ico" id="autoCropOnShot" aria-pressed="${autoCropOn}" title="Automatically crop unwanted edges on the fly while preserving raw camera JPEGs" style="${autoCropOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('autoCrop')}<span>Auto-crop</span></button>
       <button class="sm ico" id="autoDeskewOnShot" aria-pressed="${autoDeskewOn}" title="Automatically straighten skewed pages on the fly during capture" style="${autoDeskewOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('straighten')}<span>Auto-deskew</span></button>
-      <button class="sm ico" id="alignGridToggle" aria-pressed="${showAlignGrid}" title="Show horizontal alignment baseline rules on capture previews" style="${showAlignGrid ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('grid')}<span>Align grid</span></button>
+      <button class="sm ico" id="alignGridToggle" aria-pressed="${showAlignGrid}" title="Show horizontal alignment baseline rules on capture previews" style="${showAlignGrid ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('grid')}<span>Grid</span></button>
       <button class="sm" id="tiltChimeToggle" aria-pressed="${tiltChime}" title="Soft audio chime when book is tilted after capture" style="${tiltChime ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">Tone</button>
       <button class="sm ico" id="rawViewToggle" aria-pressed="${viewRaw}" title="Switch preview between processed image and untouched raw camera capture" style="${viewRaw ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico('eye')}<span>${viewRaw ? 'Raw' : 'Processed'}</span></button>
       <button class="sm ico" id="bookCalibBtn" title="Quick book orientation &amp; scale calibration (Left / Right / Insert)">${ico('sliders')}<span>Calibrate</span></button>
-      <span style="display:inline-flex;align-items:center;gap:6px">${ico('zoom')}${magSeg()}</span>
+      <span style="display:inline-flex;align-items:center;gap:4px">${ico('zoom')}${magSeg()}</span>
       <span class="muted tools-hint">Click to pin · Scroll to zoom · Z lens · F full · E screen · L laser</span>
-      <span style="margin-left:auto" class="small muted">${esc(camSummary)}${parBadge}${me.role === 'admin' ? ' · <a href="#/station/cameras">Cameras</a>' : ''}</span>
+      <span style="margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px" class="small muted" title="${esc(camSummary)}">${esc(camSummary)}${parBadge}${me.role === 'admin' ? ' · <a href="#/station/cameras">Cameras</a>' : ''}</span>
     </div>
-    ${captureStatusBarHtml()}
+    ${captureStatusBarHtml(displayLeaves, anyCropped)}
     ${laserWorkflowBannerHtml()}
-    ${actHtml}
     ${viewers}
     <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (U or Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span><kbd>U</kbd></button>` : ''}${l ? inspector(l) : (displayLeaves.length ? inspector(displayLeaves[0], {quick: true, spreadLeaves: displayLeaves}) : '')}${isOpen() ? finishBtnHtml() : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
     ${item.leaves.length ? conditionPillsHtml(l || leaves[leaves.length - 1] || item.leaves[item.leaves.length - 1], {showLogBtn: true}) : ''}
