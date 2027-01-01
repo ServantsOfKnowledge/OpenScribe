@@ -108,7 +108,7 @@ def test_auto_package_orig_raw_sync_and_verified_prune(tmp_path):
         # Finish triggers background auto-packaging immediately without blocking operator
         fin = station.finish(uid, actor=actor)
         assert fin.get("auto_packaged") is True
-        assert fin.get("package_job", {}).get("state") in ("running", "done")
+        assert fin.get("package_job", {}).get("state") in ("queued", "running", "done")
 
         job = _wait_package_done(station, uid)
         assert job["state"] == "done", job

@@ -901,12 +901,13 @@ let pkgJobTimer = null, knownRunningPkg = new Set();
 function pkgBadgeData() {
   const pj = (cfg && cfg.package_jobs) || {};
   const running = Array.isArray(pj.running) ? pj.running : [];
+  const queued = Array.isArray(pj.queued) ? pj.queued : [];
   const recent = Array.isArray(pj.recent) ? pj.recent : [];
-  return {running, recent};
+  return {running, queued, recent};
 }
 function schedulePkgPoll() {
-  const {running} = pkgBadgeData();
-  if (!running.length) {
+  const {running, queued} = pkgBadgeData();
+  if (!running.length && !queued.length) {
     if (pkgJobTimer) { clearInterval(pkgJobTimer); pkgJobTimer = null; }
     return;
   }
@@ -917,12 +918,12 @@ function schedulePkgPoll() {
 async function pollPkgJobs(silent = false) {
   if (!me || !cfg) return;
   try {
-    const prevRunning = new Set(knownRunningPkg);
+    const prevActive = new Set(knownRunningPkg);
     const pj = await api('GET', '/api/package-jobs');
     cfg.package_jobs = pj;
     renderPkgJobs(pj);
-    const stillRunning = new Set((pj.running || []).map(j => j.identifier));
-    const finished = (pj.recent || []).filter(j => prevRunning.has(j.identifier) && !stillRunning.has(j.identifier));
+    const stillActive = new Set([...(pj.running || []), ...(pj.queued || [])].map(j => j.identifier));
+    const finished = (pj.recent || []).filter(j => prevActive.has(j.identifier) && !stillActive.has(j.identifier));
     if (!silent && finished.length) {
       const top = finished[0];
       const msgText = top.state === 'error'
@@ -937,17 +938,18 @@ async function pollPkgJobs(silent = false) {
 }
 function renderPkgJobs(pj = null) {
   if (pj && cfg) cfg.package_jobs = pj;
-  const {running} = pkgBadgeData();
-  knownRunningPkg = new Set(running.map(j => j.identifier));
+  const {running, queued} = pkgBadgeData();
+  const active = [...running, ...queued];
+  knownRunningPkg = new Set(active.map(j => j.identifier));
   const applyBadge = el => {
     if (!el) return;
-    if (!running.length) { el.hidden = true; return; }
-    const top = running[0];
-    const phase = top.phase === 'ocr_pdf' ? 'OCR/PDF' : top.phase === 'pushing' ? 'Repub' : 'Packaging';
+    if (!active.length) { el.hidden = true; return; }
+    const top = active[0];
+    const phase = top.state === 'queued' ? 'Pkg Queue' : (top.phase === 'ocr_pdf' ? 'OCR/PDF' : top.phase === 'pushing' ? 'Repub' : 'Packaging');
     el.hidden = false;
     el.href = '#/book/' + encodeURIComponent(top.identifier) + '/output';
-    el.title = running.map(j => `${j.identifier}: ${j.detail || j.phase || 'Packaging…'}`).join('\n');
-    el.innerHTML = `<i class="dot" style="background:var(--ink)"></i>Bg ${esc(phase)}: <b class="num">${running.length}</b>`;
+    el.title = active.map(j => `${j.identifier}: ${j.detail || j.phase || 'Queued…'}`).join('\n');
+    el.innerHTML = `<i class="dot" style="background:var(--ink)"></i>Bg ${esc(phase)}: <b class="num">${running.length}${queued.length ? ` (+${queued.length}q)` : ''}</b>`;
   };
   applyBadge($('#pkgJobsBtn'));
   applyBadge($('#fsPkgJobsBtn'));
@@ -1290,8 +1292,9 @@ async function showBooks() {
   };
   const rowBadges = i => {
     const parts = [];
-    if (i.state === 'packaging' || (i.package_job && i.package_job.state === 'running')) {
-      parts.push(`<span class="chip">${esc((i.package_job && i.package_job.detail) || 'Packaging in background…')}</span>`);
+    const jst = i.package_job && i.package_job.state;
+    if (i.state === 'packaging' || jst === 'running' || jst === 'queued') {
+      parts.push(`<span class="chip">${esc((i.package_job && i.package_job.detail) || (jst === 'queued' ? 'Queued for packaging…' : 'Packaging in background…'))}</span>`);
     }
     const pend = Array.isArray(i.pending_online) ? i.pending_online : [];
     if (pend.length) parts.push(`<span class="chip warn" title="${esc(pend.map(p => p.reason || p.label).join('; '))}">Open · ${esc(pend.map(p => p.label || p.type).join(', '))}</span>`);
@@ -1357,7 +1360,7 @@ async function showBooks() {
     const tb = $('#booksTbody');
     if (tb) {
       tb.innerHTML = filtered.map(i => {
-        const isPkgRunning = i.state === 'packaging' || (i.package_job && i.package_job.state === 'running');
+        const isPkgRunning = i.state === 'packaging' || (i.package_job && (i.package_job.state === 'running' || i.package_job.state === 'queued'));
         return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(stateLabelFor(i))}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''} ${archiveBadge(i)}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
@@ -1737,7 +1740,7 @@ function mergeProgressSnapshot(fresh) {
 function watchJp2() {
   clearInterval(jp2Timer);
   clearInterval(procTimer);
-  const pkgRunning = item && (item.state === 'packaging' || (item.package_job && item.package_job.state === 'running'));
+  const pkgRunning = item && (item.state === 'packaging' || (item.package_job && (item.package_job.state === 'running' || item.package_job.state === 'queued')));
   if (item && ((item.proc && item.proc.pending > 0) || pkgRunning)) {
     const curId = item.identifier;
     let lastPending = (item.proc && item.proc.pending) || 0;

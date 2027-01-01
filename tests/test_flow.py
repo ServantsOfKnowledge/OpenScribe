@@ -1996,6 +1996,58 @@ def test_performance_pipeline_prewarm_progress_and_async_package(tmp_path):
     assert os.stat(src_f).st_ino == os.stat(dst_f).st_ino
 
 
+def test_packaging_queue_sequential_and_recovers_interrupted(tmp_path):
+    import time
+    from openscribe.config import Settings
+    from openscribe.service import Station
+    from openscribe.store import Store
+
+    settings = Settings(data_dir=tmp_path, background_process=False, background_jp2=True, portal_sync_seconds=0)
+    actor = {"username": "op1"}
+    st = Station(settings)
+    try:
+        it1 = st.create_item(identifier="q-book-1", title="Queue Book 1", actor=actor)
+        st.shoot_spread(it1["id"], actor=actor)
+        st.shoot_spread(it1["id"], actor=actor)
+        st.finish(it1["id"], actor=actor)
+
+        # Simulate interrupted 'packaging' left in SQLite after crash/restart
+        st.store.set_state(it1["id"], "packaging")
+        assert st.list_items()[0]["state"] == "ready_for_packaging"
+
+        # Startup recovery also resets any orphaned 'packaging' rows cleanly
+        st.store.set_state(it1["id"], "packaging")
+    finally:
+        st.close()
+
+    st2 = Station(settings)
+    try:
+        assert st2.get_item(it1["id"])["state"] == "ready_for_packaging"
+
+        # Enqueue 2 books -> sequential worker runs 1 at a time in FIFO order
+        it2 = st2.create_item(identifier="q-book-2", title="Queue Book 2", actor=actor)
+        st2.shoot_spread(it2["id"], actor=actor)
+        st2.shoot_spread(it2["id"], actor=actor)
+        st2.finish(it2["id"], actor=actor)
+
+        r1 = st2.package_async(it1["id"], actor=actor)
+        r2 = st2.package_async(it2["id"], actor=actor)
+        assert r1["queued"] is True and r2["queued"] is True
+
+        deadline = time.time() + 15.0
+        while time.time() < deadline:
+            b1 = st2.get_item(it1["id"])
+            b2 = st2.get_item(it2["id"])
+            if b1["state"] == "packaging_completed" and b2["state"] == "packaging_completed":
+                break
+            time.sleep(0.05)
+        assert st2.get_item(it1["id"])["state"] == "packaging_completed"
+        assert st2.get_item(it2["id"])["state"] == "packaging_completed"
+    finally:
+        st2.close()
+
+
+
 def test_camera_keepalive_if_idle_and_jp2_encoders(tmp_path, monkeypatch):
     import subprocess, sys
     from PIL import Image

@@ -107,6 +107,7 @@ class Station:
         self.last_camera_configs: dict | None = None
         self.migrate_uuid_storage(dry_run=False)
         self._clear_finalized_undo_dirs()
+        self._recover_interrupted_packaging()
         self.portal = PortalLink(self, http=portal_http)
         self.archive_sync = ArchiveSyncWorker(self, http=portal_http)
         self.mantapa = MantapaLink(self, http=mantapa_http)
@@ -2422,6 +2423,41 @@ class Station:
         }
         return item
 
+    def _reconcile_interrupted_packaging(self, item: dict) -> dict:
+        """Reset an orphaned 'packaging' item back to 'ready_for_packaging' when no packaging worker owns it."""
+        if not item or item.get("state") != "packaging":
+            return item
+        uid = item["id"]
+        with self._jobs_lock:
+            job = self._pkg_jobs.get(uid) or self._pkg_jobs.get(item.get("identifier", ""))
+            active = bool(job and job.get("state") in ("queued", "running"))
+        if active:
+            return item
+        self.store.set_state(uid, "ready_for_packaging")
+        self._event(item, "packaging_interrupted_reset")
+        item["state"] = "ready_for_packaging"
+        return item
+
+    def _recover_interrupted_packaging(self) -> int:
+        """On startup, recover any books left mid-'packaging' from an interrupted process."""
+        recovered = 0
+        for row in self.store.list_items():
+            if row.get("state") == "packaging":
+                self._reconcile_interrupted_packaging(row)
+                recovered += 1
+        return recovered
+
+    def _renumber_pkg_queue_locked(self) -> None:
+        queued = sorted(
+            (v for v in self._pkg_jobs.values() if v.get("state") == "queued"),
+            key=lambda v: float(v.get("queued_at") or 0.0),
+        )
+        running_cnt = sum(1 for v in self._pkg_jobs.values() if v.get("state") == "running")
+        for idx, job in enumerate(queued, 1):
+            pos = idx + running_cnt
+            job["queue_position"] = pos
+            job["detail"] = f"Queued for packaging (#{pos} in queue)…"
+
     def list_items(self) -> list[dict]:
         rows = self.store.list_items()
         ts_map = self.store.list_leaf_timestamps()
@@ -2430,6 +2466,8 @@ class Station:
         for row in rows:
             row["effective_rights"] = self.effective_rights(row)
             row["package_job"] = jobs.get(row["id"]) or jobs.get(row["identifier"]) or {}
+            if row.get("state") == "packaging" and (row["package_job"] or {}).get("state") not in ("queued", "running"):
+                self._reconcile_interrupted_packaging(row)
             timing = self.compute_scan_timing(
                 ts_map.get(row["id"], []),
                 page_count=row.get("page_count", row.get("leaf_count", 0)),
@@ -4802,7 +4840,7 @@ class Station:
     # ---- package and queue -----------------------------------------------
     def package(self, identifier: str, actor: dict | None = None) -> dict:
         self._require_not_maintenance("package a book")
-        item = self._item(identifier)
+        item = self._reconcile_interrupted_packaging(self._item(identifier))
         self._require_state(item, ("ready_for_packaging",), "package")
         self._wait_processing(identifier)
         report = self.qc(identifier)
@@ -4848,9 +4886,9 @@ class Station:
         return summary
 
     def package_async(self, identifier: str, *, send_to_repub: bool = False, destination: str | None = None, actor: dict | None = None) -> dict:
-        """Queue packaging (and optional destination handoff) in a background worker so operator can start the next book."""
+        """Enqueue packaging sequentially (1 book at a time) so operator can keep scanning without interruption bugs."""
         self._require_not_maintenance("package a book")
-        item = self._item(identifier)
+        item = self._reconcile_interrupted_packaging(self._item(identifier))
         uid = item["id"]
         self._require_state(item, ("ready_for_packaging",), "package")
         self._wait_processing(uid)
@@ -4863,28 +4901,47 @@ class Station:
         report = self.qc(uid)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
+        now = time.time()
         with self._jobs_lock:
             existing = self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier)
-            if existing and existing.get("state") == "running":
+            if existing and existing.get("state") in ("queued", "running"):
                 return {"queued": True, "already_running": True, "package_job": dict(existing), "item": self.get_item(uid)}
             job = {
                 "identifier": item["identifier"],
-                "state": "running",
-                "phase": "packaging",
+                "state": "queued",
+                "phase": "queued",
                 "send_to_repub": bool(send_to_repub),
                 "destination": dest_eff,
-                "started_at": time.time(),
+                "queued_at": now,
+                "started_at": None,
                 "finished_at": None,
                 "error": "",
-                "detail": "Packaging in background…",
+                "detail": "Queued for packaging…",
             }
             self._pkg_jobs[uid] = job
-        self.store.set_state(uid, "packaging")
-        self._event(item, "packaging_started", actor)
-        self._notify_mantapa(uid, immediate=True)
+            self._renumber_pkg_queue_locked()
+            snap_job = dict(job)
 
         def _worker() -> None:
             try:
+                cur = self._item(uid)
+                if cur.get("state") != "ready_for_packaging":
+                    with self._jobs_lock:
+                        self._pkg_jobs.pop(uid, None)
+                        self._renumber_pkg_queue_locked()
+                    return
+                with self._jobs_lock:
+                    self._pkg_jobs[uid].update({
+                        "state": "running",
+                        "phase": "packaging",
+                        "started_at": time.time(),
+                        "queue_position": 0,
+                        "detail": "Packaging in background…",
+                    })
+                    self._renumber_pkg_queue_locked()
+                self.store.set_state(uid, "packaging")
+                self._event(cur, "packaging_started", actor)
+                self._notify_mantapa(uid, immediate=True)
                 cur = self._item(uid)
                 cur_ident = cur["identifier"]
                 self._wait_jp2(uid)
@@ -4957,9 +5014,10 @@ class Station:
                         "state": "error", "phase": "error", "finished_at": time.time(),
                         "error": str(exc), "detail": f"Background packaging failed: {exc}",
                     })
+                    self._renumber_pkg_queue_locked()
 
         self._pkg_pool.submit(_worker)
-        return {"queued": True, "package_job": dict(job), "item": self.get_item(uid)}
+        return {"queued": True, "package_job": snap_job, "item": self.get_item(uid)}
 
     def package_job_status(self, identifier: str) -> dict:
         key = self._job_key(identifier)
@@ -4967,19 +5025,21 @@ class Station:
             return dict(self._pkg_jobs.get(key) or self._pkg_jobs.get(identifier) or {})
 
     def package_jobs_summary(self) -> dict:
-        """Return active and recently completed background packaging jobs across the station."""
+        """Return active, queued, and recently completed background packaging jobs across the station."""
         now = time.time()
         items_by_id = {r["id"]: r["identifier"] for r in self.store.list_items()}
         with self._jobs_lock:
             entries = [{"identifier": items_by_id.get(k) or v.get("identifier") or k, **v} for k, v in self._pkg_jobs.items()]
         running = [e for e in entries if e.get("state") == "running"]
+        queued = [e for e in entries if e.get("state") == "queued"]
         recent = [
             e for e in entries
             if e.get("state") in ("done", "error") and (now - float(e.get("finished_at") or now)) <= 600.0
         ]
         running.sort(key=lambda e: float(e.get("started_at") or 0.0), reverse=True)
+        queued.sort(key=lambda e: float(e.get("queued_at") or 0.0))
         recent.sort(key=lambda e: float(e.get("finished_at") or 0.0), reverse=True)
-        return {"running": running, "recent": recent[:5]}
+        return {"running": running, "queued": queued, "recent": recent[:5]}
 
     def generate_book_ocr_pdf(self, identifier: str, *, lang: str | None = None,
                               actor: dict | None = None) -> dict:
