@@ -505,7 +505,7 @@ def apply_update(
                     if restart:
                         schedule_service_restart(
                             data_dir, repo_dir=repo_dir, env_prefix=env_prefix,
-                            requested_by=requested_by, trigger=trigger, delay_s=1.0,
+                            requested_by=requested_by, trigger=trigger, delay_s=2.0,
                         )
                         st = load_update_state(data_dir)
                     return {"ok": True, "changed": True, "previous_commit": cur.get("commit", ""), "build": cur, "update_state": st}
@@ -610,7 +610,7 @@ def apply_update(
             env_prefix=env_prefix,
             requested_by=requested_by,
             trigger=trigger,
-            delay_s=1.0,
+            delay_s=2.0,
         )
         st = load_update_state(data_dir)
     return {"ok": True, "changed": changed, "previous_commit": prev_commit, "build": new_build, "update_state": st}

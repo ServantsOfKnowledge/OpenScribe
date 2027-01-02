@@ -6728,20 +6728,61 @@ async function loadSystemInfo() {
       </tbody></table>`;
   } catch (err) { box.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
   if ($('#sysRefreshBtn')) $('#sysRefreshBtn').onclick = loadSystemInfo;
+  const isNetDrop = err => /networkerror|failed to fetch|load failed|network request failed/i.test(String(err?.message || err || ''));
+  const waitStationReady = async (msgEl, statusText) => {
+    if (msgEl) { msgEl.textContent = statusText || 'Restarting station service… waiting for it to come back online…'; msgEl.style.color = 'var(--ink)'; }
+    const deadline = Date.now() + 45000;
+    await new Promise(r => setTimeout(r, 1500));
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch('/api/health', {cache: 'no-store'});
+        if (res.ok) {
+          if (msgEl) { msgEl.textContent = 'Station is back online — reloading…'; msgEl.style.color = 'var(--ok)'; }
+          setTimeout(() => location.reload(), 400);
+          return true;
+        }
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 1200));
+    }
+    return false;
+  };
   if ($('#stUpdCheckBtn')) $('#stUpdCheckBtn').onclick = async () => {
-    const m = $('#stUpdMsg'); if (m) m.textContent = 'Checking remote repository…';
+    const m = $('#stUpdMsg'); if (m) { m.textContent = 'Checking remote repository…'; m.style.color = ''; }
     try { await api('POST', '/api/station/updates/check'); cfg = await api('GET', '/api/config'); renderReleasePill(); await loadSystemInfo(); }
-    catch (err) { if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; } }
+    catch (err) {
+      if (isNetDrop(err)) {
+        const back = await waitStationReady(m, 'Station connection interrupted (restarting?) — checking /api/health…');
+        if (back) return;
+      }
+      if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; }
+    }
   };
   if ($('#stUpdApplyBtn')) $('#stUpdApplyBtn').onclick = async () => {
-    const m = $('#stUpdMsg'); if (m) m.textContent = 'Applying update…';
+    const btn = $('#stUpdApplyBtn'), rBtn = $('#stRestartBtn'), cBtn = $('#stUpdCheckBtn'), m = $('#stUpdMsg');
+    [btn, rBtn, cBtn].forEach(b => { if (b) b.disabled = true; });
+    if (m) { m.textContent = 'Pulling latest release & applying update…'; m.style.color = ''; }
     try {
       const r = await api('POST', '/api/station/updates/apply', {});
+      const st = r.update_state || {};
+      if (st.state === 'restarting' || (r.changed && !r.queued_for_host)) {
+        const back = await waitStationReady(m, st.message || 'Update installed — restarting station service… waiting for reconnect…');
+        if (back) return;
+        if (m) { m.textContent = 'Station is still restarting — refresh the page in a few seconds.'; m.style.color = 'var(--warn)'; }
+        [btn, rBtn, cBtn].forEach(b => { if (b) b.disabled = false; });
+        return;
+      }
       cfg = await api('GET', '/api/config'); renderReleasePill();
       await loadSystemInfo();
       const m2 = $('#stUpdMsg');
-      if (m2) { m2.textContent = (r.update_state || {}).message || 'Update triggered.'; m2.style.color = 'var(--ok)'; }
-    } catch (err) { if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; } }
+      if (m2) { m2.textContent = st.message || 'Update triggered.'; m2.style.color = 'var(--ok)'; }
+    } catch (err) {
+      if (isNetDrop(err)) {
+        const back = await waitStationReady(m, 'Station restarting after update… waiting for it to come back online…');
+        if (back) return;
+      }
+      [btn, rBtn, cBtn].forEach(b => { if (b) b.disabled = false; });
+      if (m) { m.textContent = isNetDrop(err) ? 'Could not reach station during update check — reload page to verify updated version.' : err.message; m.style.color = 'var(--bad)'; }
+    }
   };
   if ($('#stRestartBtn')) $('#stRestartBtn').onclick = async () => {
     const btn = $('#stRestartBtn'), m = $('#stUpdMsg');
@@ -6749,9 +6790,13 @@ async function loadSystemInfo() {
     if (m) { m.textContent = 'Restarting station service…'; m.style.color = ''; }
     try {
       const r = await api('POST', '/api/station/restart', {});
-      if (m) { m.textContent = (r.update_state || {}).message || 'Service restart initiated… reloading shortly.'; m.style.color = 'var(--ok)'; }
-      setTimeout(() => location.reload(), 4000);
+      const back = await waitStationReady(m, (r.update_state || {}).message || 'Service restart initiated… waiting for reconnect…');
+      if (!back && btn) btn.disabled = false;
     } catch (err) {
+      if (isNetDrop(err)) {
+        const back = await waitStationReady(m, 'Service restarting… waiting for reconnect…');
+        if (back) return;
+      }
       if (btn) btn.disabled = false;
       if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; }
     }
