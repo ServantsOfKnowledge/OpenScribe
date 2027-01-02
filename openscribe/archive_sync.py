@@ -229,7 +229,7 @@ class ArchiveSyncWorker:
         )
         return committed
 
-    def sync_item(self, identifier: str) -> dict:
+    def sync_item(self, identifier: str, *, pre_verify_hashes: bool = True) -> dict:
         item = self.station._item(identifier)
         uid = item["id"]
         ident = item["identifier"]
@@ -251,7 +251,7 @@ class ArchiveSyncWorker:
                 skip_files: set[str] = set()
                 pre_verify: dict | None = None
                 try:
-                    pre_verify = self.verify_remote(item, expected_files=expected, verify_hashes=True)
+                    pre_verify = self.verify_remote(item, expected_files=expected, verify_hashes=pre_verify_hashes)
                 except ArchiveSyncError as exc:
                     if exc.status == 503:
                         raise
@@ -408,7 +408,7 @@ class ArchiveSyncWorker:
             log.debug("Deferred auto-prune (%s) for %s: %s", mode, item.get("identifier"), exc)
             return None
 
-    def sync_pending(self, *, recheck_verified: bool = False) -> dict:
+    def sync_pending(self, *, recheck_verified: bool = False, pre_verify_hashes: bool = True) -> dict:
         if not (self.station.s.archive_sync_enabled and self.station.portal.enrolled):
             return {"synced": 0, "errors": []}
         if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
@@ -432,7 +432,7 @@ class ArchiveSyncWorker:
             if not (pkg_dir / f"{item['identifier']}_preimage.zip").is_file():
                 continue
             try:
-                res = self.sync_item(item["id"])
+                res = self.sync_item(item["id"], pre_verify_hashes=pre_verify_hashes)
                 if not res.get("already_on_server"):
                     synced += 1
                 if res.get("auto_pruned"):
@@ -462,9 +462,11 @@ class ArchiveSyncWorker:
             return
 
         def _loop():
+            first_pass = True
             while not self._stop.is_set():
                 try:
-                    self.sync_pending()
+                    self.sync_pending(recheck_verified=first_pass, pre_verify_hashes=not first_pass)
+                    first_pass = False
                 except Exception:
                     log.debug("Background archive sync cycle failed", exc_info=True)
                 self._wake.wait(interval)
