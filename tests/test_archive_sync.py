@@ -704,6 +704,93 @@ def test_station_convert_legacy_packages_to_ia_jp2(tmp_path):
         station.close()
 
 
+def test_missing_package_resets_to_ready_for_packaging_and_clears_server_sync_status(tmp_path):
+    """If package ZIPs are deleted manually on station (not full_local pruned), restore Package action & clear false server-sync status."""
+    import shutil
+
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    assert portal.put("/api/archive/settings", json={"primary_dir": str(primary)}).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "manual-rm.local", "center_id": cid}).json()
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={"archive_auto_prune": "off"}).status_code == 200
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        sim_size=(400, 300),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+        archive_auto_prune="off",
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        cli = TestClient(create_app(settings=settings, station=station), headers=H)
+        assert cli.post("/api/auth/login", json={"username": "om@sok.in", "password": "portal-pass-1"}).status_code == 200
+
+        # Book 1: manually deleted package ZIP + simulated stale 'verified' status (never full_local pruned)
+        b1 = cli.post("/api/items", json={"identifier": "manual_rm_book1", "title": "Manual RM 1"}).json()
+        u1 = b1["id"]
+        assert cli.post(f"/api/items/{u1}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{u1}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{u1}/finish").status_code == 200
+        assert cli.post(f"/api/items/{u1}/package").status_code == 200
+        station.store.set_archive_sync(
+            u1, archive_sync_state="verified", archive_verified_at=12345.0, archive_backups_count=1,
+        )
+        shutil.rmtree(station.item_dir(u1) / "package")
+
+        # Book 2: pushed to offline local queue then package removed manually from both package/ and scribe_books/
+        b2 = cli.post("/api/items", json={"identifier": "manual_rm_book2", "title": "Manual RM 2"}).json()
+        u2 = b2["id"]
+        assert cli.post(f"/api/items/{u2}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{u2}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{u2}/finish").status_code == 200
+        assert cli.post(f"/api/items/{u2}/package").status_code == 200
+        assert cli.post(f"/api/items/{u2}/push").status_code == 200
+        shutil.rmtree(station.item_dir(u2) / "package", ignore_errors=True)
+        shutil.rmtree(station.local_books_dir() / "manual_rm_book2", ignore_errors=True)
+
+        # Book 3: legitimately synced + full_local pruned -> MUST keep upload_queued / local_pruned_at status
+        b3 = cli.post("/api/items", json={"identifier": "legit_pruned_book3", "title": "Legit Pruned 3"}).json()
+        u3 = b3["id"]
+        assert cli.post(f"/api/items/{u3}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{u3}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{u3}/finish").status_code == 200
+        assert cli.post(f"/api/items/{u3}/package").status_code == 200
+        assert station.sync_archive(u3)["state"] == "verified"
+        assert station.prune_verified_local(u3, mode="full_local")["ok"] is True
+
+        listed = {x["identifier"]: x for x in cli.get("/api/items").json()}
+        assert listed["manual_rm_book1"]["state"] == "ready_for_packaging"
+        assert listed["manual_rm_book1"]["archive"]["sync_state"] == ""
+        assert listed["manual_rm_book1"]["archive"]["verified_at"] is None
+
+        assert listed["manual_rm_book2"]["state"] == "ready_for_packaging"
+        assert listed["manual_rm_book2"]["repub_state"] == ""
+        assert listed["manual_rm_book2"]["archive"]["sync_state"] == ""
+
+        assert listed["legit_pruned_book3"]["archive"]["sync_state"] == "verified"
+        assert listed["legit_pruned_book3"]["archive"]["local_pruned_at"] is not None
+
+        # Package option works immediately again for manual_rm_book1 & manual_rm_book2
+        detail1 = cli.get(f"/api/items/{u1}").json()
+        assert detail1["state"] == "ready_for_packaging"
+        assert detail1["archive"]["sync_state"] == ""
+        out1 = cli.get(f"/api/items/{u1}/output").json()
+        assert out1["packaged"] is False
+        re_pkg = cli.post(f"/api/items/{u1}/package")
+        assert re_pkg.status_code == 200, re_pkg.text
+        assert (station.item_dir(u1) / "package" / "manual_rm_book1_jp2.zip").is_file()
+    finally:
+        station.close()
+
+
+
 
 
 

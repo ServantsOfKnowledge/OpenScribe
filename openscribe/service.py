@@ -2359,7 +2359,9 @@ class Station:
         }
 
     def get_item(self, identifier: str) -> dict:
-        item = self._item(identifier)
+        item = self._reconcile_missing_package(
+            self._reconcile_interrupted_packaging(self._item(identifier))
+        )
         item["correction_notes"] = self._decode_json_field(item.get("correction_notes"), {})
         item["corrected_leaves"] = self._decode_json_field(item.get("corrected_leaves"), [])
         orig_dir = self.item_dir(identifier) / "originals"
@@ -2499,13 +2501,89 @@ class Station:
         item["state"] = "ready_for_packaging"
         return item
 
+    def _has_main_package_anywhere(self, item: dict) -> bool:
+        """Return True when either <id>_jp2.zip or <id>_preimage.zip exists in package/ or any staged dir."""
+        ident = item["identifier"]
+        targets = (f"{ident}_jp2.zip", f"{ident}_preimage.zip")
+        for d in self._package_candidate_dirs(item, staged_first=False):
+            if any((d / nm).is_file() for nm in targets):
+                return True
+        return False
+
+    def _has_repackage_sources(self, item_id: str) -> bool:
+        """Return True when capture/, originals/, or raw/ has at least one leaf image for re-packaging."""
+        folder = self.item_dir(item_id)
+        for sub in ("capture", "originals", "raw"):
+            d = folder / sub
+            try:
+                if d.is_dir() and any(p.is_file() and not p.name.startswith(".") for p in d.iterdir()):
+                    return True
+            except OSError:
+                pass
+        return False
+
+    def _reconcile_missing_package(self, item: dict) -> dict:
+        """When local package ZIPs are missing (and not full_local pruned), reset to ready_for_packaging & clear false server-sync status."""
+        if not item or item.get("state") not in ("packaging_completed", "upload_queued"):
+            return item
+        if item.get("local_pruned_at") or item.get("repub_job_id"):
+            return item
+        uid = item["id"]
+        with self._jobs_lock:
+            job = self._pkg_jobs.get(uid) or self._pkg_jobs.get(item.get("identifier", ""))
+            if job and job.get("state") in ("queued", "running"):
+                return item
+        if self._has_main_package_anywhere(item):
+            return item
+
+        changed_sync = bool(
+            item.get("archive_sync_state")
+            or item.get("archive_verified_at")
+            or int(item.get("archive_backups_count") or 0)
+            or item.get("archive_last_error")
+        )
+        if changed_sync:
+            self.store.set_archive_sync(
+                uid,
+                archive_sync_state="",
+                archive_files_json="{}",
+                archive_verified_at=None,
+                archive_backups_count=0,
+                archive_last_error="",
+            )
+            item["archive_sync_state"] = ""
+            item["archive_files_json"] = "{}"
+            item["archive_verified_at"] = None
+            item["archive_backups_count"] = 0
+            item["archive_last_error"] = ""
+
+        if self._has_repackage_sources(uid):
+            self.store.set_state(uid, "ready_for_packaging")
+            item["state"] = "ready_for_packaging"
+            if str(item.get("repub_state") or "") in ("local_queued", "ia_staged"):
+                self.store.set_repub_status(uid, repub_state="")
+                item["repub_state"] = ""
+            pending = self._decode_pending_online(item)
+            if any(t.get("type") == "repub_upload" for t in pending):
+                kept = [t for t in pending if t.get("type") != "repub_upload"]
+                self.store.set_pending_online(uid, json.dumps(kept))
+                item["pending_online"] = json.dumps(kept)
+            self._event(item, "package_missing_reset")
+            self._notify_mantapa(uid, immediate=False)
+        return item
+
     def _recover_interrupted_packaging(self) -> int:
-        """On startup, recover any books left mid-'packaging' from an interrupted process."""
+        """On startup, recover any books left mid-'packaging' or missing their unpruned local package."""
         recovered = 0
         for row in self.store.list_items():
             if row.get("state") == "packaging":
                 self._reconcile_interrupted_packaging(row)
                 recovered += 1
+            elif row.get("state") in ("packaging_completed", "upload_queued"):
+                prev = row.get("state")
+                self._reconcile_missing_package(row)
+                if row.get("state") != prev:
+                    recovered += 1
         return recovered
 
     def _renumber_pkg_queue_locked(self) -> None:
@@ -2529,6 +2607,8 @@ class Station:
             row["package_job"] = jobs.get(row["id"]) or jobs.get(row["identifier"]) or {}
             if row.get("state") == "packaging" and (row["package_job"] or {}).get("state") not in ("queued", "running"):
                 self._reconcile_interrupted_packaging(row)
+            elif row.get("state") in ("packaging_completed", "upload_queued"):
+                self._reconcile_missing_package(row)
             timing = self.compute_scan_timing(
                 ts_map.get(row["id"], []),
                 page_count=row.get("page_count", row.get("leaf_count", 0)),
@@ -5110,6 +5190,10 @@ class Station:
             self.store.set_repub_status(uid, repub_job_id="", repub_state="")
         self._clear_pending_online(item, "repub_upload")
         self._clear_pending_online(item, "repub_corrections")
+        self.store.set_archive_sync(
+            uid, archive_sync_state="", archive_files_json="{}", archive_verified_at=None,
+            archive_backups_count=0, archive_last_error="", raw_pruned_at=None, local_pruned_at=None,
+        )
         self.store.set_state(uid, "scribing")
         self._event(item, "capture_resumed", actor)
         for leaf in self.store.list_leaves(uid):  # JP2s were cleaned after packaging
@@ -5120,7 +5204,9 @@ class Station:
     # ---- package and queue -----------------------------------------------
     def package(self, identifier: str, actor: dict | None = None) -> dict:
         self._require_not_maintenance("package a book")
-        item = self._reconcile_interrupted_packaging(self._item(identifier))
+        item = self._reconcile_missing_package(
+            self._reconcile_interrupted_packaging(self._item(identifier))
+        )
         self._require_state(item, ("ready_for_packaging",), "package")
         self._wait_processing(identifier)
         report = self.qc(identifier)
@@ -5162,14 +5248,24 @@ class Station:
         self._clear_transient_dirs(item["id"], "upright", "retakes")
         self._notify_mantapa(item["id"], immediate=True)
         if self.s.archive_sync_enabled and self.portal.enrolled:
-            self.store.set_archive_sync(item["id"], archive_sync_state="pending", archive_last_error="")
+            self.store.set_archive_sync(
+                item["id"], archive_sync_state="pending", archive_last_error="",
+                archive_verified_at=None, archive_backups_count=0, raw_pruned_at=None, local_pruned_at=None,
+            )
             self.archive_sync.wake()
+        else:
+            self.store.set_archive_sync(
+                item["id"], archive_sync_state="", archive_last_error="",
+                archive_verified_at=None, archive_backups_count=0, raw_pruned_at=None, local_pruned_at=None,
+            )
         return summary
 
     def package_async(self, identifier: str, *, send_to_repub: bool = False, destination: str | None = None, actor: dict | None = None) -> dict:
         """Enqueue packaging sequentially (1 book at a time) so operator can keep scanning without interruption bugs."""
         self._require_not_maintenance("package a book")
-        item = self._reconcile_interrupted_packaging(self._item(identifier))
+        item = self._reconcile_missing_package(
+            self._reconcile_interrupted_packaging(self._item(identifier))
+        )
         uid = item["id"]
         self._require_state(item, ("ready_for_packaging",), "package")
         self._wait_processing(uid)
@@ -5259,8 +5355,16 @@ class Station:
                 self._clear_undo(uid)
                 self._clear_transient_dirs(uid, "upright", "retakes")
                 if self.s.archive_sync_enabled and self.portal.enrolled:
-                    self.store.set_archive_sync(uid, archive_sync_state="pending", archive_last_error="")
+                    self.store.set_archive_sync(
+                        uid, archive_sync_state="pending", archive_last_error="",
+                        archive_verified_at=None, archive_backups_count=0, raw_pruned_at=None, local_pruned_at=None,
+                    )
                     self.archive_sync.wake()
+                else:
+                    self.store.set_archive_sync(
+                        uid, archive_sync_state="", archive_last_error="",
+                        archive_verified_at=None, archive_backups_count=0, raw_pruned_at=None, local_pruned_at=None,
+                    )
                 upload_res = None
                 if send_to_repub:
                     with self._jobs_lock:
@@ -5688,7 +5792,9 @@ class Station:
 
     def inspect_output(self, identifier: str) -> dict:
         """Inspect final packaged deliverables (or live preimage preview before packaging)."""
-        item = self._item(identifier)
+        item = self._reconcile_missing_package(
+            self._reconcile_interrupted_packaging(self._item(identifier))
+        )
         ident = item["identifier"]
         leaves = self.store.list_leaves(item["id"])
         cset = self.collection_sets.get(item["collection_set"]) or next(iter(self.collection_sets.values()))

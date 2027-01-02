@@ -293,7 +293,14 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
     jobs, reused = [], 0
     for leaf in leaves:
         name = f"{leaf['leaf_number']:04d}"
-        src, cached, dst = item_dir / "capture" / f"{name}.jpg", cache / f"{name}.jp2", stack_dir / f"{name}.jp2"
+        src = item_dir / "capture" / f"{name}.jpg"
+        if not src.exists():
+            for fb_sub in ("originals", "raw"):
+                cand = item_dir / fb_sub / f"{name}.jpg"
+                if cand.exists():
+                    src = cand
+                    break
+        cached, dst = cache / f"{name}.jp2", stack_dir / f"{name}.jp2"
         if jp2_is_fresh(src, cached):
             os.replace(cached, dst)
             reused += 1
