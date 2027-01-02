@@ -2410,6 +2410,21 @@ def test_auto_preset_default_and_canny_page_edge_detection(tmp_path):
     assert set(ad.json()["detected_sides"]) >= {"left", "right"}
     assert ad.json()["item"]["laser_crops"]["locked"] is True
 
+    # Chunked parallel apply with skip_undo=True across multiple leaves preserves originals & crops cleanly
+    ad2 = client.post("/api/items/edge-book-1/laser-crop", json={"apply": True, "apply_leaves": [1, 2, 3], "skip_undo": True})
+    assert ad2.status_code == 200
+    for lf in ad2.json()["item"]["leaves"]:
+        if lf["leaf_number"] in (1, 2, 3):
+            assert lf["has_original"] is True
+
+    # Verify _detect_crop trims dark velvet background borders tightly even with faint edge specks
+    import numpy as np
+    canvas = np.full((500, 400, 3), 18, dtype=np.uint8)
+    canvas[60:440, 50:350] = 235
+    canvas[10:25, 10:25] = 200  # small stray reflection on dark cradle corner
+    box = svc._detect_crop(canvas)
+    assert box is not None and box[0] >= 40 and box[1] >= 45 and box[2] <= 360 and box[3] <= 450
+
     # Creating Book 2 automatically seeds and locks Book 1's laser preset by default
     b2_res = client.post("/api/items", json={"identifier": "edge-book-2", "title": "Edge 2"})
     assert b2_res.status_code == 201

@@ -1190,6 +1190,8 @@ class Station:
                     spread1.append(leaf_number)
                     spread1.sort()
                 lc["spread1_leaves"] = spread1
+                if lc.get("left") and lc.get("right"):
+                    lc["left"], lc["right"] = self._equalize_spread_boxes(lc["left"], lc["right"])
                 lc.setdefault("color", lg.get("color", "red"))
                 self.store.set_laser_crops(cur_item["id"], json.dumps(lc))
 
@@ -3979,8 +3981,10 @@ class Station:
             targets = [all_by_num[int(n)] for n in apply_leaves if int(n) in all_by_num]
             targets = [lf for lf in targets if lf["page_type"] != "Color Card" and cur.get(lf["side"])]
             if targets:
-                self._push_undo(item, "Apply locked laser crop", leaf_numbers=[lf["leaf_number"] for lf in targets])
-                for lf in targets:
+                if not payload.get("skip_undo") and len(targets) <= 25:
+                    self._push_undo(item, "Apply locked laser crop", leaf_numbers=[lf["leaf_number"] for lf in targets])
+
+                def _apply_one_laser(lf: dict):
                     n = lf["leaf_number"]
                     role = lf["side"]
                     box = cur[role]
@@ -3988,7 +3992,7 @@ class Station:
                     cap_p = self._capture_path(identifier, n)
                     src_p = raw_p if raw_p.exists() else cap_p
                     if not src_p.exists():
-                        continue
+                        return None
                     src_bytes = src_p.read_bytes()
                     if not raw_p.exists():
                         raw_p.parent.mkdir(parents=True, exist_ok=True)
@@ -4000,6 +4004,16 @@ class Station:
                         page_type=lf["page_type"], is_raw=False,
                         existing_notes=existing_notes, fixed_box=box, side=role,
                     )
+                    return (n, blur, w, h, mluma, skew_a, notes)
+
+                if len(targets) > 1:
+                    results = [fut.result() for fut in [self._proc_pool.submit(_apply_one_laser, lf) for lf in targets]]
+                else:
+                    results = [_apply_one_laser(targets[0])]
+                for res_row in results:
+                    if res_row is None:
+                        continue
+                    n, blur, w, h, mluma, skew_a, notes = res_row
                     self.store.update_leaf(
                         item["id"], n, blur_score=blur, mean_luma=mluma, skew_angle=skew_a,
                         qa_notes=json.dumps(notes), width=w, height=h,
@@ -4136,6 +4150,30 @@ class Station:
                 minx, miny = min(sw - 1, minx + inset), min(sh - 1, miny + inset)
                 maxx, maxy = max(minx + 1, maxx - inset), max(miny + 1, maxy - inset)
                 box = [minx, miny, maxx, maxy]
+
+        # Contiguous inward peel for any dark/black cradle velvet borders around bright page paper
+        if box is not None and edge_med <= 95.0 and center_med >= edge_med + 22.0:
+            bx0, by0, bx1, by1 = box
+            bw_b, bh_b = bx1 - bx0, by1 - by0
+            if bw_b >= 40 and bh_b >= 40:
+                sub_g = gray[by0:by1, bx0:bx1]
+                dark_cut = min(center_med - 24.0, max(32.0, edge_med + 18.0))
+                rp85 = np.atleast_1d(np.percentile(sub_g, 85, axis=1))
+                cp85 = np.atleast_1d(np.percentile(sub_g, 85, axis=0))
+                top_trim = 0
+                while top_trim < len(rp85) // 3 and rp85[top_trim] < dark_cut:
+                    top_trim += 1
+                bot_trim = len(rp85)
+                while bot_trim > len(rp85) - len(rp85) // 3 and bot_trim > top_trim + 20 and rp85[bot_trim - 1] < dark_cut:
+                    bot_trim -= 1
+                left_trim = 0
+                while left_trim < len(cp85) // 3 and cp85[left_trim] < dark_cut:
+                    left_trim += 1
+                right_trim = len(cp85)
+                while right_trim > len(cp85) - len(cp85) // 3 and right_trim > left_trim + 20 and cp85[right_trim - 1] < dark_cut:
+                    right_trim -= 1
+                if (right_trim - left_trim) >= 0.55 * bw_b and (bot_trim - top_trim) >= 0.55 * bh_b:
+                    box = [bx0 + left_trim, by0 + top_trim, bx0 + right_trim, by0 + bot_trim]
 
         # Also trim any dark near-black borders (e.g. uneven lighting or unlit desk edge)
         if box is None:

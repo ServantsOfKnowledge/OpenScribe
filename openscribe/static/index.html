@@ -2629,6 +2629,7 @@ function pagesTab() {
           ${can && hasFlagged ? `<button type="button" class="sm" id="selFlagged" title="Select all QA-flagged / attention leaves for batch crop, deskew, or delete">Select flagged</button>` : ''}
           ${can && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
           ${can && missedCount ? `<button type="button" class="sm" id="selMissed" title="Select all leaves flagged with missing or mismatched page numbers">Select missed (${missedCount})</button>` : ''}
+          ${can && item.leaves.some(x => x.page_type !== 'Color Card') ? `<button type="button" class="sm ico" id="pagesAutoCropAllBtn" ${busy ? 'disabled' : ''} title="Auto-detect and trim black background borders across all pages (chunked with live progress)">${ico('autoCrop')}<span>Auto-crop book</span></button>` : ''}
           ${can && !pgGaps.length && item.leaves.some(x => !['Color Card', 'Delete'].includes(x.page_type) && !x.printed_page) ? `<button type="button" class="sm" id="pagesAutoNumBtn" ${busy ? 'disabled' : ''} title="Auto-number pages sequentially across this book">Auto-number #s</button>` : ''}
           ${can && selectedLeaves.size ? `
             <button type="button" class="sm ico" data-batch-proc="auto_crop" ${busy ? 'disabled' : ''} title="Re-run Auto-crop on ${selectedLeaves.size} selected leaf(ves)">${ico('autoCrop')}<span>Auto-crop (${selectedLeaves.size})</span></button>
@@ -3327,6 +3328,10 @@ function bindBook() {
   if ($('#pagesCheckPgBtn')) $('#pagesCheckPgBtn').onclick = runCheckPageNumbers;
   if ($('#pagesFixAllPgBtn')) $('#pagesFixAllPgBtn').onclick = () => runResolveBookPages(false);
   if ($('#pagesAutoNumBtn')) $('#pagesAutoNumBtn').onclick = () => runResolveBookPages(true);
+  if ($('#pagesAutoCropAllBtn')) $('#pagesAutoCropAllBtn').onclick = () => {
+    const targets = item.leaves.filter(x => x.page_type !== 'Color Card').map(x => x.leaf_number);
+    runBatchProcess('auto_crop', targets);
+  };
   if ($('#clearSelLeaves')) $('#clearSelLeaves').onclick = () => { selectedLeaves.clear(); render(); };
   if ($('#delSelected')) $('#delSelected').onclick = () => openBatchDeleteModal([...selectedLeaves]);
   $$('[data-batch-proc]').forEach(b => b.onclick = () => runBatchProcess(b.dataset.batchProc, [...selectedLeaves]));
@@ -3483,24 +3488,54 @@ function bindBook() {
       render();
     } catch (err) { say(err.message, true); }
   };
-  if ($('#autoEdgeLaserBtn')) $('#autoEdgeLaserBtn').onclick = async () => {
-    if (!item || busy) return;
+  const runLaserAcrossBook = async (firstPayload, firstMsg, onFirstDone) => {
     const allInside = item.leaves.filter(x => x.page_type !== 'Color Card').map(x => x.leaf_number);
     const visLeaves = shown.filter(n => { const lf = leafBy(n); return lf && lf.page_type !== 'Color Card'; });
+    const seedLeaves = visLeaves.length ? visLeaves : allInside.slice(0, 2);
+    const seedSet = new Set(seedLeaves);
+    const remLeaves = allInside.filter(n => !seedSet.has(n));
     const ep = navEpoch;
-    beginBusy('Detecting page edges & applying equal spread outline across book…'); render();
+    beginBusy(firstMsg, true); render();
+    let done = 0;
     try {
-      const payload = {auto_detect: true, locked: true, apply: true, equalize: true};
-      if (visLeaves.length) payload.detect_leaves = visLeaves;
-      if (allInside.length) payload.apply_leaves = allInside;
-      const res = await api('POST', `${base()}/laser-crop`, payload, busyAbort?.signal);
+      const p1 = {...firstPayload, apply: true};
+      if (seedLeaves.length) p1.apply_leaves = seedLeaves;
+      const res1 = await api('POST', `${base()}/laser-crop`, p1, busyAbort?.signal);
       if (ep !== navEpoch) return;
-      adjustLaserOpen = false; laserDraft = {}; item = res.item;
+      adjustLaserOpen = false; laserDraft = {}; item = res1.item;
+      done = seedLeaves.length;
+      if (remLeaves.length && !busyAbort?.signal.aborted) {
+        const chunks = chunkLeafBatches(remLeaves, 24);
+        for (const chunk of chunks) {
+          if (ep !== navEpoch || busyAbort?.signal.aborted) break;
+          busyLabel = `Applying equal spread outline: ${done} / ${allInside.length} leaves…`;
+          renderEdgeNotices();
+          const resN = await api('POST', `${base()}/laser-crop`, {apply: true, apply_leaves: chunk, skip_undo: true}, busyAbort?.signal);
+          if (ep !== navEpoch) return;
+          item = resN.item;
+          done += chunk.length;
+        }
+      }
+      if (ep !== navEpoch) return;
+      if (busyAbort?.signal.aborted) say(`Outline locked — cropped ${done} / ${allInside.length} leaves before stopping.`);
+      else onFirstDone(res1);
+    } catch (err) {
+      if (ep === navEpoch && err.name === 'AbortError') say(`Outline locked — stopped after ${done} / ${allInside.length} leaves.`);
+      else if (ep === navEpoch) say(err.message, true);
+    } finally {
+      if (ep === navEpoch) { endBusy(); render(); watchJp2(); }
+    }
+  };
+  if ($('#autoEdgeLaserBtn')) $('#autoEdgeLaserBtn').onclick = () => {
+    if (!item || busy) return;
+    const visLeaves = shown.filter(n => { const lf = leafBy(n); return lf && lf.page_type !== 'Color Card'; });
+    const payload = {auto_detect: true, locked: true, equalize: true};
+    if (visLeaves.length) payload.detect_leaves = visLeaves;
+    runLaserAcrossBook(payload, 'Detecting page edges & locking equal spread outline…', res => {
       const sides = (res.detected_sides || []).map(s => SIDE[s] || s).join(', ');
       const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
-      say(sides ? `Auto-detected page edges (${sides}) and locked laser outline${bsz}.` : 'Could not detect clear page edges — drag laser lines manually and click Apply & Lock.', !sides);
-    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
-    finally { if (ep === navEpoch) { endBusy(); render(); watchJp2(); } }
+      say(sides ? `Auto-detected page edges (${sides}) and applied equal outline across book${bsz}.` : 'Could not detect clear page edges — drag laser lines manually and click Apply & Lock.', !sides);
+    });
   };
   if ($('#reuseLaserBtn')) $('#reuseLaserBtn').onclick = async () => {
     if (!item || busy) return;
@@ -3515,25 +3550,16 @@ function bindBook() {
     } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
     finally { if (ep === navEpoch) { endBusy(); render(); watchJp2(); } }
   };
-  if ($('#lockLaserBtn')) $('#lockLaserBtn').onclick = async () => {
+  if ($('#lockLaserBtn')) $('#lockLaserBtn').onclick = () => {
     if (!item || busy) return;
     const mode = bookMode();
     const roles = activeRoles(mode);
     const boxes = {};
     roles.forEach(r => { boxes[r] = laserBoxForSide(r); });
-    const applyLeaves = item.leaves.filter(x => x.page_type !== 'Color Card').map(x => x.leaf_number);
-    const ep = navEpoch;
-    beginBusy('Applying & locking uniform laser crop outline across book…'); render();
-    try {
-      const res = await api('POST', `${base()}/laser-crop`, {boxes, locked: true, equalize: true, apply: true, apply_leaves: applyLeaves}, busyAbort?.signal);
-      if (ep !== navEpoch) return;
-      adjustLaserOpen = false;
-      laserDraft = {};
-      item = res.item;
+    runLaserAcrossBook({boxes, locked: true, equalize: true}, 'Locking uniform laser crop outline…', () => {
       const bsz = item.book_size ? ` · Book size: ${item.book_size.label}` : '';
-      say(`Laser outline locked — Spread 1 & all following spreads crop automatically in the background${bsz}.`);
-    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
-    finally { if (ep === navEpoch) { endBusy(); render(); watchJp2(); } }
+      say(`Laser outline locked & applied across book${bsz}.`);
+    });
   };
   if ($('#adjustLaserBtn')) $('#adjustLaserBtn').onclick = () => {
     adjustLaserOpen = true;
