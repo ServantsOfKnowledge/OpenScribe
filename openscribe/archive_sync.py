@@ -125,6 +125,8 @@ class ArchiveSyncWorker:
         preferred = [
             f"{ident}_meta.xml",
             f"{ident}_checksums.json",
+            f"{ident}_jp2.zip",
+            f"{ident}_orig_jp2.tar",
             f"{ident}_preimage.zip",
             f"{ident}_cropped.zip",
             f"{ident}_orig_raw.zip",
@@ -429,7 +431,10 @@ class ArchiveSyncWorker:
             if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
                 break
             pkg_dir = self.station.item_dir(item["id"]) / "package"
-            if not (pkg_dir / f"{item['identifier']}_preimage.zip").is_file():
+            if not (
+                (pkg_dir / f"{item['identifier']}_jp2.zip").is_file()
+                or (pkg_dir / f"{item['identifier']}_preimage.zip").is_file()
+            ):
                 continue
             try:
                 res = self.sync_item(item["id"], pre_verify_hashes=pre_verify_hashes)

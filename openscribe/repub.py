@@ -128,11 +128,13 @@ class RepubApiClient:
     @staticmethod
     def _build_repub_zip(identifier: str, package_dir: Path) -> Path:
         """Repub's Scandir expects identifier.txt and metadata.xml inside the uploaded zip.
-        Build a temporary zip from <identifier>_preimage.zip so the on-disk preimage layout
-        stays unchanged."""
-        preimage = package_dir / f"{identifier}_preimage.zip"
+        Build a temporary zip from <identifier>_jp2.zip or <identifier>_preimage.zip so the
+        on-disk archive layout stays unchanged."""
+        preimage = package_dir / f"{identifier}_jp2.zip"
         if not preimage.exists():
-            raise RepubError(f"Preimage package not found: {preimage}", 404)
+            preimage = package_dir / f"{identifier}_preimage.zip"
+        if not preimage.exists():
+            raise RepubError(f"Preimage package not found in {package_dir}", 404)
         meta = package_dir / f"{identifier}_meta.xml"
         fd, tmp_name = tempfile.mkstemp(prefix=f"{identifier}_repub_", suffix=".zip")
         os.close(fd)
@@ -140,9 +142,15 @@ class RepubApiClient:
         try:
             with zipfile.ZipFile(preimage, "r") as src_zf, zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_STORED) as dst_zf:
                 names = set()
+                jp2_prefix = f"{identifier}_jp2/"
                 for info in src_zf.infolist():
-                    names.add(info.filename)
-                    dst_zf.writestr(info, src_zf.read(info.filename))
+                    arc = info.filename
+                    if arc.startswith(jp2_prefix):
+                        arc = arc[len(jp2_prefix):]
+                    if not arc or arc.endswith("/"):
+                        continue
+                    names.add(arc)
+                    dst_zf.writestr(arc, src_zf.read(info.filename))
                 if "identifier.txt" not in names:
                     dst_zf.writestr("identifier.txt", identifier.encode("utf-8"))
                 if meta.exists() and "metadata.xml" not in names:

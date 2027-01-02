@@ -216,7 +216,9 @@ def test_background_jp2_is_reused_at_packaging(client):
     item_dir = client.app.state.station.item_dir(BOOK["identifier"])
     assert not (item_dir / "jp2").exists()  # the stack is cleaned after zipping, as on the scribe
     with zipfile.ZipFile(summary["zip"]) as zf:
-        assert sorted(zf.namelist())[:5] == [f"{n:04d}.jp2" for n in range(5)]
+        jp2s = sorted(n for n in zf.namelist() if n.endswith(".jp2"))
+        assert jp2s == [f"{BOOK['identifier']}_jp2/{n:04d}.jp2" for n in range(5)]
+        assert "scandata.json" in zf.namelist()
         assert not [n for n in zf.namelist() if n.endswith(".part")]
 
 

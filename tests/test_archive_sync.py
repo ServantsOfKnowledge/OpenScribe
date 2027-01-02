@@ -65,6 +65,7 @@ def test_auto_package_orig_raw_sync_and_verified_prune(tmp_path):
     cid = portal.get("/api/centers").json()[0]["id"]
     pst = portal.post("/api/stations", json={"name": "arch-scribe1.local", "center_id": cid}).json()
     assert portal.patch(f"/api/stations/{pst['id']}/settings", json={
+        "archive_format": "legacy_zip",
         "auto_package_on_finish": True,
         "include_orig_raw_zip": True,
         "archive_sync_enabled": True,
@@ -73,6 +74,7 @@ def test_auto_package_orig_raw_sync_and_verified_prune(tmp_path):
 
     settings = Settings(
         data_dir=tmp_path / "station",
+        archive_format="legacy_zip",
         sim_size=(400, 300),
         jp2_workers=2,
         portal_sync_seconds=0,
@@ -289,8 +291,8 @@ def test_archive_auto_prune_after_verified_sync(tmp_path):
         assert pend_res["synced"] >= 1 and pend_res["pruned"] >= 1
         assert not raw_dir.exists() and not pkg_dir.exists()
         assert station._item(uid)["local_pruned_at"] is not None
-        assert (primary / f"tt_sok/auto-cleanup.local/{uid}/auto_prune_book_1_preimage.zip").is_file()
-        assert (secondary / f"tt_sok/auto-cleanup.local/{uid}/auto_prune_book_1_orig_raw.zip").is_file()
+        assert (primary / f"tt_sok/auto-cleanup.local/{uid}/auto_prune_book_1_jp2.zip").is_file()
+        assert (secondary / f"tt_sok/auto-cleanup.local/{uid}/auto_prune_book_1_orig_jp2.tar").is_file()
 
         # 2. When Repub is configured & book is waiting for Repub push, auto-prune deletes raw_only first,
         #    keeps package/ intact until state='uploaded', then removes package/ automatically on next sync_pending
@@ -312,7 +314,7 @@ def test_archive_auto_prune_after_verified_sync(tmp_path):
         r2 = station.archive_sync.sync_pending()
         assert r2["synced"] >= 1
         assert not (station.item_dir(uid2) / "raw").exists()
-        assert (station.item_dir(uid2) / "package" / "auto_prune_repub_2_preimage.zip").is_file()
+        assert (station.item_dir(uid2) / "package" / "auto_prune_repub_2_jp2.zip").is_file()
         assert station._item(uid2)["raw_pruned_at"] is not None
         assert station._item(uid2)["local_pruned_at"] is None
 
@@ -398,10 +400,11 @@ def test_package_builds_cropped_zip_and_originals_fallback_sync(tmp_path):
     cid = portal.get("/api/centers").json()[0]["id"]
     pst = portal.post("/api/stations", json={"name": "bundle.local", "center_id": cid}).json()
 
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={"archive_format": "legacy_zip", "archive_auto_prune": "off"}).status_code == 200
     settings = Settings(
         data_dir=tmp_path / "station", sim_size=(400, 300), jp2_workers=2,
         portal_sync_seconds=0, background_jp2=True, background_process=False,
-        include_orig_raw_zip=True, include_cropped_zip=True, archive_auto_prune="off",
+        archive_format="legacy_zip", include_orig_raw_zip=True, include_cropped_zip=True, archive_auto_prune="off",
     )
     station = Station(settings, portal_http=portal)
     try:
@@ -519,7 +522,100 @@ def test_recheck_verified_reuploads_files_missing_from_portal_disk(tmp_path):
         recheck = station.archive_sync.sync_pending(recheck_verified=True)
         assert recheck["errors"] == [], recheck
         assert recheck["synced"] == 1, recheck
-        assert (srv_book_dir / "lost_overlay_book_preimage.zip").is_file()
+        assert (srv_book_dir / "lost_overlay_book_jp2.zip").is_file()
+    finally:
+        station.close()
+
+
+def test_ia_jp2_packaging_tar_zip_sync_and_verified_prune(tmp_path):
+    """Default IA Standard format packs <id>_jp2.zip + <id>_orig_jp2.tar (skipping _cropped.zip/_orig_raw.zip) and syncs/prunes safely."""
+    import io
+    import tarfile
+    from PIL import Image
+
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    secondary = tmp_path / "srv_secondary"
+    assert portal.put("/api/archive/settings", json={
+        "primary_dir": str(primary),
+        "secondary_dir": str(secondary),
+    }).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "ia-jp2.local", "center_id": cid}).json()
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={"archive_auto_prune": "off"}).status_code == 200
+
+    settings = Settings(
+        data_dir=tmp_path / "station", sim_size=(400, 300), jp2_workers=2,
+        portal_sync_seconds=0, background_jp2=True, background_process=False,
+        archive_auto_prune="off",
+    )
+    assert settings.archive_format == "ia_jp2"
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        actor = {"id": 1, "username": "om@sok.in", "name": "Om", "role": "admin"}
+        item = station.create_item(
+            identifier="ia_std_test_book",
+            title="IA Standard Book",
+            collection_set="ServantsOfKnowledge-Print",
+            actor=actor,
+        )
+        uid = item["id"]
+        station.shoot_spread(uid, actor=actor)
+        station.shoot_spread(uid, actor=actor)
+        station.finish(uid, actor=actor)
+        summary = station.package(uid, actor=actor)
+        assert summary["archive_format"] == "ia_jp2"
+
+        pkg_dir = station.item_dir(uid) / "package"
+        jp2_zip = pkg_dir / "ia_std_test_book_jp2.zip"
+        orig_tar = pkg_dir / "ia_std_test_book_orig_jp2.tar"
+        assert jp2_zip.is_file() and orig_tar.is_file()
+        assert not (pkg_dir / "ia_std_test_book_preimage.zip").exists()
+        assert not (pkg_dir / "ia_std_test_book_cropped.zip").exists()
+        assert not (pkg_dir / "ia_std_test_book_orig_raw.zip").exists()
+
+        with zipfile.ZipFile(jp2_zip, "r") as zf:
+            znames = set(zf.namelist())
+            assert "scandata.json" in znames
+            assert "ia_std_test_book_jp2/0000.jp2" in znames
+            assert "ia_std_test_book_jp2/0003.jp2" in znames
+
+        with tarfile.open(orig_tar, "r") as tf:
+            tnames = sorted(m.name for m in tf.getmembers() if m.isfile())
+            assert len(tnames) == 4
+            assert tnames[0] == "ia_std_test_book_orig_jp2/ia_std_test_book_orig_0000.jp2"
+            first_jp2 = tf.extractfile(tnames[0]).read()
+            assert first_jp2[:12].endswith(b"jP  \r\n\x87\n")
+            with Image.open(io.BytesIO(first_jp2)) as im:
+                assert im.format == "JPEG2000"
+
+        chk = json.loads((pkg_dir / "ia_std_test_book_checksums.json").read_text())
+        assert chk["archive_format"] == "ia_jp2"
+        assert "ia_std_test_book_jp2.zip" in chk["files"]
+        assert "ia_std_test_book_orig_jp2.tar" in chk["files"]
+        assert "ia_std_test_book_orig_jp2/ia_std_test_book_orig_0000.jp2" in chk["orig_jp2_members"]
+
+        out = station.inspect_output(uid)
+        assert out["archive_format"] == "ia_jp2"
+        assert out["orig_jp2_tar"]["name"] == "ia_std_test_book_orig_jp2.tar"
+        _, dl_zip, dl_zip_name, _ = station.output_download(uid, "zip")
+        assert dl_zip_name == "ia_std_test_book_jp2.zip" and dl_zip == jp2_zip
+        _, dl_tar, dl_tar_name, _ = station.output_download(uid, "orig_jp2_tar")
+        assert dl_tar_name == "ia_std_test_book_orig_jp2.tar" and dl_tar == orig_tar
+
+        sync_res = station.sync_archive(uid, actor=actor)
+        assert sync_res["ok"] is True and sync_res["state"] == "verified"
+        rel = f"tt_sok/ia-jp2.local/{uid}"
+        assert (primary / rel / "ia_std_test_book_jp2.zip").is_file()
+        assert (secondary / rel / "ia_std_test_book_orig_jp2.tar").is_file()
+
+        pr_raw = station.prune_verified_local(uid, mode="raw_only", actor=actor)
+        assert pr_raw["ok"] is True and not (station.item_dir(uid) / "raw").exists()
+        pr_full = station.prune_verified_local(uid, mode="full_local", actor=actor)
+        assert pr_full["ok"] is True and not pkg_dir.exists()
     finally:
         station.close()
 

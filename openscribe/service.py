@@ -1888,7 +1888,7 @@ class Station:
                 shutil.rmtree(new_local, ignore_errors=True)
             new_local.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(old_local), str(new_local))
-            for suf in ("_preimage.zip", "_cropped.zip", "_orig_raw.zip", "_meta.xml", "_checksums.json", "_corrections.zip",
+            for suf in ("_jp2.zip", "_orig_jp2.tar", "_preimage.zip", "_cropped.zip", "_orig_raw.zip", "_meta.xml", "_checksums.json", "_corrections.zip",
                         ".pdf", "_hocr.html", "_hocr.html.gz", "_djvu.txt"):
                 (new_local / f"{old_id}{suf}").unlink(missing_ok=True)
         outbox = getattr(self.repub, "outbox", None)
@@ -5582,14 +5582,29 @@ class Station:
                 out.append(d)
         return out
 
+    def _archive_format(self) -> str:
+        fmt = str(getattr(self.s, "archive_format", "ia_jp2") or "ia_jp2").strip().lower()
+        return fmt if fmt in ("ia_jp2", "legacy_zip") else "ia_jp2"
+
+    def _main_archive_names(self, ident: str) -> tuple[str, ...]:
+        return (f"{ident}_jp2.zip", f"{ident}_preimage.zip") if self._archive_format() == "ia_jp2" else (f"{ident}_preimage.zip", f"{ident}_jp2.zip")
+
+    def _find_main_archive(self, d: Path, ident: str) -> Path:
+        names = self._main_archive_names(ident)
+        for nm in names:
+            p = d / nm
+            if p.exists():
+                return p
+        return d / names[0]
+
     def _resolve_package_dir(self, item_or_ident: dict | str, *, filename: str | None = None, staged_first: bool = False) -> Path:
         """Pick the package/staged directory that actually holds the deliverable zip (never an empty/stale dir)."""
         item = item_or_ident if isinstance(item_or_ident, dict) else self._item(item_or_ident)
         ident = item["identifier"]
-        target_name = filename or f"{ident}_preimage.zip"
+        targets = (filename,) if filename else self._main_archive_names(ident)
         cands = self._package_candidate_dirs(item, staged_first=staged_first)
         for cand in cands:
-            if (cand / target_name).exists():
+            if any((cand / nm).exists() for nm in targets):
                 return cand
         return self.item_dir(item["id"]) / "package"
 
@@ -5597,9 +5612,11 @@ class Station:
         item = self._item(identifier)
         pkg_dir = self._resolve_package_dir(item, staged_first=False)
         staged_dir = self.local_books_dir() / item["identifier"]
-        if not (staged_dir / f"{item['identifier']}_preimage.zip").exists():
-            alt = self.root / "scribe_books" / item["identifier"]
-            if (alt / f"{item['identifier']}_preimage.zip").exists():
+        ident = item["identifier"]
+        names = self._main_archive_names(ident)
+        if not any((staged_dir / nm).exists() for nm in names):
+            alt = self.root / "scribe_books" / ident
+            if any((alt / nm).exists() for nm in names):
                 staged_dir = alt
         return pkg_dir, staged_dir
 
@@ -5614,14 +5631,16 @@ class Station:
         cands = self._package_candidate_dirs(item, staged_first=False)
         active_dir = pkg_dir
 
-        def _find_out(fname: str) -> Path:
-            for d in cands:
-                p = d / fname
-                if p.exists():
-                    return p
-            return active_dir / fname
+        def _find_out(*fnames: str) -> Path:
+            for nm in fnames:
+                for d in cands:
+                    p = d / nm
+                    if p.exists():
+                        return p
+            return active_dir / fnames[0]
 
-        zip_path = _find_out(f"{ident}_preimage.zip")
+        zip_path = _find_out(*self._main_archive_names(ident))
+        orig_jp2_tar_path = _find_out(f"{ident}_orig_jp2.tar")
         cropped_zip_path = _find_out(f"{ident}_cropped.zip")
         orig_raw_zip_path = _find_out(f"{ident}_orig_raw.zip")
         meta_path = _find_out(f"{ident}_meta.xml")
@@ -5634,7 +5653,7 @@ class Station:
 
         files: list[dict] = []
         for kind, p in (
-            ("zip", zip_path), ("meta", meta_path), ("checksums", chk_path),
+            ("zip", zip_path), ("orig_jp2_tar", orig_jp2_tar_path), ("meta", meta_path), ("checksums", chk_path),
             ("pdf", pdf_path), ("hocr_gz", hocr_gz_path), ("hocr", hocr_path), ("txt", txt_path),
         ):
             if p.exists():
@@ -5662,8 +5681,10 @@ class Station:
                 with zipfile.ZipFile(zip_path, "r") as zf:
                     for info in zf.infolist():
                         zip_members.append({"name": info.filename, "size": info.file_size, "compressed": info.compress_size})
-                    if "scandata.json" in zf.namelist():
-                        scandata_obj = json.loads(zf.read("scandata.json").decode("utf-8"))
+                    for nm in zf.namelist():
+                        if nm.endswith("scandata.json"):
+                            scandata_obj = json.loads(zf.read(nm).decode("utf-8"))
+                            break
             except (OSError, zipfile.BadZipFile, ValueError):
                 pass
         scandata_is_preview = scandata_obj is None
@@ -5685,14 +5706,28 @@ class Station:
         return {
             "identifier": ident,
             "state": item["state"],
+            "archive_format": (
+                "ia_jp2" if zip_path.name.endswith("_jp2.zip")
+                else ("legacy_zip" if packaged else self._archive_format())
+            ),
             "packaged": packaged,
-            "staged_locally": (staged_dir / f"{ident}_preimage.zip").exists(),
+            "staged_locally": any((staged_dir / nm).exists() for nm in self._main_archive_names(ident)),
             "package_dir": str(pkg_dir) if pkg_dir.exists() else "",
             "local_books_path": str(staged_dir) if staged_dir.exists() else "",
             "files": files,
             "raw_dir": str(raw_dir) if raw_files else "",
             "raw_count": len(raw_files),
             "raw_bytes": raw_bytes,
+            "orig_jp2_tar": (
+                {
+                    "kind": "orig_jp2_tar",
+                    "name": orig_jp2_tar_path.name,
+                    "size": orig_jp2_tar_path.stat().st_size,
+                    "path": str(orig_jp2_tar_path),
+                }
+                if orig_jp2_tar_path.is_file()
+                else None
+            ),
             "cropped_zip": (
                 {
                     "kind": "cropped_zip",
@@ -5785,12 +5820,12 @@ class Station:
             if pjob.get("state") == "running":
                 raise WorkflowError("Packaging is currently running; wait until it finishes and syncs.", 409)
 
-        pre_zip = pkg_dir / f"{ident}_preimage.zip"
+        pre_zip = self._find_main_archive(pkg_dir, ident)
         chk_path = pkg_dir / f"{ident}_checksums.json"
         if not (pre_zip.is_file() and chk_path.is_file()):
             self.store.add_archive_log(
                 item_id=uid, identifier=ident, action="prune_blocked", status="error",
-                detail={"mode": mode, "reason": "Local package (_preimage.zip + _checksums.json) missing"},
+                detail={"mode": mode, "reason": "Local package (_jp2.zip/_preimage.zip + _checksums.json) missing"},
             )
             raise WorkflowError("Cannot prune local files: packaged deliverables are missing.", 409)
 
@@ -5801,15 +5836,20 @@ class Station:
             orig_dir.is_dir() and any(p.is_file() for p in orig_dir.iterdir())
         )
         has_local_cropped = cap_dir.is_dir() and any(p.is_file() and p.suffix.lower() == ".jpg" for p in cap_dir.iterdir())
+        is_ia_pkg = pre_zip.name.endswith("_jp2.zip")
+        orig_tar = pkg_dir / f"{ident}_orig_jp2.tar"
         orig_zip = pkg_dir / f"{ident}_orig_raw.zip"
+        orig_archive = orig_tar if orig_tar.is_file() else orig_zip
+        expected_orig_name = f"{ident}_orig_jp2.tar" if is_ia_pkg else f"{ident}_orig_raw.zip"
         cropped_zip = pkg_dir / f"{ident}_cropped.zip"
-        if has_local_raw and self.s.include_orig_raw_zip and not orig_zip.is_file():
+        if has_local_raw and self.s.include_orig_raw_zip and not orig_archive.is_file():
             self.store.add_archive_log(
                 item_id=uid, identifier=ident, action="prune_blocked", status="error",
-                detail={"mode": mode, "reason": f"{orig_zip.name} missing while untouched raw files exist"},
+                detail={"mode": mode, "reason": f"{expected_orig_name} missing while untouched raw files exist"},
             )
-            raise WorkflowError(f"Cannot delete raw files before {orig_zip.name} is packaged and archived.", 409)
-        if mode == "full_local" and has_local_cropped and getattr(self.s, "include_cropped_zip", True) and not cropped_zip.is_file():
+            raise WorkflowError(f"Cannot delete raw files before {expected_orig_name} is packaged and archived.", 409)
+        if (mode == "full_local" and not is_ia_pkg and has_local_cropped
+                and getattr(self.s, "include_cropped_zip", True) and not cropped_zip.is_file()):
             self.store.add_archive_log(
                 item_id=uid, identifier=ident, action="prune_blocked", status="error",
                 detail={"mode": mode, "reason": f"{cropped_zip.name} missing while cropped working images exist"},
@@ -5825,7 +5865,7 @@ class Station:
         for fname in (
             pre_zip.name,
             f"{ident}_meta.xml",
-            orig_zip.name if orig_zip.is_file() else "",
+            orig_archive.name if orig_archive.is_file() else "",
             cropped_zip.name if cropped_zip.is_file() else "",
         ):
             if not fname:
@@ -5945,17 +5985,24 @@ class Station:
 
     def output_download(self, identifier: str, kind: str) -> tuple[bytes | None, Path | None, str, str]:
         """Return packaged file (Path) or generated preview bytes for archival derivatives."""
-        if kind not in ("zip", "cropped_zip", "orig_raw_zip", "meta", "checksums", "scandata", "pdf", "hocr", "hocr_gz", "txt"):
+        if kind not in ("zip", "orig_jp2_tar", "cropped_zip", "orig_raw_zip", "meta", "checksums", "scandata", "pdf", "hocr", "hocr_gz", "txt"):
             raise WorkflowError(f"Unknown output kind: {kind}", 404)
         info = self.inspect_output(identifier)
         ident = info["identifier"]
         candidates = [d for d in self._package_candidate_dirs(identifier, staged_first=False) if d.exists()]
         if kind == "zip":
-            for d in candidates:
-                p = d / f"{ident}_preimage.zip"
-                if p.exists():
-                    return None, p, p.name, "application/zip"
+            for nm in (f"{ident}_jp2.zip", f"{ident}_preimage.zip"):
+                for d in candidates:
+                    p = d / nm
+                    if p.exists():
+                        return None, p, p.name, "application/zip"
             raise WorkflowError("Book is not packaged yet — finish capture and click Package first.", 404)
+        if kind == "orig_jp2_tar":
+            for d in candidates:
+                p = d / f"{ident}_orig_jp2.tar"
+                if p.exists():
+                    return None, p, p.name, "application/x-tar"
+            raise WorkflowError("Original uncropped JP2 archive (_orig_jp2.tar) has not been generated for this book.", 404)
         if kind == "cropped_zip":
             for d in candidates:
                 p = d / f"{ident}_cropped.zip"
@@ -6024,7 +6071,7 @@ class Station:
         if item.get("repub_job_id"):
             return self.sync_repub_status(ident, actor)
         pkg_dir = self._resolve_package_dir(item, staged_first=True)
-        preimage = pkg_dir / f"{ident}_preimage.zip"
+        preimage = self._find_main_archive(pkg_dir, ident)
         if not preimage.exists():
             item_pkg = self.item_dir(item["id"]) / "package"
             staged = self.local_books_dir() / ident

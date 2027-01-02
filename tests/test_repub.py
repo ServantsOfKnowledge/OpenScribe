@@ -221,7 +221,7 @@ def test_offline_fallback_stages_to_scribe_books_and_retry_push(tmp_path):
     assert body["submitted"] is False
     assert body["staged_locally"] is True
     assert body["repub_state"] == "local_queued"
-    assert (custom_dir / ident / f"{ident}_preimage.zip").exists()
+    assert (custom_dir / ident / f"{ident}_jp2.zip").exists()
     item = client.get(base).json()
     assert item["state"] == "upload_queued"
     assert item["repub_state"] == "local_queued"
@@ -280,10 +280,10 @@ def test_retry_upload_and_output_resolve_across_partial_staged_and_migrated_path
     shutil.rmtree(station.item_dir(uid2) / "package")
     station.store.set_state(uid2, "upload_queued")
     assert client.put("/api/station", json={"repub_url": ""}).status_code == 200
-    assert (staged2 / f"{ident2}_preimage.zip").exists()
+    assert (staged2 / f"{ident2}_jp2.zip").exists()
     out_retry = client.post(f"{base2}/retry-push")
     assert out_retry.status_code == 200, out_retry.text
-    assert (staged2 / f"{ident2}_preimage.zip").exists()
+    assert (staged2 / f"{ident2}_jp2.zip").exists()
 
     # 3. Orphaned old-identifier folder from an interrupted legacy rename is recovered on startup migration
     rec_root = tmp_path / "recover"

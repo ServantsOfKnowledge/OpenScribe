@@ -917,7 +917,7 @@ def test_mantapa_stage_updates_and_destination_choice_ia_vs_repub(tmp_path):
     assert pj["destination"] == "ia"
     assert pj["repub_state"] == "ia_staged"
     assert pj["staged_locally"] is True
-    assert (st.local_books_dir() / ident_ia / f"{ident_ia}_preimage.zip").exists()
+    assert (st.local_books_dir() / ident_ia / f"{ident_ia}_jp2.zip").exists()
     assert len(repub_state["jobs"]) == 0
     st.mantapa.sync_pending()
     assert doc_ia["scan_stage"] == "sent_ia"

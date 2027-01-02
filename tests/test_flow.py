@@ -32,7 +32,8 @@ def test_first_spread_is_color_card_and_cover(client):
     assert [l["side"] for l in leaves] == ["left", "right"]
 
 
-def test_full_flow_builds_preimage_package(client, tmp_path):
+def test_full_flow_builds_preimage_package(tmp_path):
+    client = signed_in_client(tmp_path, archive_format="legacy_zip")
     base = capture_book(client, spreads=3)
     insert = client.post(f"{base}/shoot-insert").json()
     assert insert["leaf_number"] == 6 and insert["side"] == "insert" and insert["rotate_degree"] == 90
@@ -473,7 +474,8 @@ def test_on_the_fly_crop_preserves_raw_and_automated_qa_notes(tmp_path):
     pushed = client.post(f"{base}/push")
     assert pushed.status_code == 200
     staged_dir = tmp_path / "scribe_books" / ITEM["identifier"]
-    assert (staged_dir / f"{ITEM['identifier']}_preimage.zip").exists()
+    assert (staged_dir / f"{ITEM['identifier']}_jp2.zip").exists()
+    assert (staged_dir / f"{ITEM['identifier']}_orig_jp2.tar").exists()
     assert (staged_dir / "raw" / "0002.jpg").exists()
 
 
@@ -573,7 +575,7 @@ def test_detect_and_document_book_physical_size(tmp_path):
     assert client.post(f"{base}/package").status_code == 200
 
     pkg = client.app.state.station.item_dir(ITEM["identifier"]) / "package"
-    with zipfile.ZipFile(pkg / f"{ITEM['identifier']}_preimage.zip") as zf:
+    with zipfile.ZipFile(pkg / f"{ITEM['identifier']}_jp2.zip") as zf:
         sc = json.loads(zf.read("scandata.json"))
     assert sc["bookData"]["calibratedPpi"] == 254.0
     assert sc["bookData"]["bookFormat"] == "A5"
@@ -672,9 +674,10 @@ def test_output_inspection_and_downloads(tmp_path):
     assert client.post(f"{base}/package").status_code == 200
     post = client.get(f"{base}/output").json()
     assert post["packaged"] is True and post["meta_is_preview"] is False and post["scandata_is_preview"] is False
-    assert {f["kind"] for f in post["files"]} == {"zip", "meta", "checksums"}
+    assert {f["kind"] for f in post["files"]} == {"zip", "orig_jp2_tar", "meta", "checksums"}
     assert len(post["zip_members"]) == 5  # 4 jp2 + scandata.json
     assert client.get(f"{base}/output/download/zip").status_code == 200
+    assert client.get(f"{base}/output/download/orig_jp2_tar").status_code == 200
     assert client.get(f"{base}/output/download/checksums").status_code == 200
     assert client.get(f"{base}/output/download/scandata").status_code == 200
 
@@ -1968,9 +1971,9 @@ def test_performance_pipeline_prewarm_progress_and_async_package(tmp_path):
     # Verify parallel checksums manifest matches actual zip file SHA-256
     pkg_dir = svc.item_dir("perf-book-1") / "package"
     chk = json.loads((pkg_dir / "perf-book-1_checksums.json").read_text())
-    actual_sha = hashlib.sha256((pkg_dir / "perf-book-1_preimage.zip").read_bytes()).hexdigest()
-    assert chk["files"]["perf-book-1_preimage.zip"]["sha256"] == actual_sha
-    assert "0000.jp2" in chk["zip_members"] and "scandata.json" in chk["zip_members"]
+    actual_sha = hashlib.sha256((pkg_dir / "perf-book-1_jp2.zip").read_bytes()).hexdigest()
+    assert chk["files"]["perf-book-1_jp2.zip"]["sha256"] == actual_sha
+    assert "perf-book-1_jp2/0000.jp2" in chk["zip_members"] and "scandata.json" in chk["zip_members"]
 
     # Book 2 sees Book 1's laser preset and can apply it in 1 click (use_preset=True)
     assert client.post("/api/items", json={"identifier": "perf-book-2", "title": "Perf 2"}).status_code == 201
@@ -2081,7 +2084,7 @@ def test_cover_page_1_and_two_page_auto_numbering_never_blocks_packaging(tmp_pat
     pkg = c.post(f"/api/items/{b}/package")
     assert pkg.status_code == 200
     assert c.get(f"/api/items/{b}").json()["state"] == "packaging_completed"
-    pre_zip = tmp_path / "items" / item["id"] / "package" / "cover-p1-book_preimage.zip"
+    pre_zip = tmp_path / "items" / item["id"] / "package" / "cover-p1-book_jp2.zip"
     with zipfile.ZipFile(pre_zip, "r") as zf:
         sc = json.loads(zf.read("scandata.json"))
     assert sc["pageData"]["1"]["pageNumber"] == "1"
@@ -2490,7 +2493,7 @@ def test_edit_book_identifier(tmp_path):
     pkg = client.post("/api/items/final.book.id/package")
     assert pkg.status_code == 200
     out = client.get("/api/items/final.book.id/output").json()
-    assert any(f["name"] == "final.book.id_preimage.zip" and f["size"] > 0 for f in out["files"])
+    assert any(f["name"] == "final.book.id_jp2.zip" and f["size"] > 0 for f in out["files"])
     assert client.patch("/api/items/final.book.id", json={"identifier": "too.late.id"}).status_code == 409
 
 

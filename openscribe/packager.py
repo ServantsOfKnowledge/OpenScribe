@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 import time
 import zipfile
 import zlib
@@ -302,18 +303,33 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         shutil.rmtree(cache, ignore_errors=True)
         log("image_stack_created")
 
+        archive_format = str(getattr(settings, "archive_format", "ia_jp2") or "ia_jp2").strip().lower()
+        if archive_format not in ("ia_jp2", "legacy_zip"):
+            archive_format = "ia_jp2"
+
         scandata_path = stack_dir / "scandata.json"
         scandata_path.write_text(json.dumps(
             build_scandata(leaves, ppi, settings.omit_orig_name_on_first_leaf, item=item), indent=1))
 
         log("create_preimage_zip")
-        zip_path = pkg_dir / f"{identifier}_preimage.zip"
-        members = [stack_dir / f"{leaf['leaf_number']:04d}.jp2" for leaf in leaves] + [scandata_path]
+        if archive_format == "ia_jp2":
+            zip_path = pkg_dir / f"{identifier}_jp2.zip"
+            member_entries = [
+                (stack_dir / f"{leaf['leaf_number']:04d}.jp2", f"{identifier}_jp2/{leaf['leaf_number']:04d}.jp2")
+                for leaf in leaves
+            ] + [(scandata_path, "scandata.json")]
+        else:
+            zip_path = pkg_dir / f"{identifier}_preimage.zip"
+            member_entries = [
+                (stack_dir / f"{leaf['leaf_number']:04d}.jp2", f"{leaf['leaf_number']:04d}.jp2")
+                for leaf in leaves
+            ] + [(scandata_path, "scandata.json")]
+        members = [m for m, _ in member_entries]
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:  # JP2 does not compress further
-            for member in members:
+            for member, arcname in member_entries:
                 if yield_fn:
                     yield_fn()
-                zf.write(member, arcname=member.name)
+                zf.write(member, arcname=arcname)
         log("preimage_zip_created")
 
         meta_path = pkg_dir / f"{identifier}_meta.xml"
@@ -325,7 +341,10 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         files_map = {zip_path.name: f_zip.result(), meta_path.name: f_meta.result()}
 
         orig_zip_path: Path | None = None
+        orig_tar_path: Path | None = None
         orig_raw_files: list[Path] = []
+        orig_jp2_entries: list[tuple[Path, str]] = []
+        orig_hashes: list[dict] = []
         raw_dir = item_dir / "raw"
         orig_dir = item_dir / "originals"
         if getattr(settings, "include_orig_raw_zip", True):
@@ -339,7 +358,43 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
                     if p.is_file() and not p.name.startswith("."):
                         raw_by_name[p.name] = p
             orig_raw_files = [raw_by_name[nm] for nm in sorted(raw_by_name)]
-        if orig_raw_files:
+        orig_stack_dir = item_dir / "orig_imagestack"
+        if orig_raw_files and archive_format == "ia_jp2":
+            shutil.rmtree(orig_stack_dir, ignore_errors=True)
+            orig_stack_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                seen_orig_names: set[str] = set()
+                orig_jobs: list[tuple[Path, Path]] = []
+                for idx, rf in enumerate(orig_raw_files):
+                    base_name = f"{identifier}_orig_{rf.stem}.jp2"
+                    if base_name in seen_orig_names:
+                        base_name = f"{identifier}_orig_{rf.stem}_{idx}.jp2"
+                    seen_orig_names.add(base_name)
+                    dst_jp2 = orig_stack_dir / base_name
+                    orig_jp2_entries.append((dst_jp2, f"{identifier}_orig_jp2/{base_name}"))
+                    orig_jobs.append((rf, dst_jp2))
+
+                def _orig_jp2_job(job: tuple[Path, Path]) -> None:
+                    src_f, dst_f = job
+                    if yield_fn:
+                        yield_fn()
+                    if src_f.suffix.lower() == ".jp2":
+                        shutil.copy2(src_f, dst_f)
+                    else:
+                        convert_to_jp2(src_f, dst_f, settings.jp2_ratio, threads=jp2_threads)
+
+                list(pool.map(_orig_jp2_job, orig_jobs))
+                orig_tar_path = pkg_dir / f"{identifier}_orig_jp2.tar"
+                with tarfile.open(orig_tar_path, "w") as tf:
+                    for jp2_p, arcname in orig_jp2_entries:
+                        if yield_fn:
+                            yield_fn()
+                        tf.add(jp2_p, arcname=arcname)
+                files_map[orig_tar_path.name] = digests(orig_tar_path)
+                orig_hashes = list(pool.map(digests, [p for p, _ in orig_jp2_entries]))
+            finally:
+                shutil.rmtree(orig_stack_dir, ignore_errors=True)
+        elif orig_raw_files:
             orig_zip_path = pkg_dir / f"{identifier}_orig_raw.zip"
             with zipfile.ZipFile(orig_zip_path, "w", zipfile.ZIP_STORED) as zf:  # untouched masters stored verbatim
                 for rf in orig_raw_files:
@@ -347,14 +402,12 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
                         yield_fn()
                     zf.write(rf, arcname=rf.name)
             files_map[orig_zip_path.name] = digests(orig_zip_path)
-            raw_hashes = list(pool.map(digests, orig_raw_files))
-        else:
-            raw_hashes = []
+            orig_hashes = list(pool.map(digests, orig_raw_files))
 
         cropped_zip_path: Path | None = None
         cropped_members: list[Path] = []
         cap_dir = item_dir / "capture"
-        if getattr(settings, "include_cropped_zip", True) and cap_dir.is_dir():
+        if archive_format == "legacy_zip" and getattr(settings, "include_cropped_zip", True) and cap_dir.is_dir():
             leaf_jpegs = [cap_dir / f"{leaf['leaf_number']:04d}.jpg" for leaf in leaves]
             cropped_jpegs = [p for p in leaf_jpegs if p.is_file()]
             if cropped_jpegs:
@@ -380,12 +433,15 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
 
         checksums = {
             "identifier": identifier,
+            "archive_format": archive_format,
             "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "files": files_map,
-            "zip_members": {m.name: h for m, h in zip(members, member_hashes)},
+            "zip_members": {arc: h for (_, arc), h in zip(member_entries, member_hashes)},
         }
-        if orig_zip_path and orig_raw_files:
-            checksums["orig_raw_members"] = {rf.name: h for rf, h in zip(orig_raw_files, raw_hashes)}
+        if orig_tar_path and orig_jp2_entries:
+            checksums["orig_jp2_members"] = {arc: h for (_, arc), h in zip(orig_jp2_entries, orig_hashes)}
+        elif orig_zip_path and orig_raw_files:
+            checksums["orig_raw_members"] = {rf.name: h for rf, h in zip(orig_raw_files, orig_hashes)}
         if cropped_zip_path and cropped_members:
             checksums["cropped_members"] = {cf.name: h for cf, h in zip(cropped_members, cropped_hashes)}
     (pkg_dir / f"{identifier}_checksums.json").write_text(json.dumps(checksums, indent=1))
@@ -396,6 +452,7 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
 
     out = {
         "zip": str(zip_path),
+        "archive_format": archive_format,
         "meta": str(meta_path),
         "checksums": str(pkg_dir / f"{identifier}_checksums.json"),
         "zip_files": len(members),
@@ -404,6 +461,10 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         "jp2_converted": len(jobs),
         "seconds": round(time.perf_counter() - started, 2),
     }
+    if orig_tar_path and orig_tar_path.is_file():
+        out["orig_jp2_tar"] = str(orig_tar_path)
+        out["orig_jp2_files"] = len(orig_jp2_entries)
+        out["orig_jp2_bytes"] = orig_tar_path.stat().st_size
     if orig_zip_path and orig_zip_path.is_file():
         out["orig_raw_zip"] = str(orig_zip_path)
         out["orig_raw_files"] = len(orig_raw_files)

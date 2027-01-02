@@ -2858,8 +2858,12 @@ function outputTab() {
     : outDoc === 'djvu_txt' ? (od.djvu_txt_preview || '// Plain OCR text (_djvu.txt) is created when PDF & OCR is generated.')
     : (od.meta_xml || '');
   const zipFile = od.files.find(f => f.kind === 'zip');
+  const origJp2File = od.orig_jp2_tar || od.files.find(f => f.kind === 'orig_jp2_tar');
   const croppedFile = od.cropped_zip || od.files.find(f => f.kind === 'cropped_zip');
   const origRawFile = od.orig_raw_zip || od.files.find(f => f.kind === 'orig_raw_zip');
+  const isIaPkg = (od.archive_format === 'ia_jp2') || (zipFile && zipFile.name.endsWith('_jp2.zip'));
+  const mainZipName = zipFile ? zipFile.name : `${item.identifier}${isIaPkg ? '_jp2.zip' : '_preimage.zip'}`;
+  const origTarName = origJp2File ? origJp2File.name : `${item.identifier}_orig_jp2.tar`;
   const metaFile = od.files.find(f => f.kind === 'meta');
   const chkFile = od.files.find(f => f.kind === 'checksums');
   const pdfFile = od.files.find(f => f.kind === 'pdf');
@@ -2882,7 +2886,7 @@ function outputTab() {
         </div>
         <p class="small" style="margin:6px 0 10px">${od.packaged
           ? 'These are the exact archival deliverables produced for Repub / long-term preservation.'
-          : 'Once capture finishes and you click Package (⇧↵), OpenScribe builds the JP2 preimage ZIP, metadata XML, and cryptographic checksums shown here.'}</p>
+          : 'Once capture finishes and you click Package (⇧↵), OpenScribe builds the Internet Archive JP2 ZIP (<id>_jp2.zip), Original JP2 TAR (<id>_orig_jp2.tar), metadata XML, and checksums shown here.'}</p>
         <dl class="facts" style="margin-top:4px">
           ${od.package_dir ? `<dt>Package folder</dt><dd class="num">${esc(od.package_dir)}</dd>` : ''}
           ${od.local_books_path ? `<dt>Local archive</dt><dd class="num">${esc(od.local_books_path)}</dd>` : ''}
@@ -2905,23 +2909,29 @@ function outputTab() {
           <thead><tr><th>File</th><th>Contents</th><th>Size</th><th>Actions</th></tr></thead>
           <tbody>
             <tr>
-              <td class="num"><b>${esc(item.identifier)}_preimage.zip</b></td>
-              <td class="small">${item.leaves.length} JP2s (${od.packaged ? 'archived' : 'pending package'}) + scandata.json</td>
+              <td class="num"><b>${esc(mainZipName)}</b></td>
+              <td class="small">${item.leaves.length} cropped/deskewed JP2s (${od.packaged ? 'archived' : 'pending package'}) + scandata.json</td>
               <td class="num small">${zipFile ? fmtBytes(zipFile.size) : '—'}</td>
               <td>${zipFile ? `<a class="sm primary" href="${dl('zip')}" download style="display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border:1px solid var(--ink);border-radius:6px;text-decoration:none;background:var(--ink);color:#fff;font-size:12px">Download ZIP</a>` : '<span class="small muted">Package first</span>'}</td>
             </tr>
-            <tr>
+            ${(origJp2File || isIaPkg) ? `<tr>
+              <td class="num"><b>${esc(origTarName)}</b></td>
+              <td class="small">Untouched full-frame originals compressed to JP2 (${od.packaged ? 'TAR archive' : 'pending package'})</td>
+              <td class="num small">${origJp2File ? fmtBytes(origJp2File.size) : '—'}</td>
+              <td>${origJp2File ? `<a class="sm" href="${dl('orig_jp2_tar')}" download style="padding:4px 8px;border:1px solid var(--line2);border-radius:6px;text-decoration:none;color:var(--ink);font-size:12px">Download TAR</a>` : '<span class="small muted">On package</span>'}</td>
+            </tr>` : ''}
+            ${croppedFile || !isIaPkg ? `<tr>
               <td class="num"><b>${esc(item.identifier)}_cropped.zip</b></td>
               <td class="small">Cropped &amp; deskewed working JPEGs (${item.leaves.length} leaves) + scandata.json</td>
               <td class="num small">${croppedFile ? fmtBytes(croppedFile.size) : '—'}</td>
-              <td>${croppedFile ? `<a class="sm" href="${dl('cropped_zip')}" download style="padding:4px 8px;border:1px solid var(--line2);border-radius:6px;text-decoration:none;color:var(--ink);font-size:12px">Download Cropped ZIP</a>` : '<span class="small muted">On package</span>'}</td>
-            </tr>
-            <tr>
+              <td>${croppedFile ? `<a class="sm" href="${dl('cropped_zip')}" download style="padding:4px 8px;border:1px solid var(--line2);border-radius:6px;text-decoration:none;color:var(--ink);font-size:12px">Download Cropped ZIP</a>` : '<span class="small muted">Legacy 3-ZIP only</span>'}</td>
+            </tr>` : ''}
+            ${origRawFile || !isIaPkg ? `<tr>
               <td class="num"><b>${esc(item.identifier)}_orig_raw.zip</b></td>
               <td class="small">Untouched camera raw JPEGs archived verbatim (ZIP_STORED)</td>
               <td class="num small">${origRawFile ? fmtBytes(origRawFile.size) : '—'}</td>
-              <td>${origRawFile ? `<a class="sm" href="${dl('orig_raw_zip')}" download style="padding:4px 8px;border:1px solid var(--line2);border-radius:6px;text-decoration:none;color:var(--ink);font-size:12px">Download Raw ZIP</a>` : '<span class="small muted">On package</span>'}</td>
-            </tr>
+              <td>${origRawFile ? `<a class="sm" href="${dl('orig_raw_zip')}" download style="padding:4px 8px;border:1px solid var(--line2);border-radius:6px;text-decoration:none;color:var(--ink);font-size:12px">Download Raw ZIP</a>` : '<span class="small muted">Legacy 3-ZIP only</span>'}</td>
+            </tr>` : ''}
             <tr>
               <td class="num"><b>${esc(item.identifier)}_meta.xml</b></td>
               <td class="small">Archival Dublin Core &amp; dimensions metadata ${od.meta_is_preview ? '(live preview)' : ''}</td>
@@ -2972,7 +2982,7 @@ function outputTab() {
           <h3 style="margin:0">Portal Archive Sync &amp; Verified Cleanup</h3>
           <span class="qa-pill ${archVerified ? 'ok' : (arch.sync_state === 'error' ? 'warn' : '')}">${archVerified ? `Verified (${arch.backups_count || 1} tier${arch.backups_count === 1 ? '' : 's'}) ✓` : esc(arch.sync_state || (portalEnrolled ? 'Not synced yet' : 'Portal not enrolled'))}</span>
         </div>
-        <p class="small" style="margin:0 0 8px">Syncs packaged deliverables, cropped images (<code>_cropped.zip</code>) &amp; untouched masters (<code>_orig_raw.zip</code>) to Portal Primary + Backup folders. Local deletion stays blocked until live SHA-256 verification succeeds on every configured server tier.</p>
+        <p class="small" style="margin:0 0 8px">Syncs packaged deliverables (<code>_jp2.zip</code> + <code>_orig_jp2.tar</code> or legacy 3-ZIPs) to Portal Primary + Backup folders. Local deletion stays blocked until live SHA-256 verification succeeds on every configured server tier.</p>
         ${arch.last_error ? `<div class="notice warn" style="margin:0 0 8px">${esc(arch.last_error)}</div>` : ''}
         <dl class="facts" style="margin:0 0 10px">
           <dt>Verified tiers</dt><dd class="num">${arch.backups_count ? `${arch.backups_count} folder(s)` : '—'}${arch.verified_at ? ' · ' + esc(new Date(arch.verified_at * 1000).toLocaleString()) : ''}</dd>
@@ -6635,14 +6645,15 @@ function renderStation(res) {
             <label class="f">Software<input value="${esc(cfg.station.software)}" disabled></label>
             <label class="f">Sign-in length (hours)<input data-k="session_hours" type="number" min="1" max="72" value="${esc(st.session_hours)}"></label></div></section>
         <section id="st-packaging"><h2>Packaging &amp; Repub</h2>
-          <div class="fields"><label class="f">JP2 compression ratio<input data-k="jp2_ratio" type="number" min="1" max="200" step="1" value="${esc(st.jp2_ratio)}"><span class="hint">30 ≈ 2.4 MB per 24 MP page.</span></label>
+          <div class="fields"><label class="f">Archive package format<select data-k="archive_format"><option value="ia_jp2" ${(st.archive_format || 'ia_jp2') === 'ia_jp2' ? 'selected' : ''}>IA Standard (&lt;id&gt;_orig_jp2.tar + &lt;id&gt;_jp2.zip)</option><option value="legacy_zip" ${st.archive_format === 'legacy_zip' ? 'selected' : ''}>Legacy 3-ZIP (_preimage.zip + _cropped.zip + _orig_raw.zip)</option></select><span class="hint">IA Standard saves ~70% disk &amp; upload bandwidth by storing originals as JP2 TAR and cropped pages as JP2 ZIP.</span></label>
+            <label class="f">JP2 compression ratio<input data-k="jp2_ratio" type="number" min="1" max="200" step="1" value="${esc(st.jp2_ratio)}"><span class="hint">30 ≈ 2.4 MB per 24 MP page.</span></label>
             <label class="f">JP2 workers<input data-k="jp2_workers" type="number" min="0" max="64" value="${esc(st.jp2_workers)}"><span class="hint">0 = CPUs − 1.</span></label>
             <label class="f">Repub server URL<input data-k="repub_url" value="${esc(st.repub_url || '')}" placeholder="https://repub.servantsofknowledge.in"><span class="hint">Blank or offline = saved under local books folder.</span></label>
             <label class="f">Repub API token<input data-k="repub_token" type="password" value="${esc(st.repub_token || '')}" autocomplete="off"></label></div>
           <label class="check" style="margin-top:12px"><input type="checkbox" data-k="background_jp2" ${st.background_jp2 ? 'checked' : ''}><span>Convert to JP2 in the background<small>Converts each leaf right after capture so packaging only zips.</small></span></label>
-          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_package_on_finish" ${st.auto_package_on_finish ? 'checked' : ''}><span>Auto-package in background immediately on Finish<small>Starts building JP2 ZIP, _cropped.zip, _orig_raw.zip &amp; Portal sync automatically so the operator can begin the next book without waiting.</small></span></label>
-          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="include_orig_raw_zip" ${st.include_orig_raw_zip !== false ? 'checked' : ''}><span>Include untouched raw masters (<code>_orig_raw.zip</code>)<small>Stores original uncropped camera JPEGs verbatim inside <code>&lt;id&gt;_orig_raw.zip</code> (ZIP_STORED) for server archival.</small></span></label>
-          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="include_cropped_zip" ${st.include_cropped_zip !== false ? 'checked' : ''}><span>Include cropped/deskewed JPEGs (<code>_cropped.zip</code>)<small>Archives cropped &amp; straightened working JPEGs plus <code>scandata.json</code> in <code>&lt;id&gt;_cropped.zip</code> for fast server PDF/OCR &amp; QA.</small></span></label>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_package_on_finish" ${st.auto_package_on_finish ? 'checked' : ''}><span>Auto-package in background immediately on Finish<small>Starts building the archive package &amp; Portal sync automatically so the operator can begin the next book without waiting.</small></span></label>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="include_orig_raw_zip" ${st.include_orig_raw_zip !== false ? 'checked' : ''}><span>Include uncropped original master archive (<code>_orig_jp2.tar</code> or legacy <code>_orig_raw.zip</code>)<small>In IA Standard mode, converts uncropped originals to JP2 inside <code>&lt;id&gt;_orig_jp2.tar</code> (~70% smaller than raw JPEGs).</small></span></label>
+          <label class="check" style="margin-top:8px"><input type="checkbox" data-k="include_cropped_zip" ${st.include_cropped_zip !== false ? 'checked' : ''}><span>Include cropped working JPEGs in Legacy 3-ZIP mode (<code>_cropped.zip</code>)<small>Only used in Legacy 3-ZIP mode — IA Standard mode already delivers cropped JP2s in <code>&lt;id&gt;_jp2.zip</code>.</small></span></label>
           <label class="check" style="margin-top:8px"><input type="checkbox" data-k="archive_sync_enabled" ${st.archive_sync_enabled !== false ? 'checked' : ''}><span>Auto-sync packaged archives to Portal Primary &amp; Backup folders<small>Resumable chunked transfer with SHA-256 verification across all server storage tiers.</small></span></label>
           <label class="f" style="margin-top:8px;max-width:460px">Auto-cleanup after server SHA-256 confirmation<select data-k="archive_auto_prune"><option value="full_local" ${st.archive_auto_prune === 'full_local' ? 'selected' : ''}>Remove all local book files after server &amp; backup verification (full_local)</option><option value="raw_only" ${st.archive_auto_prune === 'raw_only' ? 'selected' : ''}>Remove raw/JP2 working masters only, keep ZIPs locally (raw_only)</option><option value="off" ${!st.archive_auto_prune || st.archive_auto_prune === 'off' ? 'selected' : ''}>Off — manual cleanup only</option></select><span class="hint">Only deletes local files after live SHA-256 proof confirms Primary + every configured Backup folder on Portal matches. Never runs mid-capture.</span></label>
           <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px">

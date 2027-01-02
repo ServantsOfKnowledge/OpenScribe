@@ -684,7 +684,7 @@ def test_portal_verifies_backup_and_triggers_remote_station_cleanup(portal, tmp_
 
         st.archive_sync.sync_item(uid)
         assert client.post("/api/portal/sync").status_code == 200
-        assert (st.item_dir(uid) / "package" / "remote_clean_1_preimage.zip").is_file()
+        assert (st.item_dir(uid) / "package" / "remote_clean_1_jp2.zip").is_file()
         assert (st.item_dir(uid) / "raw" / "0000.jpg").is_file()
 
         st_info_before = portal.get(f"/api/stations/{ps['id']}").json()
@@ -692,7 +692,7 @@ def test_portal_verifies_backup_and_triggers_remote_station_cleanup(portal, tmp_
         assert st_info_before["cleanup_ready_full"] == 1
 
         # Break secondary copy temporarily -> Portal refuses to queue cleanup (409)
-        sec_book = list(secondary.rglob("remote_clean_1_preimage.zip"))[0]
+        sec_book = list(secondary.rglob("remote_clean_1_jp2.zip"))[0]
         sec_bak = sec_book.with_suffix(".bak")
         shutil.move(str(sec_book), str(sec_bak))
         fail = portal.post(f"/api/stations/{ps['id']}/cleanup", json={"mode": "full_local"})

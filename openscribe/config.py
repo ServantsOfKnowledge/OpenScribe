@@ -62,6 +62,7 @@ ROLES = ("left", "right", "insert")
 SCAN_MODES = ("book", "folio", "book_folio")
 DESTINATIONS = ("repub", "ia")
 ARCHIVE_AUTO_PRUNE_MODES = ("off", "raw_only", "full_local")
+ARCHIVE_FORMATS = ("ia_jp2", "legacy_zip")
 CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
@@ -86,7 +87,7 @@ STATION_FILE = "station.json"
 CENTRAL_KEYS = ("scanner", "scanning_center", "jp2_ratio", "jp2_workers", "background_jp2",
                 "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update",
                 "auto_assert_first", "auto_assert_last", "auto_package_on_finish",
-                "include_orig_raw_zip", "include_cropped_zip", "archive_sync_enabled", "archive_auto_prune",
+                "archive_format", "include_orig_raw_zip", "include_cropped_zip", "archive_sync_enabled", "archive_auto_prune",
                 "book_defaults", "allowed_collection_sets",
                 "session_hours", "repub_url", "repub_token")
 
@@ -169,8 +170,9 @@ class Settings:
     background_jp2: bool = True         # convert each leaf to JP2 right after it is shot
     background_process: bool = True     # run auto-deskew, crop & QA in a background thread after shot
     auto_package_on_finish: bool = False  # package immediately in background when book is marked Finished
-    include_orig_raw_zip: bool = True   # pack untouched raw/ master JPEGs into <id>_orig_raw.zip on package
-    include_cropped_zip: bool = True    # pack cropped/straightened working JPEGs + scandata.json into <id>_cropped.zip
+    archive_format: str = "ia_jp2"      # 'ia_jp2' (<id>_orig_jp2.tar + <id>_jp2.zip) or 'legacy_zip' (_preimage.zip + _orig_raw.zip + _cropped.zip)
+    include_orig_raw_zip: bool = True   # pack untouched originals (<id>_orig_jp2.tar or _orig_raw.zip) on package
+    include_cropped_zip: bool = True    # (legacy_zip only) pack cropped/straightened working JPEGs + scandata.json into <id>_cropped.zip
     archive_sync_enabled: bool = True   # sync packaged deliverables + _orig_raw.zip + _cropped.zip to Portal storage/backups
     archive_auto_prune: str = "off"     # 'off' | 'raw_only' | 'full_local' after live SHA-256 verification
     generate_pdf_ocr: bool = False      # optionally generate searchable <id>.pdf, _hocr.html[.gz], and _djvu.txt
@@ -216,7 +218,7 @@ class Settings:
     auto_update: bool = False           # automatically update when Portal advertises a newer release
 
     EDITABLE = ("scanner", "scanning_center", "scan_mode", "cameras", "sim_size", "jp2_ratio", "jp2_workers",
-                "background_jp2", "background_process", "auto_package_on_finish", "include_orig_raw_zip",
+                "background_jp2", "background_process", "auto_package_on_finish", "archive_format", "include_orig_raw_zip",
                 "include_cropped_zip", "archive_sync_enabled", "archive_auto_prune", "generate_pdf_ocr", "background_ocr", "ocr_language",
                 "pdf_identifier_qr", "pdf_qr_url_prefix", "auto_update", "require_approved_auth",
                 "auto_assert_first", "auto_assert_last", "book_defaults", "allowed_collection_sets",
@@ -299,6 +301,8 @@ class Settings:
             raise SettingsError("Local books folder cannot be empty")
         if str(self.archive_auto_prune or "off") not in ARCHIVE_AUTO_PRUNE_MODES:
             raise SettingsError(f"archive_auto_prune must be one of {ARCHIVE_AUTO_PRUNE_MODES}")
+        if str(self.archive_format or "ia_jp2") not in ARCHIVE_FORMATS:
+            raise SettingsError(f"archive_format must be one of {ARCHIVE_FORMATS}")
         b = self.book_defaults
         if b.get("page_progression") not in PAGE_PROGRESSIONS:
             raise SettingsError("Default page progression must be lr or rl")
