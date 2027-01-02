@@ -790,6 +790,114 @@ def test_missing_package_resets_to_ready_for_packaging_and_clears_server_sync_st
         station.close()
 
 
+def test_sequential_pipeline_packages_syncs_and_prunes_one_book_at_a_time_with_admin_override(tmp_path):
+    """By default, pipeline runs 1 book at a time (Package -> Sync -> Auto-Prune before next); admins can run >1 concurrently."""
+    import threading
+    import time
+
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    assert portal.put("/api/archive/settings", json={"primary_dir": str(primary)}).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "seq-pipe.local", "center_id": cid}).json()
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={
+        "archive_sync_enabled": True,
+        "archive_auto_prune": "full_local",
+        "archive_pipeline_concurrency": 1,
+    }).status_code == 200
+
+    # Create a non-admin operator account so we can test admin-only concurrency > 1 guard
+    assert portal.post("/api/users", json={
+        "name": "Operator", "username": "op@sok.in", "password": "op-password-1", "role": "agent", "center_id": cid,
+    }).status_code == 201
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        sim_size=(300, 200),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        assert station.s.archive_pipeline_concurrency == 1
+
+        op_cli = TestClient(create_app(settings=settings, station=station), headers=H)
+        assert op_cli.post("/api/auth/login", json={"username": "op@sok.in", "password": "op-password-1"}).status_code == 200
+
+        ids = []
+        for idx in (1, 2):
+            b = op_cli.post("/api/items", json={"identifier": f"seq_pipe_book_{idx}", "title": f"Seq Book {idx}"}).json()
+            u = b["id"]
+            assert op_cli.post(f"/api/items/{u}/shoot").status_code == 200
+            assert op_cli.post(f"/api/items/{u}/shoot").status_code == 200
+            assert op_cli.post(f"/api/items/{u}/finish").status_code == 200
+            ids.append(u)
+
+        # Operator cannot raise pipeline concurrency > 1
+        denied = op_cli.post("/api/archive/process-pipeline", json={"concurrency": 2})
+        assert denied.status_code == 403
+
+        # Track strict sequential timeline: Book 1 prune_full_local must finish BEFORE Book 2 package begins
+        order_log: list[tuple[str, str]] = []
+        orig_sync_item = station.archive_sync.sync_item
+
+        def tracked_sync(ident_or_uid: str, **kw):
+            it = station._item(ident_or_uid)
+            order_log.append(("sync_start", it["identifier"]))
+            res = orig_sync_item(ident_or_uid, **kw)
+            order_log.append(("sync_end", it["identifier"]))
+            return res
+
+        station.archive_sync.sync_item = tracked_sync
+
+        res = op_cli.post("/api/archive/process-pipeline", json={"concurrency": 1})
+        assert res.status_code == 200, res.text
+        assert res.json()["queued"] == 2 and res.json()["concurrency"] == 1
+
+        deadline = time.time() + 20.0
+        while time.time() < deadline:
+            s0 = station._item(ids[0])
+            s1 = station._item(ids[1])
+            j0 = station.package_job_status(ids[0]).get("state")
+            j1 = station.package_job_status(ids[1]).get("state")
+            if s0.get("local_pruned_at") and s1.get("local_pruned_at") and j0 == "done" and j1 == "done":
+                break
+            time.sleep(0.05)
+
+        assert station._item(ids[0])["local_pruned_at"] is not None
+        assert station._item(ids[1])["local_pruned_at"] is not None
+        assert [e for e in order_log] == [
+            ("sync_start", "seq_pipe_book_1"),
+            ("sync_end", "seq_pipe_book_1"),
+            ("sync_start", "seq_pipe_book_2"),
+            ("sync_end", "seq_pipe_book_2"),
+        ]
+
+        # Admin CAN raise concurrency > 1 on demand
+        admin_cli = TestClient(create_app(settings=settings, station=station), headers=H)
+        assert admin_cli.post("/api/auth/login", json={"username": "om@sok.in", "password": "portal-pass-1"}).status_code == 200
+        b3 = admin_cli.post("/api/items", json={"identifier": "seq_pipe_book_3", "title": "Seq Book 3"}).json()
+        assert admin_cli.post(f"/api/items/{b3['id']}/shoot").status_code == 200
+        assert admin_cli.post(f"/api/items/{b3['id']}/shoot").status_code == 200
+        assert admin_cli.post(f"/api/items/{b3['id']}/finish").status_code == 200
+        adm_res = admin_cli.post("/api/archive/process-pipeline", json={"concurrency": 3})
+        assert adm_res.status_code == 200 and adm_res.json()["concurrency"] == 3
+        deadline = time.time() + 15.0
+        while time.time() < deadline:
+            if station._item(b3["id"]).get("local_pruned_at"):
+                break
+            time.sleep(0.05)
+        assert station._item(b3["id"])["local_pruned_at"] is not None
+    finally:
+        station.close()
+
+
+
 
 
 

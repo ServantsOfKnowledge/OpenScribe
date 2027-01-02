@@ -924,6 +924,16 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             actor=op,
         )
 
+    @app.post("/api/archive/process-pipeline")
+    def process_archive_pipeline(body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body or {}
+        conc = b.get("concurrency")
+        return station.process_ready_pipeline(
+            concurrency=int(conc) if conc not in (None, "") else None,
+            send_to_repub=bool(b.get("send_to_repub", False)),
+            actor=op,
+        )
+
     @app.get("/api/archive/logs")
     def list_archive_logs(identifier: str = "", limit: int = 100, op: dict = Depends(current_agent)):
         return station.archive_logs(identifier=identifier, limit=limit)

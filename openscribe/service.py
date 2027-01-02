@@ -89,6 +89,10 @@ class Station:
         self._isbn_fetcher = isbn_fetcher
         self._page_num_reader = None
         self._jobs_lock = threading.Lock()
+        self._pkg_cond = threading.Condition(self._jobs_lock)
+        self._pkg_active = 0
+        self._pkg_closing = False
+        self._pkg_concurrency_override: int | None = None
         self._capture_lock = threading.Lock()
         self._capture_inflight = 0
         self._last_capture_at = 0.0
@@ -99,7 +103,7 @@ class Station:
         self._proc_pool = ThreadPoolExecutor(max_workers=min(4, max(2, workers)), thread_name_prefix="proc")
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jp2")
         self._ocr_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
-        self._pkg_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pkg")
+        self._pkg_pool = ThreadPoolExecutor(max_workers=10, thread_name_prefix="pkg")
         self.throttle = auth.LoginThrottle()
         self.log_buffer = StationLogBuffer()
         logging.getLogger("openscribe").addHandler(self.log_buffer)
@@ -138,6 +142,9 @@ class Station:
         except Exception:
             pass
         logging.getLogger("openscribe").removeHandler(self.log_buffer)
+        with self._pkg_cond:
+            self._pkg_closing = True
+            self._pkg_cond.notify_all()
         self._pkg_pool.shutdown(wait=True)
         self._capture_pool.shutdown(wait=True)
         self._proc_pool.shutdown(wait=True)
@@ -5260,8 +5267,20 @@ class Station:
             )
         return summary
 
-    def package_async(self, identifier: str, *, send_to_repub: bool = False, destination: str | None = None, actor: dict | None = None) -> dict:
-        """Enqueue packaging sequentially (1 book at a time) so operator can keep scanning without interruption bugs."""
+    def _effective_pipeline_concurrency(self) -> int:
+        val = self._pkg_concurrency_override if self._pkg_concurrency_override is not None else getattr(self.s, "archive_pipeline_concurrency", 1)
+        return max(1, min(10, int(val or 1)))
+
+    def package_async(
+        self,
+        identifier: str,
+        *,
+        send_to_repub: bool = False,
+        destination: str | None = None,
+        sync_to_server: bool | None = None,
+        actor: dict | None = None,
+    ) -> dict:
+        """Enqueue packaging -> server sync -> verified cleanup (1 book at a time by default; admin-configurable concurrency)."""
         self._require_not_maintenance("package a book")
         item = self._reconcile_missing_package(
             self._reconcile_interrupted_packaging(self._item(identifier))
@@ -5278,6 +5297,7 @@ class Station:
         report = self.qc(uid)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
+        do_server_sync = bool(self.s.archive_sync_enabled and self.portal.enrolled) if sync_to_server is None else bool(sync_to_server)
         now = time.time()
         with self._jobs_lock:
             existing = self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier)
@@ -5293,14 +5313,25 @@ class Station:
                 "started_at": None,
                 "finished_at": None,
                 "error": "",
-                "detail": "Queued for packaging…",
+                "detail": "Queued for sequential packaging & sync…",
             }
             self._pkg_jobs[uid] = job
             self._renumber_pkg_queue_locked()
             snap_job = dict(job)
 
         def _worker() -> None:
+            acquired = False
             try:
+                with self._pkg_cond:
+                    while not self._pkg_closing and self._pkg_active >= self._effective_pipeline_concurrency():
+                        self._pkg_cond.wait(timeout=0.5)
+                    if self._pkg_closing:
+                        self._pkg_jobs.pop(uid, None)
+                        self._renumber_pkg_queue_locked()
+                        return
+                    self._pkg_active += 1
+                    acquired = True
+
                 cur = self._item(uid)
                 if cur.get("state") != "ready_for_packaging":
                     with self._jobs_lock:
@@ -5359,7 +5390,6 @@ class Station:
                         uid, archive_sync_state="pending", archive_last_error="",
                         archive_verified_at=None, archive_backups_count=0, raw_pruned_at=None, local_pruned_at=None,
                     )
-                    self.archive_sync.wake()
                 else:
                     self.store.set_archive_sync(
                         uid, archive_sync_state="", archive_last_error="",
@@ -5376,6 +5406,28 @@ class Station:
                     upload_res = self.queue_upload(cur_ident, actor)
                 else:
                     self._notify_mantapa(uid, immediate=True)
+
+                sync_res = None
+                sync_note = ""
+                if do_server_sync and self.s.archive_sync_enabled and self.portal.enrolled and not self._pkg_closing:
+                    with self._jobs_lock:
+                        self._pkg_jobs[uid]["phase"] = "syncing"
+                        self._pkg_jobs[uid]["detail"] = "Syncing to Portal & verifying SHA-256…"
+                    try:
+                        sync_res = self.archive_sync.sync_item(uid)
+                        pr_info = sync_res.get("auto_pruned") or {}
+                        if pr_info.get("deleted_files"):
+                            sync_note = f"Synced to Portal & pruned {pr_info['deleted_files']} local file(s) ({pr_info.get('mode')})"
+                        elif sync_res.get("state") == "verified":
+                            sync_note = "Packaged & verified on Portal ✓"
+                    except Exception as sync_exc:
+                        sync_note = f"Packaged (Portal sync deferred: {sync_exc})"
+
+                detail_msg = (
+                    sync_note
+                    or (upload_res.get("detail") if isinstance(upload_res, dict) and upload_res.get("detail") else "")
+                    or f"Packaged {summary['zip_files']} files in {summary['seconds']} s"
+                )
                 with self._jobs_lock:
                     self._pkg_jobs[uid].update({
                         "identifier": cur_ident,
@@ -5384,8 +5436,8 @@ class Station:
                         "finished_at": time.time(),
                         "summary": summary,
                         "upload": upload_res,
-                        "detail": (upload_res.get("detail") if isinstance(upload_res, dict) and upload_res.get("detail")
-                                   else f"Packaged {summary['zip_files']} files in {summary['seconds']} s"),
+                        "sync": sync_res,
+                        "detail": detail_msg,
                     })
             except Exception as exc:
                 try:
@@ -5401,9 +5453,63 @@ class Station:
                         "error": str(exc), "detail": f"Background packaging failed: {exc}",
                     })
                     self._renumber_pkg_queue_locked()
+            finally:
+                if acquired:
+                    with self._pkg_cond:
+                        self._pkg_active = max(0, self._pkg_active - 1)
+                        if self._pkg_active == 0 and not any(
+                            v.get("state") in ("queued", "running") for v in self._pkg_jobs.values()
+                        ):
+                            self._pkg_concurrency_override = None
+                        self._pkg_cond.notify_all()
 
         self._pkg_pool.submit(_worker)
         return {"queued": True, "package_job": snap_job, "item": self.get_item(uid)}
+
+    def process_ready_pipeline(
+        self,
+        *,
+        concurrency: int | None = None,
+        send_to_repub: bool = False,
+        actor: dict | None = None,
+    ) -> dict:
+        """Process ready_for_packaging books sequentially (1 at a time by default, or higher concurrency for admin)."""
+        self._require_not_maintenance("run the packaging & sync pipeline")
+        if concurrency is not None:
+            conc_i = int(concurrency)
+            if not 1 <= conc_i <= 10:
+                raise WorkflowError("Pipeline concurrency must be between 1 and 10", 422)
+            if conc_i > 1 and str((actor or {}).get("role") or "") != "admin":
+                raise WorkflowError("Only admins can run more than 1 book at a time in the package & sync pipeline.", 403)
+            with self._pkg_cond:
+                self._pkg_concurrency_override = conc_i
+                self._pkg_cond.notify_all()
+
+        if self.s.archive_sync_enabled and self.portal.enrolled:
+            self.archive_sync.wake()
+
+        queued_ids: list[str] = []
+        skipped: list[dict] = []
+        ready_items = sorted(
+            (it for it in self.store.list_items() if self._reconcile_missing_package(it).get("state") == "ready_for_packaging"),
+            key=lambda x: float(x.get("updated_at") or x.get("created_at") or 0.0),
+        )
+        for it in ready_items:
+            ident = it["identifier"]
+            try:
+                res = self.package_async(it["id"], send_to_repub=send_to_repub, sync_to_server=True, actor=actor)
+                if not res.get("already_running"):
+                    queued_ids.append(ident)
+            except Exception as exc:
+                skipped.append({"identifier": ident, "error": str(exc)})
+
+        return {
+            "ok": len(skipped) == 0,
+            "queued": len(queued_ids),
+            "identifiers": queued_ids,
+            "skipped": skipped,
+            "concurrency": self._effective_pipeline_concurrency(),
+        }
 
     def package_job_status(self, identifier: str) -> dict:
         key = self._job_key(identifier)
@@ -5989,7 +6095,7 @@ class Station:
         self._wait_processing(uid)
         with self._jobs_lock:
             pjob = self._pkg_jobs.get(uid) or {}
-            if pjob.get("state") == "running":
+            if pjob.get("state") == "running" and pjob.get("phase") not in ("syncing", "done"):
                 raise WorkflowError("Packaging is currently running; wait until it finishes and syncs.", 409)
 
         pre_zip = self._find_main_archive(pkg_dir, ident)

@@ -395,7 +395,7 @@ class ArchiveSyncWorker:
             return None
         if verify is not None and not verify.get("safe_to_delete"):
             return None
-        if hasattr(self.station, "is_capturing") and self.station.is_capturing():
+        if hasattr(self.station, "is_capturing") and self.station.is_capturing(0.3):
             return None
         try:
             res = self.station.prune_verified_local(
