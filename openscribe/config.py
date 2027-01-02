@@ -66,7 +66,7 @@ ARCHIVE_FORMATS = ("ia_jp2", "legacy_zip")
 CAMERA_BACKENDS = ("simulated", "gphoto2", "ptp", "http", "v4l2", "mobile")
 PAGE_PROGRESSIONS = ("lr", "rl")
 DEFAULT_ROTATION = {"left": -90, "right": 90, "insert": 90}
-APP_VERSION = "0.4.2"
+APP_VERSION = "0.4.3"
 DEFAULT_MANTAPA_URL = "https://mantapa.servantsofknowledge.in"
 
 

@@ -1,8 +1,8 @@
 # SOK OpenScribe Server Archive, Multi-Tier Backups & Maintenance Admin Guide
 
-**Publisher:** Servants of Knowledge (`servantsofknowledge.in`) · **Release:** v0.4.0 · Takshashila
+**Publisher:** Servants of Knowledge (`servantsofknowledge.in`) · **Release:** `v0.4.3 · Takshashila`
 
-This administrator manual covers storage architecture, configuring **Primary / Secondary / Tertiary** archive folders on OpenScribe-Portal, tuning background packaging without degrading live camera capture, monitoring active backend work before disk maintenance, pausing the fleet in **Maintenance Mode**, and running pre-production stress tests.
+This administrator manual covers storage architecture (`_jp2.zip` + `_orig_jp2.tar` IA Standard vs legacy), configuring **Primary / Secondary / Tertiary** archive folders on OpenScribe-Portal, sequential background packaging (`archive_pipeline_concurrency`), async commit/verify polling, converting legacy 3-ZIP and external **Repub Source/Derived** catalogs on Portal (`#/system`), monitoring active backend work, pausing the fleet in **Maintenance Mode**, and running pre-production stress tests.
 
 ---
 
@@ -12,10 +12,10 @@ OpenScribe separates fast local station capture from durable multi-tier server p
 
 | Location | Contents | Purpose |
 | --- | --- | --- |
-| Station `<data>/items/<item_uuid>/raw/` | Untouched camera JPEGs | Immutable originals preserved verbatim (`_orig_raw.zip` builds from here) |
-| Station `<data>/items/<item_uuid>/package/` | `_preimage.zip`, `_orig_raw.zip`, `_meta.xml`, `_checksums.json`, optional PDF/hOCR | Archival deliverable bundle queued for Portal sync |
+| Station `<data>/items/<item_uuid>/raw/` | Untouched camera JPEGs | Masters packaged into `<id>_orig_jp2.tar` (default `ia_jp2`) or `<id>_orig_raw.zip` (`legacy_3zip`) |
+| Station `<data>/items/<item_uuid>/package/` | `<id>_jp2.zip`, `<id>_orig_jp2.tar` (or legacy 3-ZIPs), `_meta.xml`, `_checksums.json`, optional PDF/hOCR | Archival deliverable bundle queued sequentially (`archive_pipeline_concurrency=1`) for Portal sync |
 | Portal **Primary Folder** | `<primary>/<center>/<station>/<item_uuid>/` | Active NAS / RAID volume holding verified deliverables + `.archive_manifest.json` |
-| Portal **Secondary Backup** | `<secondary>/<center>/<station>/<item_uuid>/` | Local independent backup array / hot-swap enclosure |
+| Portal **Secondary Backup** | `<secondary>/<center>/<station>/<item_uuid>/` | Local independent backup array / hot-swap enclosure (optional before station prune) |
 | Portal **Tertiary Backup** | `<tertiary>/<center>/<station>/<item_uuid>/` | Offsite / cold-storage mount |
 
 ### Configuring Storage Folders on Portal (`#/system`)
@@ -96,5 +96,13 @@ Verify:
 
 - Stations cannot execute **`Prune raw masters` (`raw_only`)** or **`Clean all local files` (`full_local`)** unless local checksums pass **and** a live Portal `POST /api/station/archive/verify` confirms Primary + every enabled Backup folder currently match on disk.
 - Every init, resume, commit, replication, blocked prune, and completed prune is permanently recorded in:
-  - **Portal:** `archive_sync_logs` (viewable in `#/system` and `#/books/<station>/<identifier>`)
+  - **Portal:** `archive_sync_logs` (viewable in `#/system` and `#/books/<station>/<identifier>`) and `external_catalog` (Repub Source/Derived audit log under `#/system` → Repub Converter)
   - **Station:** `archive_sync_log` inside `station.db` (viewable on **Book → Output → Audit log**)
+
+---
+
+## 7. Release Documentation Note
+
+- **`v0.4.3 · Takshashila`:** Sequential pipeline (`archive_pipeline_concurrency=1`), async `?async=1` commit/verify polling, live `server_archive_books` sync reconciliation, missing-package reset, and Portal **Repub Source/Derived Catalog Converter** (`#/system`).
+- **`v0.4.2 · Takshashila`:** Switched default deliverables to `_jp2.zip` + `_orig_jp2.tar`, added 1-click **Convert Legacy → IA JP2**, per-station storage table & backup calculator, Final QA + server PDF/OCR extraction, and Primary-only station cleanup option.
+- **`v0.4.0–0.4.1 · Takshashila`:** Resumable chunked archive sync, multi-tier backup replication, live work monitor, Fleet Maintenance Pause, and stress harness.

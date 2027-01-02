@@ -3,7 +3,7 @@
 # SOK OpenScribe — Product & Architecture Document
 
 **Open-Source Archival Book Digitization Station & Central Fleet Operations Portal**  
-*Publisher & Developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) · Architecture & Engineering: Omshivaprakash*
+**Release:** `v0.4.3 · Takshashila` · *Publisher & Developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) · Architecture & Engineering: Omshivaprakash*
 
 ---
 
@@ -125,4 +125,4 @@ stateDiagram-v2
 - **Spatial Resolution & Zero-Loss Crop**: Targets $\ge 300\text{–}360\text{ PPI}$ with `crop_image()` performing strict 1:1 NumPy slices (no downsampling) while keeping raw masters intact.
 - **Color & Metrology**: Enforces opening Left `Color Card` + Right `Cover`, visual HSV chromatic patch validation, dual `cm/mm` + `in` calibrated canvas scales, and standard bibliographic dimensions in `scandata.json` & `*_meta.xml`.
 - **Self-QA & Edge Alerts**: Live checks for blur, under/overexposure, uneven illumination gradients, specular glare hotspots, Left/Right lamp imbalance, skew, and missing Color Cards with per-spread attention banners and floating edge popups.
-- **Test Verification & Benchmark Study**: `OpenScribe` (**136 passing automated tests**) + `OpenScribe-Portal` (**29 passing automated tests**). See the [Market & Competitive Feature Comparison Study](market_comparison.md) (`/guide#compare`) for a side-by-side analysis against BookDrive Capture, IA Scribe3, ScanTailor, and enterprise suites (Zeutschel OmniScan, i2S LIMB, Treventus ScanGate).
+- **Test Verification & Benchmark Study**: `OpenScribe` (**165 passing automated tests**) + `OpenScribe-Portal` (**53 passing automated tests**). See the [Market & Competitive Feature Comparison Study](market_comparison.md) (`/guide#compare`) and [Sync to Server, Final QA & Repub Workflow](sync_qa_and_correction_workflow.md) for current `v0.4.3 · Takshashila` behavior (IA Standard `_jp2.zip` + `_orig_jp2.tar`, sequential packaging/sync, async Portal upload polling, Final QA, and the Portal Repub Source/Derived Catalog Converter).

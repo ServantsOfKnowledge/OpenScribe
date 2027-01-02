@@ -1,6 +1,8 @@
 # SOK OpenScribe
 
-Archival book capture station — developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) (Publisher: Servants of Knowledge; Lead Architect & Maintainer: Omshivaprakash). Drive paired DSLRs via pre-warmed persistent `gphoto2 --shell` sessions with background keep-alive (`Book`, `Folio alone`, or `Book + Folio` with insert-only folio preview), shoot continuously with **`Space` or `F13` USB foot pedal** in a **Full-Screen Scribing Workspace (`E`)** using a **single-decode 24 MP in-memory CV pipeline, isolated capture/processing pools, 1/4 DCT preview thumbnails, zero-copy hardlinks & `O(1)` undo**, focus **Title** first in **New book** to auto-generate unique **Unicode-transliterated IA identifiers (`5–80` chars)** locked until **Edit** across New Book / Details / Metadata, follow **Book Prep → Auto-Applied Laser Preset (auto book-size detection) & 1-Click Batch Spread Crop/Deskew → Spread `←`/`→` Navigation**, track **Date created / Last modified** + date filters & **Remove from queue** on Books, count book pages from **`0` starting at Cover** (excluding opening/closing Color Cards from deliverable PDFs while stamping a transparent identifier QR code on Spread 2 Page 1), run **Package & Next book** asynchronously (`opj_compress` + parallel checksums), inspect OCR + ISBN metadata with **Metadata & Rights (`M`)**, launch from a **Desktop Tray Applet** (`install-desktop --tray --autostart`), trigger **Restart service** locally or remotely, and sync releases from [OpenScribe-Portal](https://github.com/ServantsOfKnowledge/OpenScribe-Portal).
+**Release:** `v0.4.3 · Takshashila` · Documentation synced with `v0.4.3` ([CHANGELOG](CHANGELOG.md))
+
+Archival book capture station — developed by [Servants of Knowledge (servantsofknowledge.in)](https://servantsofknowledge.in) (Publisher: Servants of Knowledge; Lead Architect & Maintainer: Omshivaprakash). Drive paired DSLRs via pre-warmed persistent `gphoto2 --shell` sessions with background keep-alive (`Book`, `Folio alone`, or `Book + Folio` with insert-only folio preview), shoot continuously with **`Space` or `F13` USB foot pedal** in a **Minimal / Full-Screen Scribing Workspace (`E`)**, use a **single-decode 24 MP in-memory CV pipeline, isolated capture/processing pools, 1/4 DCT preview thumbnails with immutable HTTP caching, zero-copy hardlinks, single-leaf surgical `.undo/` & capped retakes**, focus **Title** first in **New book** to auto-generate unique **Unicode-transliterated IA identifiers (`5–80` chars)** locked until **Edit**, detect & repair pagination errors from the beginning (**Start p. 1 from beginning**), package sequentially (`archive_pipeline_concurrency=1`) into **IA Standard (`<id>_jp2.zip` + `<id>_orig_jp2.tar`)** or Legacy 3-ZIPs, stream resumable async chunked uploads (`?async=1`) with SHA-256 verification to [OpenScribe-Portal](https://github.com/ServantsOfKnowledge/OpenScribe-Portal) (where **Final QA**, server PDF/OCR builds, and the **Repub Source/Derived Catalog Converter** run) or directly to **Repub / `scribe_books/`**, inspect OCR + ISBN metadata with **Metadata & Rights (`M`)**, launch from a **Desktop Tray Applet** (`install-desktop --tray --autostart`), trigger **Restart service** locally or remotely, and navigate cleanly on mobile or desktop via the responsive popover menu.
 
 ## Architecture: Local Station + Central Portal
 
@@ -65,7 +67,7 @@ Manual run:
 pip install -r requirements.txt
 python -m openscribe          # http://127.0.0.1:8000 (or set OPENSCRIBE_PORT=8001 OPENSCRIBE_HTTPS_PORT=8443)
 python -m openscribe update   # check/pull fast-forward updates on native git checkouts
-pytest                        # 136 passing automated tests (after: pip install -r requirements-dev.txt)
+pytest                        # 165 passing automated tests (after: pip install -r requirements-dev.txt)
 ```
 
 ## Docker Bottlenecks & Notes
@@ -83,3 +85,13 @@ Full documentation: [docs/README.md](docs/README.md) · Handbook: [docs/openscri
 - **[Archival LED Lighting Procurement Guide](docs/led_procurement_guide.md)** ([PDF](docs/SOK_OpenScribe_LED_Procurement_Guide.pdf)) — CRI ≥ 95 (`R9 ≥ 85`), 5000K–5600K flicker-free DC bar / studio panel specs, upright V-cradle `45°` diagram, and Indian BOM.
 - **[Camera Alternatives vs. APS-C Baseline](docs/camera_comparison_aps_c.md)** ([PDF](docs/SOK_OpenScribe_Camera_Comparison.pdf)) — Side-by-side optical & PPI audit of Sony A6000–A6400 / Canon M50 II vs RPi Cam 3/HQ/AI, Radxa, and OBSBOT webcams/PTZ.
 - **[USB Shutter Buttons & Foot Pedals Guide](docs/usb_shutter_and_foot_pedals.md)** ([PDF](docs/SOK_OpenScribe_USB_Triggers_Guide.pdf)) — `F13` zero-typing foot pedals and DIY cradle dome switch triggers with Indian supplier links.
+
+## Documentation by Release
+
+Station and Portal documentation tracks each release (`vX.Y.Z · Codename` pill in the top bar; full notes in [CHANGELOG.md](CHANGELOG.md)):
+
+- **`v0.4.3 · Takshashila`** — Sequential 1-at-a-time Package/Sync/Prune queue, packaging revisit guard & missing-package reset, async `?async=1` commit/verify polling, Portal live archive reconciliation, Repub Source/Derived Catalog Converter (`Portal #/system`), fast paginated `Pages` + thumbnail caching, 1-retake cap & redundant copy cleanup, beginning-first pagination repair, responsive mobile popover menu, and updated Repub/Archive workflow docs.
+- **`v0.4.2 · Takshashila`** — IA Standard `<id>_jp2.zip` + `<id>_orig_jp2.tar` format (~70% space savings), Station & Portal Legacy 3-ZIP → IA JP2 converters, Portal Final QA & server PDF/OCR builds, surgical undo / capped upright / retake compaction, minimal full-screen Scan UI, and parallel chunked spread edge cropping.
+- **`v0.4.1 · Takshashila`** — Quiesced updates/restarts (pausing capture & archive transfers cleanly before restart), tag-safe updater (`--force --tags`), and SemVer `bump-version.py`.
+- **`v0.4.0 · Takshashila`** — Auto-package on Finish, resumable 4 MiB chunked server archive sync, multi-tier server storage + verified safe local prune, and Fleet Maintenance Pause.
+- **`v0.3.0 · Nalanda`** — UUID item folders (`items/<uuid>/`), Title-first transliterated identifiers, SOK Mantapa auth/sync, turnkey `.deb`/`.dmg`/`.exe`/`.whl` installers, and Handbook/Guides PDF bundle.

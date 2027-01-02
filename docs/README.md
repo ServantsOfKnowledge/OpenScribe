@@ -1,10 +1,12 @@
 # OpenScribe
 
+**Release:** `v0.4.3 · Takshashila` · Documentation updated for `v0.4.3` ([CHANGELOG](../CHANGELOG.md))
+
 See also the full **[SOK OpenScribe Handbook (Complete Book)](openscribe_handbook.md)** (live at `/handbook`, 5.5 × 8.5 in PDF at [SOK_OpenScribe_Handbook.pdf](SOK_OpenScribe_Handbook.pdf), EPUB 3 at [SOK_OpenScribe_Handbook.epub](SOK_OpenScribe_Handbook.epub)), **[Sync to Server, Final QA & Correction Workflow](sync_qa_and_correction_workflow.md)** ([PDF](SOK_OpenScribe_Sync_QA_Correction_Guide.pdf)), **[Server Archive & Maintenance Admin Guide](server_archive_admin_guide.md)** ([PDF](SOK_OpenScribe_Server_Archive_Admin_Guide.pdf)), **[Server Archive Sync & Multi-Tier Backups](server_archive_sync.md)**, **[Remote Center Quick Start (For Anyone)](remote_station_quick_start.md)** ([PDF](SOK_OpenScribe_Remote_Quick_Start.pdf)), **[Packaging, Distribution & Access Control](packaging_and_distribution.md)**, **[OpenScribe Station Feature Handout (PDF)](SOK_OpenScribe_Handout.pdf)** (live at `/handout`), **[Archival LED Lighting Procurement Guide](led_procurement_guide.md)** ([PDF](SOK_OpenScribe_LED_Procurement_Guide.pdf)), **[Camera Comparison vs. APS-C Baseline](camera_comparison_aps_c.md)** ([PDF](SOK_OpenScribe_Camera_Comparison.pdf)), **[USB Shutter & Foot Pedals Guide](usb_shutter_and_foot_pedals.md)** ([PDF](SOK_OpenScribe_USB_Triggers_Guide.pdf)), **[Product & System Architecture Guide](product_overview.md)** (`/guide#arch`), **[Product Marketing Brochure](product_brochure.md)** (`/guide#brochure`), and **[Market & Competitive Comparison Study](market_comparison.md)** (`/guide#compare`).
 
 A capture station: describe a book, shoot left and right pages and inserts, review and retake,
-build the `<identifier>_preimage.zip` package (plus optional searchable PDF, `_hocr.html.gz`, and `_djvu.txt`),
-and hand it to Repub or stage locally in `scribe_books/<identifier>/`.
+package sequentially into **IA Standard (`<id>_jp2.zip` + `<id>_orig_jp2.tar`)** or Legacy 3-ZIPs (`_preimage.zip` + `_cropped.zip` + `_orig_raw.zip`) with optional searchable PDF, `_hocr.html.gz`, and `_djvu.txt`,
+and either **sync to OpenScribe-Portal Server Archive** (for **Final QA**, backup replication, verified station disk cleanup & Repub catalog conversion) or **hand off to Repub** / stage locally in `scribe_books/<identifier>/`.
 
 ## Run it
 
@@ -80,7 +82,7 @@ centers, stations, people and collection sets in one place and shows every stati
 - **Revoked** in the portal: the station says so on the Station page and keeps working with its cached copy.
 - **Disconnect** returns the station to running on its own: it keeps the current settings and turns the
   portal's agents into local agents.
-- Packages still go from the station straight to Repub; the portal only tracks their status.
+- Packages can go either **direct from station to Repub** (or `scribe_books/<id>/`) **and/or via OpenScribe-Portal Server Archive (`ia_jp2`)** where **Final QA**, backup replication, server PDF/OCR builds, and **Repub Source / Derived Catalog Conversion (`#/system`)** take place.
 
 Files in the data folder: `portal.json` (address, station token, sync cursors), `portal_config.json` (last
 answer), `collection_sets.json` (sets from the portal).
@@ -119,7 +121,7 @@ The interactive 4-step bar on each book tracks the active stage (`1 Capture` →
 1. **Calibrate & Configure Station.** Set **Default scanning type** (`Book`, `Folio alone`, or `Book + Folio`) in **Station → Settings** or **Cameras** (saved immediately on click), restrict **Allowed collections** & pick a **Default collection** under **Station → Collection sets** (or in OpenScribe-Portal), and test/rotate **Test shot** previews. In **Calibrate**, live camera sample previews (`POST /api/cameras/{role}/preview`) rotate visually (`↻ 90°`) with a `TOP ↑` guide and an **embedded hands-free scroll-zoom magnifier** (`10%–400%`, click to pin) before shooting.
 2. **Capture (Title-First Unicode IDs, Continuous Shooting & Spread Controls).** Press **`N`** to start a book—cursor starts in **Title**, typing in English or any Unicode script transliterates cleanly on the fly into a unique Internet Archive identifier (`5–80` chars) with a remembered station prefix (`id_prefix`), and the identifier stays **locked until `Edit` is clicked** across New Book, **Details**, and **Metadata & Rights (`M`)**. Fill `Creator`, `Publisher`, `Date`, `ISBN`, and allowed `Collection set` (`PPI` & `Scanning type` inherit automatically). Opening Capture pre-warms persistent `gphoto2 --shell` sessions (with automatic idle keep-alive and macOS USB claim protection). **Capture** & **Pages** open in **Full-Screen Scribing Mode (`E`)** while retaining the compact 4-step pipeline bar. Shoot via **`Space` or `F13` USB foot pedal**: opening spread shoots Left `Color Card` (leaf 0) + Right `Cover` (leaf 1, **Book Page Count** starts at `0` for Cover), new books inherit the previous **laser preset** (and automatically infer **physical book size** from detected/locked laser borders), locked lasers skip redundant per-spread edge detection while isolated capture/processing pools enable uninterrupted continuous shooting, and `←`/`→` arrows step cleanly by **spread** while **Auto-crop (`K`)** & **Auto-deskew (`W`)** operate on the full spread in 1 click unless one leaf is selected. Every leaf preview keeps the **embedded hands-free scroll-zoom corner magnifier** visible (`click to pin · scroll to zoom`) without holding the mouse. On the **Books** queue page, trace work using **Date created** and **Last modified** columns, clickable column sort headers, date-range filters, and **Remove from queue** (`Trash` button) for cleaning up test items.
 3. **Review.** **Finish capture** automatically transitions to **Pages** (which stays full screen `E`). Tag key pages (`3` Title, `4` Technical, `5` Index), use **Metadata & Rights (`M`)** to confirm OCR + ISBN lookups and copyright/IA license settings (identifier remains locked unless **Edit** is clicked), apply non-destructive 1:1 spread or single-leaf crop/deskew/skew, or inspect via the pinned scroll-zoom magnifier and full-res view (`F`).
-4. **Package, Async Queue (`Package & Next book`) & Send to Repub.** Uses `opj_compress` (when installed, falling back to Pillow OpenJPEG) + parallel `ThreadPoolExecutor` checksums to build `scandata.json`, `_meta.xml`, and cryptographic digests, or queue **Package & Next book** to process packaging + OCR/PDF + Repub upload in the background (tracked live by the header `Bg Packaging` badge) while immediately shooting the next book. When deliverable PDF + OCR generation is enabled, opening and closing **Color Card** pages remain in `<identifier>_preimage.zip` and `raw/` while being excluded from `<identifier>.pdf`, and Spread 2 Page 1 (leaf 2, right after Cover) embeds a **transparent** book identifier QR badge (`pdf_identifier_qr` + `pdf_qr_url_prefix`). Click **4 Send to Repub** (or `Shift+Enter`) to submit to Repub or stage in `scribe_books/<identifier>/`.
+4. **Package, Sequential Queue (`Package & Next book`) & Sync to Server / Repub.** Uses `opj_compress` (when installed, falling back to Pillow OpenJPEG) + parallel `ThreadPoolExecutor` checksums to build **IA Standard (`<id>_jp2.zip` + `<id>_orig_jp2.tar`)** (or Legacy 3-ZIPs), `scandata.json`, `_meta.xml`, and cryptographic digests **one book at a time (`archive_pipeline_concurrency=1` default)** so low-disk stations never choke, or queue **Package & Next book** in the background while immediately shooting the next book. Revisiting a packaging book keeps its live progress and blocks edits; missing unpruned packages reset cleanly to `ready_for_packaging`. When deliverable PDF + OCR generation is enabled, opening and closing **Color Card** pages remain in `<id>_jp2.zip` and `<id>_orig_jp2.tar` while being excluded from `<id>.pdf`, and Spread 2 Page 1 (leaf 2, right after Cover) embeds a **transparent** book identifier QR badge (`pdf_identifier_qr` + `pdf_qr_url_prefix`). `ArchiveSyncWorker` uploads via async chunked transfers (`?async=1` commit/verify polling) to Portal Primary/Backup storage (and safely prunes local raw/book files once verified), while **4 Send to Repub** (or `Shift+Enter`) submits directly to Repub or stages in `scribe_books/<identifier>/`.
 
 QC blocks packaging when leaf 0 is not a Color Card, the last spread has no Color Card, leaf
 numbers have gaps, or there are fewer than two spreads. It warns when leaf 1 is not a Cover or a
@@ -128,16 +130,23 @@ Color Card sits mid-book (the usual sign of a reopened book whose old last sprea
 Book states use the scribe's event names:
 `identifier_assigned → scribing → ready_for_packaging → packaging → packaging_completed → upload_queued`
 (and `under_correction` when Repub requests leaf replacements).
-Reopen goes back to `scribing` from `ready_for_packaging` or `packaging_completed`. There is no
+Reopen goes back to `scribing` from `ready_for_packaging`, `packaging_completed`, or `local_queued` (clears stale packages & Repub state). There is no
 free-form state change.
 
-## Package (matches the sample preimage)
+## Package Formats (`ia_jp2` default vs Legacy 3-ZIP)
 
 ```
-<identifier>_preimage.zip    0000.jp2 ... NNNN.jp2 (unrotated) + scandata.json at the root
+IA Standard (default archive_format = "ia_jp2", ~70% smaller):
+<identifier>_jp2.zip         <identifier>_jp2/0000.jp2 ... NNNN.jp2 + scandata.json
+<identifier>_orig_jp2.tar    <identifier>_orig_jp2/<identifier>_orig_0000.jp2 ... NNNN.jp2
 <identifier>_meta.xml        book fields, collection set, station identity, ppi, image count
-<identifier>_checksums.json  md5, sha1, crc32, sha256 for the zip, the xml and every zip member
+<identifier>_checksums.json  md5, sha1, crc32, sha256 manifests
+
+Legacy 3-ZIP (optional archive_format = "legacy_3zip"):
+<identifier>_preimage.zip + <identifier>_cropped.zip + <identifier>_orig_raw.zip + _meta.xml + _checksums.json
 ```
+
+See [Sync, Final QA, Corrections & Repub Catalog Workflow](sync_qa_and_correction_workflow.md) and root [README Documentation by Release](../README.md#documentation-by-release) for full release history.
 
 `scandata.json`: `bookData.ppi` and one entry per leaf (`pageType`, `ppi`, `rotateDegree`,
 `origFileName`, `cameraTime`), using the book's ppi; leaf 0 has no `origFileName`, as in the sample.

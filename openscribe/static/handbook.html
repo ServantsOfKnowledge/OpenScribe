@@ -141,12 +141,12 @@
         <thead><tr><th style="width:30%">Field</th><th>Publication &amp; Technical Specification</th></tr></thead>
         <tbody>
           <tr><td><b>Title</b></td><td><i>The SOK OpenScribe Handbook</i> — Archival Book &amp; Manuscript Digitization Operations Manual</td></tr>
-          <tr><td><b>Software Edition</b></td><td>OpenScribe Station v0.3.0 · Nalanda &middot; OpenScribe-Portal v0.3.0 · Nalanda (December 2026)</td></tr>
+          <tr><td><b>Software Edition</b></td><td>OpenScribe Station v0.4.3 · Takshashila &middot; OpenScribe-Portal v0.4.3 · Takshashila (Updated per release)</td></tr>
           <tr><td><b>Format &amp; Production</b></td><td>5.5 &times; 8.5 in (139.7 &times; 215.9 mm) Digest Handbook (PDF); Reflowable EPUB 3 (MathML, TOC depth 2); Station Web Edition (<code>/handbook</code>)</td></tr>
           <tr><td><b>Publisher &amp; Developed By</b></td><td><a href="https://servantsofknowledge.in" target="_blank" rel="noopener">Servants of Knowledge</a> (<code>servantsofknowledge.in</code>)</td></tr>
           <tr><td><b>Architecture &amp; Author</b></td><td>Omshivaprakash (Lead Architect &amp; Maintainer)</td></tr>
           <tr><td><b>Source Repositories</b></td><td><code>github.com/ServantsOfKnowledge/OpenScribe</code> &middot; <code>OpenScribe-Portal</code></td></tr>
-          <tr><td><b>Automated Verification</b></td><td>165 automated tests passing (136 OpenScribe Station + 29 OpenScribe-Portal)</td></tr>
+          <tr><td><b>Automated Verification</b></td><td>218 automated tests passing (165 OpenScribe Station + 53 OpenScribe-Portal)</td></tr>
           <tr><td><b>Intended Audience</b></td><td>Scribe Operators, Reading-Room Supervisors, Shift Managers, Hardware Engineers &amp; System Administrators</td></tr>
         </tbody>
       </table>
@@ -181,8 +181,8 @@
         <thead><tr><th>Tier</th><th>Software</th><th>Responsibilities</th><th>Connectivity</th></tr></thead>
         <tbody>
           <tr><td><b>Capture Station</b></td><td><code>openscribe</code> (:8001 / :8443)</td><td>Drives cameras, saves untouched <code>raw/</code> JPEGs, runs Self-QA, slices 1:1 crops, encodes JP2s, extracts Title/Technical OCR &amp; ISBN proposals, keeps 10-step undo, builds ZIP/PDF packages.</td><td>Local USB &amp; disk; operates <b>100% offline</b>.</td></tr>
-          <tr><td><b>Central Portal</b></td><td><code>OpenScribe-Portal</code> (:8100)</td><td>Manages scanning centers, enrollment codes, central policies (<code>CENTRAL_KEYS</code>), collection sets, operators, hardware diagnostics telemetry &amp; book ledgers.</td><td>30 s JSON heartbeat; never moves book images.</td></tr>
-          <tr><td><b>Downstream Archive</b></td><td>Repub / IA or <code>scribe_books/</code></td><td>Receives <code>_preimage.zip</code>, <code>_meta.xml</code>, <code>_checksums.json</code>, optional PDF/OCR, and triggers <code>under_correction</code> retakes.</td><td>Async HTTP upload or offline SSD handoff.</td></tr>
+          <tr><td><b>Central Portal</b></td><td><code>OpenScribe-Portal</code> (:8100)</td><td>Manages centers, enrollment, <code>CENTRAL_KEYS</code>, Primary/Secondary/Tertiary archives, Final QA + PDF/OCR builds, Repub Source/Derived Catalog Converter, and release updates.</td><td>30 s JSON heartbeat + async chunked sync.</td></tr>
+          <tr><td><b>Downstream Archive</b></td><td>Repub / IA or <code>scribe_books/</code></td><td>Receives IA Standard (<code>_jp2.zip</code> + <code>_orig_jp2.tar</code>) or legacy packages, Final QA release tags, and <code>under_correction</code> retakes.</td><td>Portal Final QA release, async HTTP, or offline SSD.</td></tr>
         </tbody>
       </table>
       <h3>1.2 Market Comparison &amp; Institutional Positioning</h3>
@@ -474,8 +474,9 @@ python -m openscribe install-desktop --tray --autostart --url https://127.0.0.1:
         <thead><tr><th>Task</th><th>Cadence</th><th>Exact Target / Command</th></tr></thead>
         <tbody>
           <tr><td><b>DB &amp; Config Backup</b></td><td>Daily / Shift End</td><td>Back up <code>data/station.db</code>, <code>data/station.json</code>, <code>data/collection_sets.json</code></td></tr>
-          <tr><td><b>Cache Pruning</b></td><td>Post-Ingest Only</td><td>Clean <code>.undo/</code>, <code>jp2/</code>, <code>retakes/</code> after verified Repub ingest; retain <code>raw/</code> &amp; <code>_checksums.json</code></td></tr>
+          <tr><td><b>Cache &amp; Redundant Pruning</b></td><td>Sequential Auto / Admin</td><td>Retake backups capped to 1/leaf; clean <code>.undo/</code>, <code>upright/</code>, <code>retakes/</code> via System Info or verified Portal prune (<code>archive_pipeline_concurrency=1</code>)</td></tr>
           <tr><td><b>CLI Account Recovery</b></td><td>Emergency</td><td><code>python -m openscribe add-admin USER</code> / <code>reset-password USER</code></td></tr>
+          <tr><td><b>Release Docs Cadence</b></td><td>Per Release (<code>v0.4.3</code>)</td><td>Track documentation against release pill (<code>v0.4.3 · Takshashila</code>) &amp; Portal Admin <b>System → Release Notes</b></td></tr>
         </tbody>
       </table>
     </section>
