@@ -640,6 +640,64 @@ class PortalLink:
             st.resize_pool()
         st.refresh_repub_client()
         self._sync_agents(cfg.get("agents", []))
+        if not startup and isinstance(cfg.get("server_archive_books"), dict):
+            self._reconcile_server_archive_books(cfg["server_archive_books"])
+
+    def _reconcile_server_archive_books(self, server_books: dict) -> None:
+        """Revoke stale local 'verified' / 'pruned' status when Portal live disk reports files missing."""
+        st = self.station
+        store = st.store
+        woke_sync = False
+        for it in store.list_items():
+            cur_state = str(it.get("archive_sync_state") or "")
+            has_pruned = bool(it.get("local_pruned_at") or it.get("raw_pruned_at"))
+            if cur_state not in ("verified", "synced_unverified") and not has_pruned:
+                continue
+            uid = it["id"]
+            ident = it["identifier"]
+            srv = server_books.get(uid) or server_books.get(ident)
+            if srv and srv.get("verified"):
+                tiers = int(srv.get("tiers") or 1)
+                if cur_state == "verified" and tiers != int(it.get("archive_backups_count") or 0):
+                    store.set_archive_sync(uid, archive_backups_count=tiers)
+                continue
+            # Portal does NOT have verified files on disk for this book -> never display false 'On server ✓'
+            has_local_pkg = hasattr(st, "_has_main_package_anywhere") and st._has_main_package_anywhere(it)
+            if has_local_pkg:
+                store.set_archive_sync(
+                    uid,
+                    archive_sync_state="pending",
+                    archive_verified_at=None,
+                    archive_backups_count=0,
+                    archive_last_error="Not found on Portal server storage — queued to re-sync",
+                    raw_pruned_at=None,
+                    local_pruned_at=None,
+                )
+                store.add_archive_log(
+                    item_id=uid, identifier=ident, action="server_missing_requeued",
+                    status="warn", detail={"reason": "Portal server reported archive files missing; re-queued"},
+                )
+                woke_sync = True
+            else:
+                store.set_archive_sync(
+                    uid,
+                    archive_sync_state="",
+                    archive_files_json="{}",
+                    archive_verified_at=None,
+                    archive_backups_count=0,
+                    archive_last_error="Removed or missing on both station and Portal",
+                    raw_pruned_at=None,
+                    local_pruned_at=None,
+                )
+                it["archive_sync_state"] = ""
+                it["archive_verified_at"] = None
+                it["archive_backups_count"] = 0
+                it["local_pruned_at"] = None
+                it["raw_pruned_at"] = None
+                if hasattr(st, "_reconcile_missing_package"):
+                    st._reconcile_missing_package(it)
+        if woke_sync and hasattr(st, "archive_sync"):
+            st.archive_sync.wake()
 
     def _sync_agents(self, agents: list[dict]) -> None:
         store = self.station.store

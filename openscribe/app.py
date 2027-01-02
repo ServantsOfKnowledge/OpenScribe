@@ -941,6 +941,11 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
     @app.post("/api/archive/sync")
     @app.post("/api/archive/sync-pending")
     def sync_pending_archives(op: dict = Depends(current_agent)):
+        if getattr(station, "portal", None) and station.portal.enrolled:
+            try:
+                station.portal.sync_now(_run_commands=False)
+            except Exception:
+                pass
         return station.archive_sync.sync_pending(recheck_verified=True)
 
     @app.post("/api/items/{identifier}/ocr-pdf")

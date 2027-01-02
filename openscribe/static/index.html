@@ -3662,7 +3662,15 @@ function bindBook() {
       if (ep !== navEpoch) return;
       item = await api('GET', base());
       outputData = await api('GET', `${base()}/output`);
-      say(r.state === 'verified' ? `Archive synced & verified across ${item.archive?.backups_count || 1} folder tier(s) ✓` : `Archive synced (state: ${r.state})`, r.state !== 'verified');
+      const verifyErrs = (r.verify?.errors || []).slice(0, 2).join('; ');
+      say(
+        r.state === 'verified'
+          ? `Archive synced & verified across ${item.archive?.backups_count || 1} folder tier(s) ✓`
+          : r.state === 'synced_unverified'
+            ? `On Portal Primary — waiting for backup replication${verifyErrs ? ` (${verifyErrs})` : ''}`
+            : `Archive verification failed: ${verifyErrs || r.state}`,
+        r.state !== 'verified',
+      );
     } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
     finally { if (ep === navEpoch) { endBusy(); render(); } }
   };

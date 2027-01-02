@@ -897,6 +897,91 @@ def test_sequential_pipeline_packages_syncs_and_prunes_one_book_at_a_time_with_a
         station.close()
 
 
+def test_portal_sync_revokes_false_verified_count_when_server_missing_folders(tmp_path):
+    """Station showing 7 on server when Portal only has 5 folders revokes false verified flags and re-queues/resets."""
+    import shutil
+
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    assert portal.put("/api/archive/settings", json={"primary_dir": str(primary)}).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "count-mismatch.local", "center_id": cid}).json()
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={"archive_auto_prune": "off"}).status_code == 200
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        sim_size=(300, 200),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+        archive_auto_prune="off",
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        cli = TestClient(create_app(settings=settings, station=station), headers=H)
+        assert cli.post("/api/auth/login", json={"username": "om@sok.in", "password": "portal-pass-1"}).status_code == 200
+
+        uids = []
+        for idx in (1, 2, 3):
+            b = cli.post("/api/items", json={"identifier": f"cnt_book_{idx}", "title": f"Count Book {idx}"}).json()
+            u = b["id"]
+            assert cli.post(f"/api/items/{u}/shoot").status_code == 200
+            assert cli.post(f"/api/items/{u}/shoot").status_code == 200
+            assert cli.post(f"/api/items/{u}/finish").status_code == 200
+            assert cli.post(f"/api/items/{u}/package").status_code == 200
+            assert station.sync_archive(u)["state"] == "verified"
+            uids.append(u)
+
+        # Simulate server only actually having 1 folder (cnt_book_1), while station still thinks all 3 are 'verified':
+        # - cnt_book_2 deleted on server, ZIP kept on station -> should re-queue & re-upload on Sync archives
+        # - cnt_book_3 deleted on BOTH server AND station -> should revoke verified & reset to ready_for_packaging
+        shutil.rmtree(primary / f"tt_sok/count-mismatch.local/{uids[1]}")
+        shutil.rmtree(primary / f"tt_sok/count-mismatch.local/{uids[2]}")
+        shutil.rmtree(station.item_dir(uids[2]) / "package")
+
+        # Portal sync alone revokes false 'verified' count right away (1 verified on station, matching 1 folder on Portal)
+        station.portal.sync_now(_run_commands=False)
+        items_map = {x["identifier"]: x for x in cli.get("/api/items").json()}
+        assert items_map["cnt_book_1"]["archive"]["sync_state"] == "verified"
+        assert items_map["cnt_book_2"]["archive"]["sync_state"] == "pending"
+        assert items_map["cnt_book_3"]["archive"]["sync_state"] == ""
+        assert items_map["cnt_book_3"]["state"] == "ready_for_packaging"
+
+        # Clicking Sync archives pushes cnt_book_2 right back to Portal so server now has 2 folders matching station's 2 verified
+        sres = cli.post("/api/archive/sync-pending")
+        assert sres.status_code == 200
+        assert (primary / f"tt_sok/count-mismatch.local/{uids[1]}/cnt_book_2_jp2.zip").is_file()
+        assert cli.get(f"/api/items/{uids[1]}").json()["archive"]["sync_state"] == "verified"
+
+        # If Portal had a missing historical _orig_raw.zip row from an old non-bind-mounted upload,
+        # re-syncing cnt_book_1 (which only sends _jp2.zip / _orig_jp2.tar / meta) prunes the dead stale row
+        # instead of leaving 'synced_unverified', whereas verify_archive on missing primary marks state='error'.
+        # Inject dead row directly in portal DB to simulate container restart losing unmounted primary file
+        portal.app.state.portal.archive.db.run(
+            """INSERT INTO archive_files (station_id, item_uuid, identifier, filename, rel_dir, size, sha256, primary_path, primary_ok, synced_at)
+               VALUES (?, ?, 'cnt_book_1', 'cnt_book_1_orig_raw.zip', ?, 10, ?, '', 1, 1.0)""",
+            (pst["id"], uids[0], f"tt_sok/count-mismatch.local/{uids[0]}", "a" * 64),
+        )
+        res_re = station.sync_archive(uids[0])
+        assert res_re["state"] == "verified"
+        assert "orig_raw.zip: primary missing" not in (res_re["verify"].get("errors") or [""])[0]
+
+        # When primary file of an active book is missing on Portal, manual verify marks state='error' (not synced_unverified)
+        for p in list((primary / f"tt_sok/count-mismatch.local/{uids[0]}").glob("*")):
+            p.unlink()
+        vres = cli.post(f"/api/items/{uids[0]}/archive-verify")
+        assert vres.status_code == 200
+        assert vres.json()["safe_to_delete"] is False
+        assert cli.get(f"/api/items/{uids[0]}").json()["archive"]["sync_state"] == "error"
+    finally:
+        station.close()
+
+
+
 
 
 

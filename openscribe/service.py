@@ -6063,7 +6063,14 @@ class Station:
         res = self.archive_sync.verify_remote(item, expected_files=expected, verify_hashes=True)
         summary = res.get("book_archive") or {}
         tiers_ok = sum(1 for k in ("primary_ok", "secondary_ok", "tertiary_ok") if summary.get(k))
-        state = "verified" if res.get("safe_to_delete") else (item.get("archive_sync_state") or "synced_unverified")
+        if res.get("safe_to_delete"):
+            state = "verified"
+        elif summary.get("primary_ok"):
+            state = "synced_unverified"
+        elif res.get("errors") or item.get("archive_sync_state") or item.get("archive_backups_count"):
+            state = "error"
+        else:
+            state = ""
         self.store.set_archive_sync(
             uid,
             archive_sync_state=state,

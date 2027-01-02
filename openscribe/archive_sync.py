@@ -109,7 +109,7 @@ class ArchiveSyncWorker:
         uid = item["id"]
         ident = item["identifier"]
         item_dir = self.station.item_dir(uid)
-        pkg_dir = item_dir / "package"
+        pkg_dir = self.station._resolve_package_dir(item, staged_first=False) if hasattr(self.station, "_resolve_package_dir") else (item_dir / "package")
         if not pkg_dir.is_dir():
             return []
 
@@ -298,7 +298,12 @@ class ArchiveSyncWorker:
                 tiers_ok = sum(
                     1 for t in ("primary_ok", "secondary_ok", "tertiary_ok") if summary.get(t)
                 )
-                state = "verified" if verify.get("safe_to_delete") else "synced_unverified"
+                if verify.get("safe_to_delete"):
+                    state = "verified"
+                elif summary.get("primary_ok"):
+                    state = "synced_unverified"
+                else:
+                    state = "error"
                 err_txt = "; ".join(verify.get("errors") or [])[:400]
                 self.station.store.set_archive_sync(
                     uid,
@@ -430,11 +435,15 @@ class ArchiveSyncWorker:
         for item in pending:
             if hasattr(self.station, "is_maintenance_paused") and self.station.is_maintenance_paused():
                 break
-            pkg_dir = self.station.item_dir(item["id"]) / "package"
-            if not (
-                (pkg_dir / f"{item['identifier']}_jp2.zip").is_file()
-                or (pkg_dir / f"{item['identifier']}_preimage.zip").is_file()
-            ):
+            has_pkg = (
+                self.station._has_main_package_anywhere(item)
+                if hasattr(self.station, "_has_main_package_anywhere")
+                else (
+                    (self.station.item_dir(item["id"]) / "package" / f"{item['identifier']}_jp2.zip").is_file()
+                    or (self.station.item_dir(item["id"]) / "package" / f"{item['identifier']}_preimage.zip").is_file()
+                )
+            )
+            if not has_pkg:
                 continue
             try:
                 res = self.sync_item(item["id"], pre_verify_hashes=pre_verify_hashes)
