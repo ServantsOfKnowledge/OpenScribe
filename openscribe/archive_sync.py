@@ -75,7 +75,10 @@ class ArchiveSyncWorker:
         if getattr(self.station.portal, "_http", None) is not None:
             return self.station.portal._http
         import httpx
-        self._http = httpx.Client(timeout=120, follow_redirects=False)
+        self._http = httpx.Client(
+            timeout=httpx.Timeout(connect=30.0, read=300.0, write=120.0, pool=30.0),
+            follow_redirects=False,
+        )
         return self._http
 
     def _request_json(self, method: str, path: str, *, json_body: dict | None = None,
@@ -86,7 +89,9 @@ class ArchiveSyncWorker:
             headers["Content-Type"] = "application/octet-stream"
         cli = self._client()
         try:
-            if method == "POST":
+            if method == "GET":
+                resp = cli.get(url + path, headers=headers, params=params)
+            elif method == "POST":
                 resp = cli.post(url + path, json=json_body, headers=headers, params=params)
             elif method == "PUT":
                 resp = cli.put(url + path, content=content or b"", headers=headers, params=params)
@@ -223,13 +228,48 @@ class ArchiveSyncWorker:
                 if size == 0:
                     break
 
-        committed = self._request_json("POST", f"/api/station/archive/commit/{upload_id}", json_body={})
+        committed = self._commit_with_polling(upload_id)
         self.station.store.add_archive_log(
             item_id=uid, identifier=ident, action="upload_committed",
             status=committed.get("status", "ok"), filename=fmeta["filename"], bytes_count=size,
             detail={"sha256": sha, "tiers": committed.get("tiers", {}), "tier_errors": committed.get("tier_errors", {})},
         )
         return committed
+
+    def _commit_with_polling(self, upload_id: str) -> dict:
+        """Start async commit (?async=1) so slow multi-GB NAS copies/SHA-256 never hit proxy read timeouts."""
+        try:
+            res = self._request_json(
+                "POST",
+                f"/api/station/archive/commit/{upload_id}",
+                json_body={},
+                params={"async": 1},
+            )
+        except ArchiveSyncError as exc:
+            if exc.status not in (502, 504, 524):
+                raise
+            # Proxy timed out or dropped connection while Portal may already be committing — poll status
+            res = {"status": "committing", "upload_id": upload_id}
+
+        if isinstance(res, dict) and res.get("status") != "committing":
+            return res
+
+        delay = 0.05
+        while not self._stop.is_set():
+            time.sleep(delay)
+            delay = min(1.5, delay * 2.0)
+            self._yield_to_capture()
+            try:
+                st = self._request_json("GET", f"/api/station/archive/commit/{upload_id}")
+            except ArchiveSyncError as exc:
+                if exc.status in (502, 504, 524):
+                    continue
+                raise
+            if st.get("status") == "committed" and isinstance(st.get("result"), dict):
+                return st["result"]
+            if st.get("status") != "committing":
+                return st
+        raise ArchiveSyncError("Archive commit interrupted by station shutdown", 503)
 
     def sync_item(self, identifier: str, *, pre_verify_hashes: bool = True) -> dict:
         item = self.station._item(identifier)
@@ -351,9 +391,10 @@ class ArchiveSyncWorker:
     def verify_remote(self, item: dict, expected_files: dict[str, str] | None = None, verify_hashes: bool = True) -> dict:
         if expected_files is None:
             expected_files = {f["filename"]: f["sha256"] for f in self.collect_deliverables(item)}
-        return self._request_json(
+        res = self._request_json(
             "POST",
             "/api/station/archive/verify",
+            params={"async": 1},
             json_body={
                 "identifier": item["identifier"],
                 "item_uuid": item["id"],
@@ -361,6 +402,25 @@ class ArchiveSyncWorker:
                 "verify_hashes": bool(verify_hashes),
             },
         )
+        if not isinstance(res, dict) or res.get("status") != "verifying" or not res.get("verify_id"):
+            return res
+        verify_id = res["verify_id"]
+        delay = 0.05
+        while not self._stop.is_set():
+            time.sleep(delay)
+            delay = min(1.5, delay * 2.0)
+            self._yield_to_capture()
+            try:
+                st = self._request_json("GET", f"/api/station/archive/verify/{verify_id}")
+            except ArchiveSyncError as exc:
+                if exc.status in (502, 504, 524):
+                    continue
+                raise
+            if st.get("status") == "done" and isinstance(st.get("result"), dict):
+                return st["result"]
+            if st.get("status") != "verifying":
+                return st
+        raise ArchiveSyncError("Archive verification interrupted by station shutdown", 503)
 
     def report_prune(self, item: dict, payload: dict) -> dict:
         return self._request_json("POST", "/api/station/archive/report-prune", json_body=payload)

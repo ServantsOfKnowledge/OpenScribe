@@ -729,8 +729,20 @@ class Station:
         with open(folder / "status_history.log", "a") as fh:
             fh.write(f"{ts:.7f},{event}\n")
 
-    @staticmethod
-    def _require_state(item: dict, allowed: tuple[str, ...], action: str) -> None:
+    def _is_packaging_active(self, item: dict) -> bool:
+        if not item:
+            return False
+        uid = item["id"]
+        ident = item.get("identifier", "")
+        with self._jobs_lock:
+            job = self._pkg_jobs.get(uid) or self._pkg_jobs.get(ident)
+            if job and job.get("state") in ("queued", "running"):
+                return True
+        return item.get("state") == "packaging"
+
+    def _require_state(self, item: dict, allowed: tuple[str, ...], action: str) -> None:
+        if "packaging" not in allowed and self._is_packaging_active(item):
+            raise WorkflowError(f"Cannot {action} while packaging is queued or running", 409)
         if item["state"] not in allowed:
             raise WorkflowError(f"Cannot {action} while the book is {item['state'].replace('_', ' ')}")
 
@@ -1873,11 +1885,9 @@ class Station:
             return
         if self.store.get_item(new_id):
             raise WorkflowError(f"Identifier {new_id} already exists")
-        key = self._job_key(old_id)
-        with self._jobs_lock:
-            pkg = self._pkg_jobs.get(key) or self._pkg_jobs.get(old_id) or {}
-            if pkg.get("state") == "running":
-                raise WorkflowError("Cannot rename identifier while packaging is running")
+        item = self._item(old_id)
+        if self._is_packaging_active(item):
+            raise WorkflowError("Cannot rename identifier while packaging is queued or running", 409)
 
     def _apply_rename_identifier_fs(self, old_id: str, new_id: str) -> None:
         """Clear stale package outputs and migrate external staged artifacts (keep UUID item workspace fixed)."""
@@ -1926,6 +1936,8 @@ class Station:
 
     def update_book(self, identifier: str, fields: dict, actor: dict | None = None) -> dict:
         item = self._item(identifier)
+        if self._is_packaging_active(item):
+            raise WorkflowError("Cannot edit book details while packaging is queued or running", 409)
         if "operator" in fields and actor and actor["role"] != "admin":
             raise WorkflowError("Only an admin can change a book's operator", 403)
         if item["state"] not in REVIEWING:
@@ -1966,10 +1978,8 @@ class Station:
         """Remove a book (e.g., test/aborted item) from the station queue and delete its local files."""
         item = self._item(identifier)
         uid = item["id"]
-        with self._jobs_lock:
-            pkg_running = ((self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier) or {}).get("state") == "running")
-        if item["state"] == "packaging" or pkg_running:
-            raise WorkflowError("Cannot remove a book while packaging is running")
+        if self._is_packaging_active(item):
+            raise WorkflowError("Cannot remove a book while packaging is queued or running", 409)
         self._wait_jp2(uid)
         self._wait_ocr(uid)
         self._wait_meta(uid)
@@ -5176,15 +5186,11 @@ class Station:
         item = self._item(identifier)
         uid = item["id"]
         ident = item["identifier"]
-        if item["state"] == "packaging":
-            with self._jobs_lock:
-                pkg_running = ((self._pkg_jobs.get(uid) or self._pkg_jobs.get(ident) or {}).get("state") == "running")
-            if pkg_running:
-                raise WorkflowError("Cannot reopen while packaging is running")
-        else:
-            self._require_state(item, REOPENABLE, "reopen")
-            if item["state"] == "upload_queued" and item.get("repub_job_id"):
-                raise WorkflowError(f"Cannot reopen once submitted to Repub (job {item['repub_job_id']})")
+        if self._is_packaging_active(item):
+            raise WorkflowError("Cannot reopen while packaging is queued or running", 409)
+        self._require_state(item, REOPENABLE, "reopen")
+        if item["state"] == "upload_queued" and item.get("repub_job_id"):
+            raise WorkflowError(f"Cannot reopen once submitted to Repub (job {item['repub_job_id']})")
         self._wait_processing(uid)
         shutil.rmtree(self.item_dir(uid) / "package", ignore_errors=True)
         shutil.rmtree(self.root / "items" / ident / "package", ignore_errors=True)
@@ -5214,57 +5220,90 @@ class Station:
         item = self._reconcile_missing_package(
             self._reconcile_interrupted_packaging(self._item(identifier))
         )
+        uid = item["id"]
         self._require_state(item, ("ready_for_packaging",), "package")
-        self._wait_processing(identifier)
-        report = self.qc(identifier)
+        self._wait_processing(uid)
+        report = self.qc(uid)
         if report["errors"]:
             raise WorkflowError("; ".join(report["errors"]))
-        self.store.set_state(item["id"], "packaging")
+        with self._jobs_lock:
+            existing = self._pkg_jobs.get(uid) or self._pkg_jobs.get(item["identifier"])
+            if existing and existing.get("state") in ("queued", "running"):
+                raise WorkflowError("Packaging is already queued or running for this book", 409)
+            self._pkg_jobs[uid] = {
+                "identifier": item["identifier"],
+                "state": "running",
+                "phase": "packaging",
+                "send_to_repub": False,
+                "destination": str(item.get("destination") or "repub").strip().lower() or "repub",
+                "queued_at": time.time(),
+                "started_at": time.time(),
+                "finished_at": None,
+                "queue_position": 0,
+                "error": "",
+                "detail": "Packaging in progress…",
+            }
+        self.store.set_state(uid, "packaging")
         self._event(item, "packaging_started", actor)
-        self._wait_jp2(identifier)
+        self._wait_jp2(uid)
         if self.s.generate_pdf_ocr:
-            self._wait_ocr(identifier)
-        leaves_list = self.store.list_leaves(item["id"])
+            self._wait_ocr(uid)
+        leaves_list = self.store.list_leaves(uid)
         try:
             summary = build_package(
                 item=item, leaves=leaves_list,
                 cset=self.collection_sets[item["collection_set"]], settings=self.s,
-                item_dir=self.item_dir(identifier), camera=self._camera_model(),
+                item_dir=self.item_dir(uid), camera=self._camera_model(),
                 log=lambda event: self._event(item, event, actor))
             if self.s.generate_pdf_ocr:
+                with self._jobs_lock:
+                    if uid in self._pkg_jobs:
+                        self._pkg_jobs[uid].update({"phase": "ocr_pdf", "detail": "Building Searchable PDF & OCR…"})
                 from .ocr_pdf import assemble_book_ocr_pdf
                 ocr_summary = assemble_book_ocr_pdf(
-                    identifier=identifier,
+                    identifier=item["identifier"],
                     item=item,
                     leaves=leaves_list,
-                    item_dir=self.item_dir(identifier),
-                    dest_dirs=[self.item_dir(identifier) / "package"],
+                    item_dir=self.item_dir(uid),
+                    dest_dirs=[self.item_dir(uid) / "package"],
                     lang=self.s.ocr_language or "eng",
                     workers=self.s.worker_count(),
                     qr_enabled=bool(self.s.pdf_identifier_qr),
                     qr_url_prefix=str(self.s.pdf_qr_url_prefix or ""),
                 )
                 summary["ocr_pdf"] = ocr_summary
-        except Exception:
-            self.store.set_state(item["id"], "ready_for_packaging")
+        except Exception as exc:
+            self.store.set_state(uid, "ready_for_packaging")
             self._event(item, "packaging_failed", actor)
+            with self._jobs_lock:
+                if uid in self._pkg_jobs:
+                    self._pkg_jobs[uid].update({
+                        "state": "error", "phase": "error", "finished_at": time.time(),
+                        "error": str(exc), "detail": f"Packaging failed: {exc}",
+                    })
             raise
         self._event(item, "packaging_completed", actor)
-        self.store.set_state(item["id"], "packaging_completed")
-        self._clear_undo(item["id"])
-        self._clear_transient_dirs(item["id"], "upright", "retakes")
-        self._notify_mantapa(item["id"], immediate=True)
+        self.store.set_state(uid, "packaging_completed")
+        self._clear_undo(uid)
+        self._clear_transient_dirs(uid, "upright", "retakes")
+        self._notify_mantapa(uid, immediate=True)
         if self.s.archive_sync_enabled and self.portal.enrolled:
             self.store.set_archive_sync(
-                item["id"], archive_sync_state="pending", archive_last_error="",
+                uid, archive_sync_state="pending", archive_last_error="",
                 archive_verified_at=None, archive_backups_count=0, raw_pruned_at=None, local_pruned_at=None,
             )
             self.archive_sync.wake()
         else:
             self.store.set_archive_sync(
-                item["id"], archive_sync_state="", archive_last_error="",
+                uid, archive_sync_state="", archive_last_error="",
                 archive_verified_at=None, archive_backups_count=0, raw_pruned_at=None, local_pruned_at=None,
             )
+        with self._jobs_lock:
+            if uid in self._pkg_jobs:
+                self._pkg_jobs[uid].update({
+                    "state": "done", "phase": "done", "finished_at": time.time(),
+                    "summary": summary, "detail": f"Packaged {summary['zip_files']} files in {summary['seconds']} s",
+                })
         return summary
 
     def _effective_pipeline_concurrency(self) -> int:
@@ -5286,6 +5325,13 @@ class Station:
             self._reconcile_interrupted_packaging(self._item(identifier))
         )
         uid = item["id"]
+        already_job = None
+        with self._jobs_lock:
+            existing = self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier)
+            if existing and existing.get("state") in ("queued", "running"):
+                already_job = dict(existing)
+        if already_job is not None:
+            return {"queued": True, "already_running": True, "package_job": already_job, "item": self.get_item(uid)}
         self._require_state(item, ("ready_for_packaging",), "package")
         self._wait_processing(uid)
         if destination not in (None, ""):
@@ -5302,22 +5348,25 @@ class Station:
         with self._jobs_lock:
             existing = self._pkg_jobs.get(uid) or self._pkg_jobs.get(identifier)
             if existing and existing.get("state") in ("queued", "running"):
-                return {"queued": True, "already_running": True, "package_job": dict(existing), "item": self.get_item(uid)}
-            job = {
-                "identifier": item["identifier"],
-                "state": "queued",
-                "phase": "queued",
-                "send_to_repub": bool(send_to_repub),
-                "destination": dest_eff,
-                "queued_at": now,
-                "started_at": None,
-                "finished_at": None,
-                "error": "",
-                "detail": "Queued for sequential packaging & sync…",
-            }
-            self._pkg_jobs[uid] = job
-            self._renumber_pkg_queue_locked()
-            snap_job = dict(job)
+                already_job = dict(existing)
+            else:
+                job = {
+                    "identifier": item["identifier"],
+                    "state": "queued",
+                    "phase": "queued",
+                    "send_to_repub": bool(send_to_repub),
+                    "destination": dest_eff,
+                    "queued_at": now,
+                    "started_at": None,
+                    "finished_at": None,
+                    "error": "",
+                    "detail": "Queued for sequential packaging & sync…",
+                }
+                self._pkg_jobs[uid] = job
+                self._renumber_pkg_queue_locked()
+                snap_job = dict(job)
+        if already_job is not None:
+            return {"queued": True, "already_running": True, "package_job": already_job, "item": self.get_item(uid)}
 
         def _worker() -> None:
             acquired = False
@@ -5403,7 +5452,7 @@ class Station:
                             "Staging package for Internet Archive…" if dest_eff == "ia"
                             else "Sending to Repub / staging locally…"
                         )
-                    upload_res = self.queue_upload(cur_ident, actor)
+                    upload_res = self.queue_upload(cur_ident, actor, _from_package_worker=True)
                 else:
                     self._notify_mantapa(uid, immediate=True)
 
@@ -5753,11 +5802,15 @@ class Station:
             shutil.copytree(raw_dir, target / "raw")
         return target
 
-    def queue_upload(self, identifier: str, actor: dict | None = None, *, destination: str | None = None) -> dict:
+    def queue_upload(self, identifier: str, actor: dict | None = None, *, destination: str | None = None, _from_package_worker: bool = False) -> dict:
         self._require_not_maintenance("queue or push an upload")
         item = self._item(identifier)
         ident = item["identifier"]
-        self._require_state(item, ("packaging_completed",), "queue the upload")
+        if _from_package_worker:
+            if item["state"] != "packaging_completed":
+                raise WorkflowError(f"Cannot queue the upload while the book is {item['state'].replace('_', ' ')}")
+        else:
+            self._require_state(item, ("packaging_completed",), "queue the upload")
         if destination not in (None, ""):
             dest = self._check_book_fields({"destination": destination})["destination"]
             if dest != (item.get("destination") or "repub"):

@@ -981,6 +981,113 @@ def test_portal_sync_revokes_false_verified_count_when_server_missing_folders(tm
         station.close()
 
 
+def test_packaging_preserves_state_on_revisit_and_blocks_concurrent_touches(tmp_path, monkeypatch):
+    """Visiting Books or revisiting a book mid-package preserves 'packaging'/'queued' state and blocks re-packaging or edits."""
+    import threading
+    import openscribe.service as svc_mod
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        sim_size=(300, 200),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+    )
+    release = threading.Event()
+    station = Station(settings)
+    try:
+        cli = TestClient(create_app(settings=settings, station=station), headers=H)
+        assert cli.post("/api/auth/setup", json={"username": "om@servantsofknowledge.in", "name": "Om", "password": "admin-pass-123"}).status_code == 200
+
+        b1 = cli.post("/api/items", json={"identifier": "revisit_pkg_1", "title": "Revisit Pkg 1"}).json()
+        b2 = cli.post("/api/items", json={"identifier": "revisit_pkg_2", "title": "Revisit Pkg 2"}).json()
+        for uid in (b1["id"], b2["id"]):
+            assert cli.post(f"/api/items/{uid}/shoot").status_code == 200
+            assert cli.post(f"/api/items/{uid}/shoot").status_code == 200
+            assert cli.post(f"/api/items/{uid}/finish").status_code == 200
+
+        entered = threading.Event()
+        orig_build = svc_mod.build_package
+
+        def slow_build(*args, **kwargs):
+            entered.set()
+            release.wait(timeout=10.0)
+            return orig_build(*args, **kwargs)
+
+        monkeypatch.setattr(svc_mod, "build_package", slow_build)
+
+        # 1) Synchronous package() running in backend: call station.package() in worker thread so FastAPI TestClient doesn't contend on main thread
+        b0 = cli.post("/api/items", json={"identifier": "revisit_pkg_0", "title": "Revisit Pkg 0"}).json()
+        assert cli.post(f"/api/items/{b0['id']}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{b0['id']}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{b0['id']}/finish").status_code == 200
+
+        pkg_err = []
+        def run_sync_pkg():
+            try:
+                station.package(b0["id"])
+            except Exception as exc:
+                pkg_err.append(exc)
+
+        t = threading.Thread(target=run_sync_pkg, daemon=True)
+        t.start()
+        assert entered.wait(timeout=5.0)
+
+        books_rows = {x["identifier"]: x for x in cli.get("/api/items").json()}
+        assert books_rows["revisit_pkg_0"]["state"] == "packaging"
+        assert books_rows["revisit_pkg_0"]["package_job"]["state"] == "running"
+
+        revisited = cli.get(f"/api/items/{b0['id']}").json()
+        assert revisited["state"] == "packaging"
+        assert revisited["package_job"]["state"] == "running"
+        assert cli.get("/api/package-jobs").json()["running"][0]["identifier"] == "revisit_pkg_0"
+
+        # Trying to package again, reopen, edit leaves, or delete is rejected cleanly
+        assert cli.post(f"/api/items/{b0['id']}/package").status_code == 409
+        dup_async = cli.post(f"/api/items/{b0['id']}/package-async", json={"send_to_repub": False})
+        assert dup_async.status_code == 200 and dup_async.json()["already_running"] is True
+        assert cli.post(f"/api/items/{b0['id']}/reopen").status_code == 409
+        assert cli.patch(f"/api/items/{b0['id']}/leaves/0", json={"rotate_degree": 0}).status_code == 409
+        assert cli.delete(f"/api/items/{b0['id']}").status_code == 409
+
+        release.set()
+        t.join(timeout=10.0)
+        assert not pkg_err
+        assert cli.get(f"/api/items/{b0['id']}").json()["state"] == "packaging_completed"
+
+        # 2) Sequential package_async(): b1 holds the single pipeline worker while b2 is queued -> b2 also blocks edits/reopen/package
+        entered.clear()
+        release.clear()
+        q1 = cli.post(f"/api/items/{b1['id']}/package-async", json={"send_to_repub": False})
+        assert q1.status_code == 200 and q1.json()["queued"] is True
+        assert entered.wait(timeout=5.0)
+
+        q2 = cli.post(f"/api/items/{b2['id']}/package-async", json={"send_to_repub": False})
+        assert q2.status_code == 200 and q2.json()["queued"] is True
+        assert q2.json()["package_job"]["state"] == "queued"
+
+        rev2 = cli.get(f"/api/items/{b2['id']}").json()
+        assert rev2["package_job"]["state"] == "queued"
+        assert cli.post(f"/api/items/{b2['id']}/package").status_code == 409
+        assert cli.post(f"/api/items/{b2['id']}/reopen").status_code == 409
+        assert cli.patch(f"/api/items/{b2['id']}/leaves/0", json={"rotate_degree": 0}).status_code == 409
+        assert cli.delete(f"/api/items/{b2['id']}").status_code == 409
+
+        release.set()
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            if cli.get(f"/api/items/{b2['id']}").json()["state"] == "packaging_completed":
+                break
+            time.sleep(0.05)
+        assert cli.get(f"/api/items/{b1['id']}").json()["state"] == "packaging_completed"
+        assert cli.get(f"/api/items/{b2['id']}").json()["state"] == "packaging_completed"
+    finally:
+        release.set()
+        station.close()
+
+
+
 
 
 

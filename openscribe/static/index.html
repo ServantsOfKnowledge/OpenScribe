@@ -596,7 +596,18 @@ const STATE = {identifier_assigned:'Ready to shoot', scribing:'Scribing', ready_
 const DEST_LABEL = {repub:'Repub / Research Desk', ia:'Internet Archive'};
 const DEST_SHORT = {repub:'Repub', ia:'IA'};
 const bookDest = (b = item) => (b && (b.destination === 'ia' || b.repub_state === 'ia_staged')) ? 'ia' : 'repub';
-const stateLabelFor = b => (b && b.state === 'upload_queued' && bookDest(b) === 'ia') ? 'Ready for IA' : (STATE[b && b.state] || (b && b.state) || '');
+const isPkgActive = (b = item) => !!(b && (b.state === 'packaging' || (b.package_job && (b.package_job.state === 'running' || b.package_job.state === 'queued'))));
+const stateClassFor = b => isPkgActive(b) ? 'packaging' : ((b && b.state) || '');
+const stateLabelFor = b => {
+  if (!b) return '';
+  const jst = b.package_job && b.package_job.state;
+  if (b.state === 'packaging' || jst === 'running') return 'Packaging';
+  if (b.state === 'ready_for_packaging' && jst === 'queued') {
+    const qp = b.package_job.queue_position;
+    return qp ? `Queued (#${qp})` : 'Queued to package';
+  }
+  return (b.state === 'upload_queued' && bookDest(b) === 'ia') ? 'Ready for IA' : (STATE[b.state] || b.state || '');
+};
 const PT_VAR = {Normal:'--t-normal', Cover:'--t-cover', Title:'--t-title', Technical:'--t-technical', Index:'--t-index',
   Foldout:'--t-foldout', Map:'--t-map', Insert:'--t-insert'};
 const SIDE = {left:'Left', right:'Right', insert:'Insert'};
@@ -1353,7 +1364,8 @@ async function showBooks() {
   const stageCounts = {};
   let totalPages = 0, syncedServerCnt = 0, removedStationCnt = 0, pendingPushCnt = 0, qaFlaggedBooks = 0, mantapaSyncedCnt = 0;
   items.forEach(it => {
-    stageCounts[it.state] = (stageCounts[it.state] || 0) + 1;
+    const effSt = stateClassFor(it);
+    stageCounts[effSt] = (stageCounts[effSt] || 0) + 1;
     totalPages += bookPageCount(it);
     const a = it.archive || {};
     if (a.sync_state === 'verified' || a.local_pruned_at) {
@@ -1424,7 +1436,7 @@ async function showBooks() {
     const fromTs = parseDateBound(booksDateFrom, false);
     const toTs = parseDateBound(booksDateTo, true);
     const filtered = sortItems(items).filter(i => {
-      if (stageFilter && i.state !== stageFilter) return false;
+      if (stageFilter && stateClassFor(i) !== stageFilter) return false;
       const archFilter = $('#booksArchFilter')?.value || '';
       if (archFilter === 'on_server' && !((i.archive || {}).sync_state === 'verified' || (i.archive || {}).local_pruned_at)) return false;
       if (archFilter === 'removed' && !(i.archive || {}).local_pruned_at) return false;
@@ -1445,7 +1457,7 @@ async function showBooks() {
     if (tb) {
       tb.innerHTML = filtered.map(i => {
         const isPkgRunning = i.state === 'packaging' || (i.package_job && (i.package_job.state === 'running' || i.package_job.state === 'queued'));
-        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(stateLabelFor(i))}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''} ${archiveBadge(i)}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
+        return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(stateClassFor(i))}">${esc(stateLabelFor(i))}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''} ${archiveBadge(i)}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
         const go = () => { tryAutoOsFullscreen(); location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
@@ -1684,6 +1696,7 @@ async function showBooks() {
   };
   const filter = $('#filter');
   if (filter) filter.oninput = renderBookRows;
+  if (items.some(isPkgActive)) pollPkgJobs(true);
 }
 function openRemoveBookModal(b, {onRemoved} = {}) {
   closeModal();
@@ -1728,8 +1741,8 @@ const base = () => '/api/items/' + encodeURIComponent(item.identifier);
 const leafBy = n => item.leaves.find(l => l.leaf_number === n);
 const bookPageCount = (obj = item) => (obj && Array.isArray(obj.leaves)) ? obj.leaves.filter(l => l.page_type !== 'Color Card').length : ((obj && obj.page_count !== undefined) ? obj.page_count : ((obj && obj.leaf_count) || 0));
 const isOpen = () => ['identifier_assigned', 'scribing'].includes(item.state);
-const reviewing = () => isOpen() || item.state === 'ready_for_packaging';
-const canEditLeaves = () => reviewing() || item.state === 'under_correction';
+const reviewing = () => (isOpen() || item.state === 'ready_for_packaging') && !isPkgActive(item);
+const canEditLeaves = () => reviewing() || (item.state === 'under_correction' && !isPkgActive(item));
 const ver = l => `v=${l.retakes}-${Math.round(l.captured_at * 100)}-${l.rotate_degree}-${l.width || 0}x${l.height || 0}-${l.has_original ? 'o' : 'n'}`;
 const rawVer = l => `v=${l.retakes}-${Math.round(l.captured_at * 100)}-${l.rotate_degree}`;
 function isLaserSetupStage() {
@@ -1892,10 +1905,12 @@ function mergeProgressSnapshot(fresh) {
 function watchJp2() {
   clearInterval(jp2Timer);
   clearInterval(procTimer);
-  const pkgRunning = item && (item.state === 'packaging' || (item.package_job && (item.package_job.state === 'running' || item.package_job.state === 'queued')));
+  const pkgRunning = isPkgActive(item);
   if (item && ((item.proc && item.proc.pending > 0) || pkgRunning)) {
     const curId = item.identifier;
     let lastPending = (item.proc && item.proc.pending) || 0;
+    let lastPkgDetail = (item.package_job && item.package_job.detail) || '';
+    let lastItemState = item.state || '';
     procTimer = setInterval(async () => {
       if (!item || item.identifier !== curId) return clearInterval(procTimer);
       try {
@@ -1903,7 +1918,9 @@ function watchJp2() {
         if (!item || item.identifier !== curId) return clearInterval(procTimer);
         const nowPending = (fresh.proc && fresh.proc.pending) || 0;
         const jobState = (fresh.package_job && fresh.package_job.state) || '';
-        const jobDone = jobState === 'done' || jobState === 'error' || (pkgRunning && fresh.state !== 'packaging');
+        const newDetail = (fresh.package_job && fresh.package_job.detail) || '';
+        const stillPkg = fresh.state === 'packaging' || jobState === 'running' || jobState === 'queued';
+        const jobDone = jobState === 'done' || jobState === 'error' || (pkgRunning && !stillPkg);
         if (!busy && !captureInFlight && !queuedCapture) {
           mergeProgressSnapshot(fresh);
           const el = $('#jp2');
@@ -1913,6 +1930,7 @@ function watchJp2() {
             const full = await api('GET', base());
             if (!item || item.identifier !== curId || captureInFlight || queuedCapture) return;
             item = full;
+            if (tab === 'output') loadOutput();
             const curMax = shown.length ? Math.max(...shown) : -1;
             const latestMax = item.leaves.length ? item.leaves[item.leaves.length - 1].leaf_number : -1;
             if (curMax > latestMax) shown = defaultShownForMode();
@@ -1921,6 +1939,10 @@ function watchJp2() {
             }
             render();
             watchJp2();
+          } else if (stillPkg && (newDetail !== lastPkgDetail || fresh.state !== lastItemState)) {
+            lastPkgDetail = newDetail;
+            lastItemState = fresh.state || '';
+            render();
           } else if (nowPending !== lastPending) {
             lastPending = nowPending;
           }
@@ -1999,7 +2021,7 @@ function finishBtnHtml() {
 
 function destSelectorHtml() {
   const d = bookDest();
-  const canSwitch = !busy && (item.state === 'ready_for_packaging' || item.state === 'packaging_completed');
+  const canSwitch = !busy && !isPkgActive(item) && (item.state === 'ready_for_packaging' || item.state === 'packaging_completed');
   return `<label class="small" style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--ink)" title="Choose whether this book goes to Repub / Research Desk or Internet Archive"><span>Target</span><select id="destSelect" ${canSwitch ? '' : 'disabled'} style="border:none;background:transparent;font-size:12.5px;font-weight:600;color:var(--ink);padding:2px 0"><option value="repub" ${d === 'repub' ? 'selected' : ''}>Repub / Research Desk</option><option value="ia" ${d === 'ia' ? 'selected' : ''}>Internet Archive</option></select></label>`;
 }
 
@@ -2008,8 +2030,11 @@ function stageActionHtml() {
   const d = bookDest();
   const dShort = DEST_SHORT[d];
   const dLabel = DEST_LABEL[d];
+  if (isPkgActive(item)) {
+    const msg = (item.package_job && item.package_job.detail) || (item.package_job?.state === 'queued' ? 'Queued for packaging…' : 'Packaging in background…');
+    return `<span class="chip packaging">${esc(msg)}</span> <a class="sm button" href="#/" style="text-decoration:none;border:1px solid var(--line2);padding:4px 9px;border-radius:7px;font-size:12.5px;color:var(--ink)">Start next book →</a>`;
+  }
   if (item.state === 'ready_for_packaging') return `${destSelectorHtml()}${tab !== 'pages' ? `<button class="ico" id="goReviewBtn" ${busy ? 'disabled' : ''} title="Open Pages view to review, crop, deskew, or retake leaves">${ico('eye')}<span>Review pages</span></button>` : ''}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="package" ${busy ? 'disabled' : ''} title="Package book now (Shift+Enter)">${ico('pkg')}<span>Package<kbd>⇧↵</kbd></span></button><button class="ico" id="pkgBgBtn" ${busy ? 'disabled' : ''} title="Queue packaging + ${esc(dLabel)} hand-off in the background and immediately start the next book">${ico('upload')}<span>Package &amp; Next book</span></button>`;
-  if (item.state === 'packaging') return `<span class="chip">${esc((item.package_job && item.package_job.detail) || 'Packaging in background…')}</span> <a class="sm button" href="#/" style="text-decoration:none;border:1px solid var(--line2);padding:4px 9px;border-radius:7px;font-size:12.5px;color:var(--ink)">Start next book →</a>`;
   if (item.state === 'packaging_completed') return `${destSelectorHtml()}<button class="ico" id="reopen" ${busy ? 'disabled' : ''} title="Reopen capture (O)">${ico('undo')}<span>Reopen<kbd>O</kbd></span></button><button class="primary ico" id="push" ${busy ? 'disabled' : ''} title="Send to ${esc(dLabel)} (Shift+Enter)">${ico('upload')}<span>Send to ${esc(dShort)}<kbd>⇧↵</kbd></span></button>`;
   if (item.state === 'upload_queued') {
     if (d === 'ia') {
@@ -2023,7 +2048,7 @@ function stageActionHtml() {
 
 function steps() {
   const i = BOOK_STATES.indexOf(item.state);
-  const progressAt = item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
+  const progressAt = item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : (isPkgActive(item) || item.state === 'packaging_completed') ? 3 : i >= 2 ? 2 : 1;
   const curStep = activeStep || progressAt;
   const d = bookDest();
   const list = [
@@ -2135,19 +2160,21 @@ function render() {
   ].filter(Boolean).join(' · ');
   const fsStageIdx = (() => {
     const i = BOOK_STATES.indexOf(item.state);
-    return item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
+    return item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : (isPkgActive(item) || item.state === 'packaging_completed') ? 3 : i >= 2 ? 2 : 1;
   })();
   const fsStageNames = ['Capture', 'Review', 'Package', DEST_SHORT[bookDest()]];
   const fsQuickStageAct = isOpen()
     ? (tab === 'capture' ? '' : `<button class="sm primary" id="finish" ${busy || !item.leaves.length ? 'disabled' : ''}>Finish capture</button>`)
-    : item.state === 'ready_for_packaging'
-      ? `<button type="button" class="sm primary ico" id="fsQuickPkg" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package</span></button>${tab !== 'pages' ? `<button type="button" class="sm" id="fsQuickRev" ${busy ? 'disabled' : ''}>QA</button>` : ''}`
-      : item.state === 'packaging_completed'
-        ? `<button type="button" class="sm primary ico" id="fsQuickPush" ${busy ? 'disabled' : ''}>${ico('upload')}<span>Send to ${esc(DEST_SHORT[bookDest()])}</span></button>`
-        : '';
+    : isPkgActive(item)
+      ? `<span class="chip packaging">${esc((item.package_job && item.package_job.detail) || 'Packaging…')}</span>`
+      : item.state === 'ready_for_packaging'
+        ? `<button type="button" class="sm primary ico" id="fsQuickPkg" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package</span></button>${tab !== 'pages' ? `<button type="button" class="sm" id="fsQuickRev" ${busy ? 'disabled' : ''}>QA</button>` : ''}`
+        : item.state === 'packaging_completed'
+          ? `<button type="button" class="sm primary ico" id="fsQuickPush" ${busy ? 'disabled' : ''}>${ico('upload')}<span>Send to ${esc(DEST_SHORT[bookDest()])}</span></button>`
+          : '';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small" style="flex:0 0 auto">Books</a><span class="muted" style="flex:0 0 auto">/</span><h1 title="${esc(fsInfoParts)}">${esc(item.title)}</h1><button type="button" class="ident muted" id="copyHeaderIdentBtn" title="Identifier: ${esc(item.identifier)} (click to copy · edit in Details)" style="background:none;border:none;padding:1px 4px;cursor:pointer;font-size:11.5px">${esc(item.identifier)}</button><span class="chip ${esc(item.state)}" style="flex:0 0 auto">${esc(stateLabelFor(item))}</span><span class="fs-stage-pill" title="Current workflow stage">Stage <b>${fsStageIdx}/4 · ${esc(fsStageNames[fsStageIdx - 1])}</b></span></div>
+      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small" style="flex:0 0 auto">Books</a><span class="muted" style="flex:0 0 auto">/</span><h1 title="${esc(fsInfoParts)}">${esc(item.title)}</h1><button type="button" class="ident muted" id="copyHeaderIdentBtn" title="Identifier: ${esc(item.identifier)} (click to copy · edit in Details)" style="background:none;border:none;padding:1px 4px;cursor:pointer;font-size:11.5px">${esc(item.identifier)}</button><span class="chip ${esc(stateClassFor(item))}" style="flex:0 0 auto">${esc(stateLabelFor(item))}</span><span class="fs-stage-pill" title="Current workflow stage">Stage <b>${fsStageIdx}/4 · ${esc(fsStageNames[fsStageIdx - 1])}</b></span></div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
         ${fsOn ? fsQuickStageAct : ''}
@@ -2912,7 +2939,7 @@ function outputTab() {
       <div class="panel">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
           <h3 style="margin:0">${od.packaged ? 'Final Archival Package Built' : 'Live Output Preview (Before Packaging)'}</h3>
-          <span class="qa-pill ${od.packaged ? 'ok' : 'warn'}">${od.packaged ? (od.staged_locally ? 'Saved locally in scribe_books' : 'Packaged') : 'Preview only'}</span>
+          <span class="qa-pill ${od.packaged ? 'ok' : isPkgActive(item) ? '' : 'warn'}">${od.packaged ? (od.staged_locally ? 'Saved locally in scribe_books' : 'Packaged') : isPkgActive(item) ? esc((item.package_job && item.package_job.detail) || 'Packaging in progress…') : 'Preview only'}</span>
         </div>
         <p class="small" style="margin:6px 0 10px">${od.packaged
           ? 'These are the exact archival deliverables produced for Repub / long-term preservation.'
@@ -3129,7 +3156,7 @@ function bindBook() {
       if (tab !== 'pages') location.hash = bookUrl('pages');
       else render();
     } else if (n === 3) {
-      if (item.state === 'ready_for_packaging' && tab === 'output') { render(); handlePackageTrigger(); return; }
+      if (item.state === 'ready_for_packaging' && !isPkgActive(item) && tab === 'output') { render(); handlePackageTrigger(); return; }
       if (tab !== 'output') { location.hash = bookUrl('output'); }
       else { render(); }
       if (isOpen()) say('Finish capture first (Step 1), then click Package (⇧↵).');
@@ -4500,23 +4527,32 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
 }
 async function handlePackageTrigger(inBackground = false) {
   if (!item || busy) return;
+  if (isPkgActive(item)) {
+    say((item.package_job && item.package_job.detail) || 'Packaging is already running in the backend for this book.');
+    return;
+  }
   const ep = navEpoch;
   const doPkg = async () => {
-    if (!inBackground) return run('package', 'package', 'Packaging (waiting for any JP2 conversions still running)');
     const dLabel = DEST_LABEL[bookDest()];
-    beginBusy(`Queueing background Package & ${dLabel} hand-off…`, true); render();
+    beginBusy(inBackground ? `Queueing background Package & ${dLabel} hand-off…` : 'Queueing packaging in background…', true); render();
     try {
-      const r = await api('POST', `${base()}/package-async`, {send_to_repub: true, destination: bookDest()}, busyAbort?.signal);
+      const r = await api('POST', `${base()}/package-async`, {send_to_repub: !!inBackground, destination: bookDest()}, busyAbort?.signal);
       if (ep !== navEpoch) return;
       item = r.item;
       endBusy();
       render();
       watchJp2();
       pollPkgJobs(true);
-      say(`Packaging & ${dLabel} hand-off queued in background — you can start the next book now (N) or open Books (#/).`, false, {
-        label: 'Books home (N)',
-        onClick: () => { location.hash = '#/'; },
-      });
+      if (r.already_running) {
+        say((r.package_job && r.package_job.detail) || 'Packaging is already queued or running for this book.');
+      } else if (inBackground) {
+        say(`Packaging & ${dLabel} hand-off queued in background — you can start the next book now (N) or open Books (#/).`, false, {
+          label: 'Books home (N)',
+          onClick: () => { location.hash = '#/'; },
+        });
+      } else {
+        say((r.package_job && r.package_job.detail) || 'Packaging started in background — status stays visible if you revisit from Books.');
+      }
     } catch (err) {
       if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true);
     } finally {
