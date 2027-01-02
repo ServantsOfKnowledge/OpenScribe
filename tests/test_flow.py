@@ -4377,6 +4377,37 @@ def test_audit_and_clean_redundant_retakes_and_caps_future_retakes(client):
         svc2.close()
 
 
+def test_get_item_no_redundant_writes_and_thumb_cache_fallback(client, monkeypatch):
+    """Repeated get_item calls avoid redundant SQLite writes and versioned thumbs use immutable caching + small fallback."""
+    import shutil
+
+    assert client.post("/api/items", json={"identifier": "fast-pages-book", "title": "Fast Pages"}).status_code == 201
+    assert client.post("/api/items/fast-pages-book/shoot").status_code == 200
+    assert client.post("/api/items/fast-pages-book/shoot").status_code == 200
+
+    svc = client.app.state.station
+    # First get_item warms any missing cached metadata
+    assert client.get("/api/items/fast-pages-book").status_code == 200
+
+    # Delete raw/ (like after raw_only prune) — second get_item must still do ZERO SQLite leaf writes on subsequent views
+    shutil.rmtree(svc.item_dir("fast-pages-book") / "raw", ignore_errors=True)
+    # Warm once so DB reflects has_raw without raw_bytes
+    assert client.get("/api/items/fast-pages-book").status_code == 200
+
+    write_calls = []
+    orig_bulk = svc.store.bulk_update_leaf_fields
+    monkeypatch.setattr(svc.store, "bulk_update_leaf_fields", lambda *a, **kw: (write_calls.append(a), orig_bulk(*a, **kw))[1])
+    assert client.get("/api/items/fast-pages-book").status_code == 200
+    assert len(write_calls) == 0
+
+    # Remove thumbs/small/0001.jpg -> small thumb falls back to thumbs/0001.jpg and returns immutable Cache-Control when ?v= is set
+    (svc.item_dir("fast-pages-book") / "thumbs" / "small" / "0001.jpg").unlink(missing_ok=True)
+    th = client.get("/api/items/fast-pages-book/leaves/1/thumb?size=small&v=1")
+    assert th.status_code == 200
+    assert "immutable" in th.headers.get("cache-control", "")
+
+
+
 
 
 

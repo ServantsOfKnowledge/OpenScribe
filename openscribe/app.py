@@ -1126,25 +1126,30 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             angle=body.angle, crop_box=body.crop_box, rotate_type=body.rotate_type, actor=op,
         )
 
+    def _img_cache_headers(request: Request) -> dict[str, str]:
+        return {"Cache-Control": "private, max-age=86400, immutable"} if request.query_params.get("v") else {"Cache-Control": "no-cache"}
+
     @app.get("/api/items/{identifier}/leaves/{leaf}/thumb")
-    def thumb(identifier: str, leaf: int, size: str = "preview", op: dict = Depends(current_agent)):
+    def thumb(identifier: str, leaf: int, request: Request, size: str = "preview", op: dict = Depends(current_agent)):
         folder = station.item_dir(identifier) / "thumbs"
         path = (folder / "small" if size == "small" else folder) / f"{leaf:04d}.jpg"
+        if not path.exists() and size == "small":
+            path = folder / f"{leaf:04d}.jpg"
         if not path.exists():
             raise WorkflowError("No image for that leaf", 404)
-        return FileResponse(path, headers={"Cache-Control": "no-cache"})
+        return FileResponse(path, headers=_img_cache_headers(request))
 
     @app.get("/api/items/{identifier}/leaves/{leaf}/image")
-    def full_image(identifier: str, leaf: int, op: dict = Depends(current_agent)):
+    def full_image(identifier: str, leaf: int, request: Request, op: dict = Depends(current_agent)):
         """Full-resolution image turned upright by the leaf's rotation, for the magnifier."""
         return FileResponse(station.upright_image(identifier, leaf), media_type="image/jpeg",
-                            headers={"Cache-Control": "no-cache"})
+                            headers=_img_cache_headers(request))
 
     @app.get("/api/items/{identifier}/leaves/{leaf}/raw")
-    def raw_image(identifier: str, leaf: int, size: str = "full", op: dict = Depends(current_agent)):
+    def raw_image(identifier: str, leaf: int, request: Request, size: str = "full", op: dict = Depends(current_agent)):
         """Untouched raw camera image turned upright (full res for magnifier, or 900px preview)."""
         path = station.raw_preview_image(identifier, leaf) if size == "preview" else station.raw_image(identifier, leaf)
-        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+        return FileResponse(path, media_type="image/jpeg", headers=_img_cache_headers(request))
 
     @app.post("/api/items/{identifier}/check-pagination")
     def check_pagination(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):

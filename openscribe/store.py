@@ -467,6 +467,21 @@ class Store:
             )
         return len(updates)
 
+    def bulk_update_leaf_fields(self, item_id: str, updates: list[tuple[int, dict]]) -> int:
+        """Apply heterogeneous column updates across leaves in a single SQLite transaction."""
+        if not updates:
+            return 0
+        with self.conn() as c:
+            for ln, fields in updates:
+                if not fields:
+                    continue
+                sets = ", ".join(f"{k} = ?" for k in fields)
+                c.execute(
+                    f"UPDATE leaves SET {sets} WHERE item_id = ? AND leaf_number = ?",
+                    [*fields.values(), item_id, int(ln)],
+                )
+        return len(updates)
+
     def delete_leaves_and_renumber(self, item_id: str, remove_numbers: list[int]) -> list[tuple[int, int]]:
         """Delete the specified leaves and renumber remaining leaves contiguously 0..N-1.
         Returns a list of (old_leaf_number, new_leaf_number) pairs for the surviving leaves."""

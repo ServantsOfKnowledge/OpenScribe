@@ -1357,8 +1357,34 @@ class Station:
             w, h = im.size
         return (h, w) if (int(rotate_degree) % 180) != 0 else (w, h)
 
-    def _attach_raw_info(self, identifier: str, leaf: dict) -> dict:
-        """Populate raw/original flags, upright raw dimensions, and byte sizes cleanly using DB cache."""
+    @staticmethod
+    def _scan_jpeg_sizes(directory: Path) -> dict[str, int]:
+        """Return {filename: size_bytes} via a single os.scandir pass (avoids N individual stat() calls)."""
+        out: dict[str, int] = {}
+        try:
+            with os.scandir(directory) as it:
+                for entry in it:
+                    if entry.name.endswith(".jpg") and entry.is_file():
+                        try:
+                            out[entry.name] = entry.stat().st_size
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+        return out
+
+    def _attach_raw_info(
+        self,
+        identifier: str,
+        leaf: dict,
+        *,
+        raw_sizes: dict[str, int] | None = None,
+        cap_sizes: dict[str, int] | None = None,
+        orig_sizes: dict[str, int] | None = None,
+        pending_db_updates: dict | None = None,
+        allow_dim_probe: bool = True,
+    ) -> dict:
+        """Populate raw/original flags, upright raw dimensions, and byte sizes using DB + single-scandir caches."""
         cached_rw = int(leaf.get("raw_width") or 0)
         cached_rh = int(leaf.get("raw_height") or 0)
         cached_rb = int(leaf.get("raw_bytes") or 0)
@@ -1366,36 +1392,58 @@ class Station:
             leaf["has_raw"] = True
             leaf["has_original"] = bool(leaf.get("has_original"))
             return leaf
+
         n = leaf["leaf_number"]
+        fname = f"{n:04d}.jpg"
         raw_p = self._raw_path(identifier, n)
         cap_p = self._capture_path(identifier, n)
-        orig_p = self.item_dir(identifier) / "originals" / f"{n:04d}.jpg"
-        has_raw = raw_p.exists()
-        has_orig = orig_p.exists()
+
+        if raw_sizes is not None:
+            rb_disk = raw_sizes.get(fname, 0)
+            has_raw = fname in raw_sizes
+        else:
+            has_raw = raw_p.exists()
+            rb_disk = raw_p.stat().st_size if has_raw else 0
+
+        if orig_sizes is not None:
+            has_orig = fname in orig_sizes
+        else:
+            has_orig = (self.item_dir(identifier) / "originals" / fname).exists()
+
         leaf["has_raw"] = has_raw
         leaf["has_original"] = has_orig
-        updates = {"has_original": 1 if has_orig else 0}
-        if cap_p.exists():
-            try:
-                cb = cap_p.stat().st_size
+
+        diff: dict = {}
+        if bool(leaf.get("has_original")) != has_orig:
+            diff["has_original"] = 1 if has_orig else 0
+
+        if int(leaf.get("cap_bytes") or 0) <= 0:
+            cb = cap_sizes.get(fname, 0) if cap_sizes is not None else (cap_p.stat().st_size if cap_p.exists() else 0)
+            if cb > 0:
                 leaf["cap_bytes"] = cb
-                updates["cap_bytes"] = cb
-            except OSError:
-                pass
-        if has_raw:
-            try:
-                rb = raw_p.stat().st_size
-                rw, rh = self._upright_dims(raw_p, leaf["rotate_degree"])
-                leaf["raw_bytes"] = rb
-                leaf["raw_width"], leaf["raw_height"] = rw, rh
-                updates.update(raw_bytes=rb, raw_width=rw, raw_height=rh)
-            except Exception:
-                pass
-        if updates and leaf.get("item_id"):
-            try:
-                self.store.update_leaf(leaf["item_id"], n, **updates)
-            except Exception:
-                pass
+                diff["cap_bytes"] = cb
+
+        if has_raw and (cached_rb != rb_disk or cached_rw <= 0 or cached_rh <= 0):
+            leaf["raw_bytes"] = rb_disk
+            if rb_disk != cached_rb:
+                diff["raw_bytes"] = rb_disk
+            if allow_dim_probe and (cached_rw <= 0 or cached_rh <= 0):
+                try:
+                    rw, rh = self._upright_dims(raw_p, leaf["rotate_degree"])
+                    leaf["raw_width"], leaf["raw_height"] = rw, rh
+                    diff["raw_width"] = rw
+                    diff["raw_height"] = rh
+                except Exception:
+                    pass
+
+        if diff:
+            if pending_db_updates is not None:
+                pending_db_updates.update(diff)
+            elif leaf.get("item_id"):
+                try:
+                    self.store.update_leaf(leaf["item_id"], n, **diff)
+                except Exception:
+                    pass
         return leaf
 
     @staticmethod
@@ -2562,33 +2610,52 @@ class Station:
         )
         item["correction_notes"] = self._decode_json_field(item.get("correction_notes"), {})
         item["corrected_leaves"] = self._decode_json_field(item.get("corrected_leaves"), [])
-        orig_dir = self.item_dir(identifier) / "originals"
+        item_dir = self.item_dir(identifier)
+        cap_sizes = self._scan_jpeg_sizes(item_dir / "capture")
+        raw_sizes = self._scan_jpeg_sizes(item_dir / "raw")
+        orig_sizes = self._scan_jpeg_sizes(item_dir / "originals")
         leaves = self.store.list_leaves(item["id"])
         threshold = float(self.s.blur_threshold or 0)
         with self._jobs_lock:
             proc_pending = {n for (ident, n), fut in self._proc_jobs.items() if ident == item["id"] and not fut.done()}
+        bulk_updates: list[tuple[int, dict]] = []
+        inline_blur_left = 12
+        inline_dim_left = 40
         for leaf in leaves:
             n = leaf["leaf_number"]
+            fname = f"{n:04d}.jpg"
             cap = self._capture_path(identifier, n)
+            cap_exists = fname in cap_sizes
             updates = {}
             is_proc = n in proc_pending
             leaf["processing"] = is_proc
-            if not is_proc and leaf.get("blur_score", -1) < 0 and cap.exists():
+            if not is_proc and leaf.get("blur_score", -1) < 0 and cap_exists and inline_blur_left > 0:
+                inline_blur_left -= 1
                 score = self.compute_blur_score(cap)
                 if score >= 0:
                     updates["blur_score"] = score
                     leaf["blur_score"] = score
-            if not is_proc and (not leaf.get("width") or not leaf.get("height")) and cap.exists():
+            if not is_proc and (not leaf.get("width") or not leaf.get("height")) and cap_exists and inline_dim_left > 0:
+                inline_dim_left -= 1
                 uw, uh = self._upright_dims(cap, leaf["rotate_degree"])
                 updates["width"] = uw
                 updates["height"] = uh
                 leaf["width"] = uw
                 leaf["height"] = uh
+            allow_raw_probe = inline_dim_left > 0 and int(leaf.get("raw_width") or 0) <= 0 and fname in raw_sizes
+            if allow_raw_probe:
+                inline_dim_left -= 1
+            self._attach_raw_info(
+                identifier, leaf,
+                raw_sizes=raw_sizes, cap_sizes=cap_sizes, orig_sizes=orig_sizes,
+                pending_db_updates=updates, allow_dim_probe=allow_raw_probe,
+            )
             if updates:
-                self.store.update_leaf(item["id"], n, **updates)
-            self._attach_raw_info(identifier, leaf)
+                bulk_updates.append((n, updates))
             leaf["qa_notes"] = self._decode_json_field(leaf.get("qa_notes"), [])
             leaf["blurry"] = bool(threshold > 0 and 0 <= leaf.get("blur_score", -1) < threshold)
+        if bulk_updates:
+            self.store.bulk_update_leaf_fields(item["id"], bulk_updates)
         item["leaves"] = leaves
         item["page_count"] = sum(1 for l in leaves if l.get("page_type") != "Color Card")
         timing = self.compute_scan_timing(

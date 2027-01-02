@@ -620,7 +620,7 @@ const PORT_HINT = {gphoto2:'usb:BUS,DEV from Detect', ptp:'usb:BUS,DEV, or host:
 const BOOK_STATES = ['identifier_assigned','scribing','ready_for_packaging','packaging','packaging_completed','upload_queued'];
 let cfg = null, me = null, item = null, busy = false, busyLabel = '', busyAbort = null, navEpoch = 0, message = {text:'', err:false};
 let captureInFlight = false, captureStartedAt = 0, queuedCapture = null;
-let sel = null, shown = [], tab = 'capture', pageFilter = 'all', jp2Timer = null, procTimer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
+let sel = null, shown = [], tab = 'capture', pageFilter = 'all', pagesPage = 1, pagesPerPage = +(localStorage.pagesPerPage || 60), pagesFollowSel = true, jp2Timer = null, procTimer = null, metaTimer = null, lastMetaNotifiedSig = '', skewDraft = 0, cropDraft = null;
 let selectedLeaves = new Set();
 let mag = localStorage.mag || '0.25';
 let showShots = localStorage.showShots !== '0';
@@ -1853,7 +1853,7 @@ async function openBook(id, which) {
   item = await api('GET', '/api/items/' + encodeURIComponent(id));
   tab = ['capture', 'pages', 'details', 'output'].includes(which) ? which : 'capture';
   if (switching) {
-    sel = null; pageFilter = 'all'; skewDraft = 0; cropDraft = null; adjustLaserOpen = false; laserDraft = {}; selectedLeaves.clear(); outputData = null; message = {text:'', err:false};
+    sel = null; pageFilter = 'all'; pagesPage = 1; pagesFollowSel = true; skewDraft = 0; cropDraft = null; adjustLaserOpen = false; laserDraft = {}; selectedLeaves.clear(); outputData = null; message = {text:'', err:false};
     scanLogOpen = false; scanLogRows = null; lastChimeSig = ''; clearTimeout(pageTimer); activeStep = null;
     shown = defaultShownForMode();
   } else if (bookMode() === 'folio' && shown.length > 1) {
@@ -2585,6 +2585,17 @@ function pagesTab() {
   });
   const l = (sel !== null ? leafBy(sel) : null) || visible[0] || item.leaves[0] || null;
   if (l && sel !== l.leaf_number) sel = l.leaf_number;
+  const effPerPage = pagesPerPage > 0 ? pagesPerPage : visible.length || 1;
+  const totalPages = Math.max(1, Math.ceil(visible.length / effPerPage));
+  if (pagesFollowSel && l && pagesPerPage > 0) {
+    const selIdx = visible.findIndex(x => x.leaf_number === l.leaf_number);
+    if (selIdx >= 0) pagesPage = Math.floor(selIdx / effPerPage) + 1;
+  }
+  pagesFollowSel = false;
+  if (pagesPage > totalPages) pagesPage = totalPages;
+  if (pagesPage < 1) pagesPage = 1;
+  const pageStart = pagesPerPage > 0 ? (pagesPage - 1) * effPerPage : 0;
+  const pagedVisible = pagesPerPage > 0 ? visible.slice(pageStart, pageStart + effPerPage) : visible;
   const can = canEditLeaves(), delOk = reviewing();
   const selMeta = l ? (smap.get(l.leaf_number) || {pair: [l.leaf_number], spread: null}) : null;
   const selPair = selMeta && selMeta.pair.length === 2;
@@ -2597,7 +2608,7 @@ function pagesTab() {
   filters.push(['missed', missedCount ? `Missed pages (${missedCount})` : 'Missed pages']);
   if (item.state === 'under_correction') filters.push(['flagged', 'Flagged']);
 
-  const rows = visible.map(x => {
+  const rows = pagedVisible.map(x => {
     const m = smap.get(x.leaf_number) || {spread: null, pair: [x.leaf_number], start: true};
     const isPair = m.pair.length === 2;
     const inSelSpread = l && selMeta && selMeta.pair.includes(x.leaf_number) && sel !== x.leaf_number;
@@ -2618,7 +2629,7 @@ function pagesTab() {
     if (note) subParts.push(`<span style="color:var(--bad)">Correction: ${esc(note)}</span>`);
     return `<tr data-n="${x.leaf_number}" class="${m.start ? 'spread-start' : ''} ${inSelSpread ? 'in-spread' : ''} ${hasRowAttn ? 'attn-row' : ''}" aria-selected="${sel === x.leaf_number}">
       ${delOk ? `<td class="chk"><input type="checkbox" class="leaf-chk" data-chk="${x.leaf_number}" ${selectedLeaves.has(x.leaf_number) ? 'checked' : ''} aria-label="Select leaf ${x.leaf_number}"></td>` : ''}
-      <td><button class="th" data-n="${x.leaf_number}" aria-label="Preview leaf ${x.leaf_number}"><img loading="lazy" alt="" src="${smallUrl(x)}"></button></td>
+      <td><button class="th" data-n="${x.leaf_number}" aria-label="Preview leaf ${x.leaf_number}"><img loading="lazy" decoding="async" alt="" src="${smallUrl(x)}"></button></td>
       <td><div class="leaf-meta"><span class="num"><b>Leaf ${x.leaf_number}</b> · ${m.spread ? `Spread ${m.spread} (${esc(SIDE[x.side])})` : esc(SIDE[x.side])}</span><span class="leaf-sub num">${subParts.join(' · ')}</span></div></td>
       <td><span style="display:inline-flex;gap:6px;align-items:center">${sw(x.page_type)}<select data-edit="page_type" data-n="${x.leaf_number}" aria-label="Page type for leaf ${x.leaf_number}" ${can ? '' : 'disabled'}>${options(cfg.page_types, x.page_type)}</select></span></td>
       <td><select data-edit="rotate_degree" data-n="${x.leaf_number}" aria-label="Rotation for leaf ${x.leaf_number}" ${can ? '' : 'disabled'}>${options(cfg.rotations, x.rotate_degree, r => r + '°')}</select></td>
@@ -2628,7 +2639,7 @@ function pagesTab() {
       </div></td></tr>`;
   }).join('');
 
-  const qaGridCards = pagesViewMode === 'grid' ? visible.map(x => {
+  const qaGridCards = pagesViewMode === 'grid' ? pagedVisible.map(x => {
     const m = smap.get(x.leaf_number) || {spread: null, pair: [x.leaf_number]};
     const pgIssues = leafPaginationIssues(x);
     const allIssues = leafIssues(x);
@@ -2663,7 +2674,7 @@ function pagesTab() {
     </div>`;
   }).join('') : '';
 
-  const allVisChecked = visible.length > 0 && visible.every(x => selectedLeaves.has(x.leaf_number));
+  const allVisChecked = pagedVisible.length > 0 && pagedVisible.every(x => selectedLeaves.has(x.leaf_number));
   const hasBlurry = item.leaves.some(x => x.blurry);
   const hasFlagged = item.leaves.some(x => leafIssues(x).length > 0);
   const pgGaps = (item.pagination_check && item.pagination_check.gaps) || [];
@@ -2674,6 +2685,14 @@ function pagesTab() {
       ${pgGaps[0].before_leaf !== undefined ? `<button type="button" class="sm" data-set-pnum="${pgGaps[0].before_leaf}" ${busy ? 'disabled' : ''}>Fix L${pgGaps[0].before_leaf} #</button>` : ''}
       ${can ? `<button type="button" class="sm primary" id="pagesFixAllPgBtn" ${busy ? 'disabled' : ''} title="Automatically fix mismatched OCR numbers and fill sequential page #s across this book">Fix all #s (auto)</button>` : ''}
       <button type="button" class="sm" id="pagesCheckPgBtn" ${busy ? 'disabled' : ''}>Re-check #s</button>
+    </span>
+  </div>` : '';
+  const pagerBarHtml = visible.length > 60 ? `<div class="small" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--line);background:var(--soft)">
+    <span class="num muted">Showing <b>${pageStart + 1}–${Math.min(pageStart + pagedVisible.length, visible.length)}</b> of <b>${visible.length}</b> leaves</span>
+    <span style="display:inline-flex;gap:6px;align-items:center">
+      ${pagesPerPage > 0 && totalPages > 1 ? `<button type="button" class="sm" id="pagesPrevPage" ${pagesPage <= 1 ? 'disabled' : ''}>‹ Prev</button><span class="num">Page <b>${pagesPage}</b> / ${totalPages}</span><button type="button" class="sm" id="pagesNextPage" ${pagesPage >= totalPages ? 'disabled' : ''}>Next ›</button>` : ''}
+      <span class="muted">Per page:</span>
+      <select id="pagesPerPageSel" aria-label="Leaves per page" style="padding:2px 6px;border-radius:6px"><option value="60" ${pagesPerPage === 60 ? 'selected' : ''}>60</option><option value="150" ${pagesPerPage === 150 ? 'selected' : ''}>150</option><option value="0" ${pagesPerPage === 0 ? 'selected' : ''}>All (${visible.length})</option></select>
     </span>
   </div>` : '';
   return `<div class="pages-wrap ${pagesViewMode === 'grid' && qaGridExpanded ? 'qa-expanded' : ''}">
@@ -2707,6 +2726,7 @@ function pagesTab() {
                 : `<table class="list pages"><thead><tr>${delOk ? `<th class="chk"><input type="checkbox" id="chkAllLeaves" ${allVisChecked ? 'checked' : ''} aria-label="Select all visible leaves"></th>` : ''}<th>Page</th><th>Leaf / Spread</th><th>Type</th><th>Rotate</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`)
             : `<p class="empty">${item.leaves.length ? 'No leaves match this filter.' : 'No pages yet. Shoot the first spread on the Capture tab.'}</p>`}
         </div>
+        ${pagerBarHtml}
       </div>
       <aside class="pv">${l ? `
         <div class="pv-head">
@@ -3352,7 +3372,10 @@ function bindBook() {
     runProcess('crop', {crop_box: [lg.left_x ?? 0.08, lg.top_y ?? 0.06, lg.right_x ?? 0.92, lg.bottom_y ?? 0.94]});
   };
   $$('[data-mag]').forEach(b => b.onclick = () => { mag = b.dataset.mag; localStorage.mag = mag; render(); });
-  $$('[data-pfilter]').forEach(b => b.onclick = () => { pageFilter = b.dataset.pfilter; render(); });
+  $$('[data-pfilter]').forEach(b => b.onclick = () => { pageFilter = b.dataset.pfilter; pagesPage = 1; pagesFollowSel = false; render(); });
+  if ($('#pagesPrevPage')) $('#pagesPrevPage').onclick = () => { pagesPage = Math.max(1, pagesPage - 1); pagesFollowSel = false; render(); };
+  if ($('#pagesNextPage')) $('#pagesNextPage').onclick = () => { pagesPage += 1; pagesFollowSel = false; render(); };
+  if ($('#pagesPerPageSel')) $('#pagesPerPageSel').onchange = e => { pagesPerPage = Number(e.target.value); localStorage.pagesPerPage = String(pagesPerPage); pagesPage = 1; pagesFollowSel = true; render(); };
   $$('.tile').forEach(t => t.onclick = () => {
     const n = +t.dataset.n;
     sel = n; skewDraft = 0; cropDraft = null; shown = jumpPairFor(n); render();
