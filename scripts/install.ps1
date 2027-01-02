@@ -24,7 +24,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$AppVersion = "0.4.1"
+$AppVersion = "0.4.2"
 if (-not $StationName) { $StationName = "$($env:COMPUTERNAME.ToLower()).local" }
 $PortalUrl = $PortalUrl.TrimEnd("/")
 

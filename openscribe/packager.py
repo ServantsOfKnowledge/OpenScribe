@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import time
 import zipfile
 import zlib
@@ -264,6 +265,16 @@ def digests(path: Path) -> dict:
             "crc32": f"{crc & 0xFFFFFFFF:08x}", "sha256": sha256.hexdigest()}
 
 
+def bytes_digests(data: bytes) -> dict:
+    return {
+        "size": len(data),
+        "md5": hashlib.md5(data).hexdigest(),
+        "sha1": hashlib.sha1(data).hexdigest(),
+        "crc32": f"{zlib.crc32(data) & 0xFFFFFFFF:08x}",
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
 def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_dir: Path, camera: str, log,
                   max_workers: int | None = None, yield_fn=None) -> dict:
     """Run the packaging steps and return a summary. `log(event)` records each status event."""
@@ -474,3 +485,218 @@ def build_package(*, item: dict, leaves: list[dict], cset: dict, settings, item_
         out["cropped_files"] = len(cropped_members)
         out["cropped_bytes"] = cropped_zip_path.stat().st_size
     return out
+
+
+def convert_legacy_package_dir(
+    *,
+    pkg_dir: Path,
+    identifier: str,
+    jp2_ratio: float = 30.0,
+    delete_legacy: bool = True,
+    max_workers: int | None = None,
+    raw_dirs: tuple[Path, ...] = (),
+) -> dict:
+    """Convert legacy 3-ZIP deliverables (_preimage/_cropped/_orig_raw) into <id>_jp2.zip + <id>_orig_jp2.tar."""
+    pkg_dir = Path(pkg_dir)
+    pre_zip = pkg_dir / f"{identifier}_preimage.zip"
+    cropped_zip = pkg_dir / f"{identifier}_cropped.zip"
+    orig_raw_zip = pkg_dir / f"{identifier}_orig_raw.zip"
+    jp2_zip = pkg_dir / f"{identifier}_jp2.zip"
+    orig_tar = pkg_dir / f"{identifier}_orig_jp2.tar"
+    chk_path = pkg_dir / f"{identifier}_checksums.json"
+
+    legacy_files = [p for p in (pre_zip, cropped_zip, orig_raw_zip) if p.is_file()]
+    if not legacy_files:
+        return {"converted": False, "skipped": True, "bytes_before": 0, "bytes_after": 0, "bytes_saved": 0}
+
+    started = time.perf_counter()
+    bytes_before = sum(p.stat().st_size for p in legacy_files)
+    workers = max(1, int(max_workers)) if max_workers is not None else max(1, min(4, (os.cpu_count() or 2)))
+    jp2_threads = max(1, (os.cpu_count() or 2) // max(1, workers))
+
+    existing_chk: dict = {}
+    if chk_path.is_file():
+        try:
+            existing_chk = json.loads(chk_path.read_text(encoding="utf-8"))
+        except Exception:
+            existing_chk = {}
+
+    zip_members_map: dict = dict(existing_chk.get("zip_members") or {})
+    orig_members_map: dict = dict(existing_chk.get("orig_jp2_members") or {})
+    files_map: dict = {
+        k: v for k, v in (existing_chk.get("files") or {}).items()
+        if not k.endswith(("_preimage.zip", "_cropped.zip", "_orig_raw.zip")) and (pkg_dir / k).is_file()
+    }
+
+    with tempfile.TemporaryDirectory(prefix="os_ia_conv_") as td:
+        tmp_dir = Path(td)
+        # 1. Build <identifier>_jp2.zip from _preimage.zip (lossless codestream repack) or _cropped.zip
+        if not jp2_zip.is_file() and (pre_zip.is_file() or cropped_zip.is_file()):
+            tmp_zip = pkg_dir / f".{jp2_zip.name}.tmp"
+            zip_members_map = {}
+            try:
+                if pre_zip.is_file():
+                    with zipfile.ZipFile(pre_zip, "r") as src_zf, zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_STORED) as dst_zf:
+                        for info in src_zf.infolist():
+                            if info.is_dir():
+                                continue
+                            data = src_zf.read(info.filename)
+                            base_nm = Path(info.filename).name
+                            if base_nm == "scandata.json":
+                                arc = "scandata.json"
+                            elif base_nm.lower().endswith(".jp2"):
+                                arc = f"{identifier}_jp2/{base_nm}"
+                            else:
+                                arc = base_nm
+                            dst_zf.writestr(arc, data)
+                            zip_members_map[arc] = bytes_digests(data)
+                else:
+                    src_extract = tmp_dir / "cropped_src"
+                    dst_jp2_dir = tmp_dir / "cropped_jp2"
+                    src_extract.mkdir(parents=True, exist_ok=True)
+                    dst_jp2_dir.mkdir(parents=True, exist_ok=True)
+                    jobs: list[tuple[Path, Path, str]] = []
+                    scandata_bytes: bytes | None = None
+                    with zipfile.ZipFile(cropped_zip, "r") as src_zf:
+                        for info in sorted(src_zf.infolist(), key=lambda i: i.filename):
+                            if info.is_dir():
+                                continue
+                            base_nm = Path(info.filename).name
+                            data = src_zf.read(info.filename)
+                            if base_nm == "scandata.json":
+                                scandata_bytes = data
+                            elif base_nm.lower().endswith((".jpg", ".jpeg", ".png", ".jp2")):
+                                sp = src_extract / base_nm
+                                sp.write_bytes(data)
+                                out_nm = f"{Path(base_nm).stem}.jp2"
+                                dp = dst_jp2_dir / out_nm
+                                jobs.append((sp, dp, f"{identifier}_jp2/{out_nm}"))
+
+                    def _conv(j: tuple[Path, Path, str]) -> tuple[Path, str]:
+                        sp, dp, arc = j
+                        if sp.suffix.lower() == ".jp2":
+                            shutil.copy2(sp, dp)
+                        else:
+                            convert_to_jp2(sp, dp, jp2_ratio, threads=jp2_threads)
+                        return dp, arc
+
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        conv_done = list(pool.map(_conv, jobs))
+                    with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_STORED) as dst_zf:
+                        for dp, arc in conv_done:
+                            dst_zf.write(dp, arcname=arc)
+                            zip_members_map[arc] = digests(dp)
+                        if scandata_bytes is not None:
+                            dst_zf.writestr("scandata.json", scandata_bytes)
+                            zip_members_map["scandata.json"] = bytes_digests(scandata_bytes)
+                os.replace(tmp_zip, jp2_zip)
+            except Exception:
+                tmp_zip.unlink(missing_ok=True)
+                raise
+
+        if jp2_zip.is_file():
+            files_map[jp2_zip.name] = digests(jp2_zip)
+
+        # 2. Build <identifier>_orig_jp2.tar from _orig_raw.zip (or raw_dirs fallback)
+        if not orig_tar.is_file():
+            orig_src_dir = tmp_dir / "orig_src"
+            orig_jp2_dir = tmp_dir / "orig_jp2"
+            orig_src_dir.mkdir(parents=True, exist_ok=True)
+            orig_jp2_dir.mkdir(parents=True, exist_ok=True)
+            src_paths: list[Path] = []
+            if orig_raw_zip.is_file():
+                with zipfile.ZipFile(orig_raw_zip, "r") as zf:
+                    for info in sorted(zf.infolist(), key=lambda i: i.filename):
+                        if info.is_dir():
+                            continue
+                        base_nm = Path(info.filename).name
+                        if not base_nm or base_nm.startswith("."):
+                            continue
+                        if base_nm.lower().endswith((".jpg", ".jpeg", ".png", ".tif", ".tiff", ".jp2")):
+                            sp = orig_src_dir / base_nm
+                            sp.write_bytes(zf.read(info.filename))
+                            src_paths.append(sp)
+            elif raw_dirs:
+                by_name: dict[str, Path] = {}
+                for rd in raw_dirs:
+                    if rd and rd.is_dir():
+                        for p in rd.iterdir():
+                            if p.is_file() and not p.name.startswith("."):
+                                by_name.setdefault(p.name, p)
+                src_paths = [by_name[k] for k in sorted(by_name)]
+
+            if src_paths:
+                seen_names: set[str] = set()
+                orig_jobs: list[tuple[Path, Path, str]] = []
+                for idx, sp in enumerate(src_paths):
+                    bn = f"{identifier}_orig_{sp.stem}.jp2"
+                    if bn in seen_names:
+                        bn = f"{identifier}_orig_{sp.stem}_{idx}.jp2"
+                    seen_names.add(bn)
+                    dp = orig_jp2_dir / bn
+                    orig_jobs.append((sp, dp, f"{identifier}_orig_jp2/{bn}"))
+
+                def _orig_conv(j: tuple[Path, Path, str]) -> tuple[Path, str]:
+                    sp, dp, arc = j
+                    if sp.suffix.lower() == ".jp2":
+                        shutil.copy2(sp, dp)
+                    else:
+                        convert_to_jp2(sp, dp, jp2_ratio, threads=jp2_threads)
+                    return dp, arc
+
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    orig_done = list(pool.map(_orig_conv, orig_jobs))
+                tmp_tar = pkg_dir / f".{orig_tar.name}.tmp"
+                orig_members_map = {}
+                try:
+                    with tarfile.open(tmp_tar, "w") as tf:
+                        for dp, arc in orig_done:
+                            tf.add(dp, arcname=arc)
+                            orig_members_map[arc] = digests(dp)
+                    os.replace(tmp_tar, orig_tar)
+                except Exception:
+                    tmp_tar.unlink(missing_ok=True)
+                    raise
+
+        if orig_tar.is_file():
+            files_map[orig_tar.name] = digests(orig_tar)
+
+    for nm in (
+        f"{identifier}_meta.xml", f"{identifier}_status_history.log",
+        f"{identifier}.pdf", f"{identifier}_hocr.html", f"{identifier}_hocr.html.gz", f"{identifier}_djvu.txt",
+    ):
+        p = pkg_dir / nm
+        if p.is_file() and nm not in files_map:
+            files_map[nm] = digests(p)
+
+    checksums = {
+        "identifier": identifier,
+        "archive_format": "ia_jp2",
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "files": files_map,
+        "zip_members": zip_members_map,
+    }
+    if orig_members_map:
+        checksums["orig_jp2_members"] = orig_members_map
+    tmp_chk = pkg_dir / f".{chk_path.name}.tmp"
+    tmp_chk.write_text(json.dumps(checksums, indent=1), encoding="utf-8")
+    os.replace(tmp_chk, chk_path)
+
+    ready_main = (not pre_zip.is_file() and not cropped_zip.is_file()) or (jp2_zip.is_file() and jp2_zip.stat().st_size > 0)
+    ready_orig = (not orig_raw_zip.is_file()) or (orig_tar.is_file() and orig_tar.stat().st_size > 0)
+    removed_files: list[str] = []
+    if delete_legacy and ready_main and ready_orig and chk_path.is_file():
+        for lp in legacy_files:
+            lp.unlink(missing_ok=True)
+            removed_files.append(lp.name)
+
+    bytes_after = sum(p.stat().st_size for p in (jp2_zip, orig_tar) if p.is_file())
+    return {
+        "converted": True,
+        "identifier": identifier,
+        "bytes_before": bytes_before,
+        "bytes_after": bytes_after,
+        "bytes_saved": max(0, bytes_before - bytes_after),
+        "removed_files": removed_files,
+        "seconds": round(time.perf_counter() - started, 2),
+    }

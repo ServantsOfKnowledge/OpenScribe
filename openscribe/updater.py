@@ -113,7 +113,7 @@ def current_build_info(
     repo_dir: Path,
     data_dir: Path,
     *,
-    fallback_version: str = "v0.4.1 · Takshashila",
+    fallback_version: str = "v0.4.2 · Takshashila",
     env_prefix: str = "OPENSCRIBE",
 ) -> dict:
     """Return current running version, commit SHA, timestamp, and deployment mode."""
@@ -457,7 +457,7 @@ def apply_update(
     trigger: str = "manual",
     requested_by: str = "",
     target_commit: str = "",
-    fallback_version: str = "v0.4.1 · Takshashila",
+    fallback_version: str = "v0.4.2 · Takshashila",
     env_prefix: str = "OPENSCRIBE",
     restart: bool = False,
 ) -> dict:

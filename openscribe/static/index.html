@@ -653,7 +653,7 @@ const scanTimeTitle = i => {
 let viewRaw = false, adjustLaserOpen = false, laserDraft = {};
 let focusDetailIdentOnRender = false;
 let releaseMeta = null;
-const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.4.1 · Takshashila';
+const releaseLabel = () => (cfg && cfg.station && cfg.station.release) || (releaseMeta && releaseMeta.release) || (cfg && cfg.station && cfg.station.software) || 'v0.4.2 · Takshashila';
 const updateMeta = () => (cfg && cfg.station && cfg.station.update) || (releaseMeta && releaseMeta.update) || {};
 function updateHintText(upd) {
   const ver = upd.latest_version || upd.latest_commit || 'a newer build';
@@ -1479,7 +1479,7 @@ async function showBooks() {
       <div class="books-head">
         <h2>Books <span class="muted num small" id="booksCountLabel">${items.length}</span></h2>
         <div class="right">
-          ${items.length ? `<button type="button" class="sm" id="fixAllBookPagesBtn" title="Auto-resolve OCR gaps and missing page numbers across existing scanned books on this station">Fix existing page #s</button>` : ''}
+          ${items.length ? `<button type="button" class="sm" id="fixAllBookPagesBtn" title="Auto-resolve OCR gaps and missing page numbers across existing scanned books on this station">Fix existing page #s</button><button type="button" class="sm" id="convertLegacyAllBtn" title="Convert any legacy 3-ZIP packages (_preimage + _cropped + _orig_raw) on this station to IA Standard (_jp2.zip + _orig_jp2.tar) to reclaim disk">Convert legacy → IA JP2</button>` : ''}
           ${cfg?.portal?.enrolled ? `<select id="booksArchFilter" aria-label="Filter by Portal server sync"><option value="">All archive states</option><option value="on_server">Already on server ✓</option><option value="removed">On server &amp; removed from station ✓</option><option value="on_server_local">On server · still on station</option><option value="needs_push">Pending server push</option></select><button type="button" class="sm ico" id="syncArchiveAllBtn" title="Check &amp; push pending packaged books to Portal storage">${ico('upload')}<span>Sync archives</span></button>` : ''}
           <select id="booksDateField" aria-label="Filter date by" title="Choose whether date filter checks Date created or Last modified">
             <option value="updated_at" ${booksDateField === 'updated_at' ? 'selected' : ''}>Modified date</option>
@@ -1557,6 +1557,24 @@ async function showBooks() {
       say(r.repaired_books
         ? `Fixed page numbers on ${r.repaired_books} existing book(s) (${r.updated_leaves.toLocaleString()} pages updated).`
         : `Checked ${r.scanned_books} scanned book(s) — no conflicting sequences needed auto-repair (open un-numbered books to set p. 1).`);
+    } catch (err) { btn.disabled = false; say(err.message, true); }
+  };
+  if ($('#convertLegacyAllBtn')) $('#convertLegacyAllBtn').onclick = async () => {
+    const btn = $('#convertLegacyAllBtn'); btn.disabled = true;
+    try {
+      const scan = await api('POST', '/api/archive/convert-legacy', {dry_run: true});
+      if (!scan.books_found) {
+        btn.disabled = false;
+        say('All packaged books on this station are already in IA Standard (_jp2.zip + _orig_jp2.tar) format.');
+        return;
+      }
+      if (!confirm(`Convert ${scan.books_found} legacy 3-ZIP book(s) (${fmtBytes(scan.bytes_legacy)} on station) to IA Standard (_jp2.zip + _orig_jp2.tar) and remove old ZIPs?`)) {
+        btn.disabled = false;
+        return;
+      }
+      const res = await api('POST', '/api/archive/convert-legacy', {dry_run: false, delete_legacy: true});
+      await showBooks();
+      say(`Converted ${res.converted_books || 0} book(s) to IA JP2 (${fmtBytes(res.bytes_saved || 0)} freed on station).`, !res.ok);
     } catch (err) { btn.disabled = false; say(err.message, true); }
   };
   $('#newBookBtn').onclick = openNewBookModal;
@@ -2994,6 +3012,7 @@ function outputTab() {
           <button type="button" class="sm" id="archVerifyBtn" ${!od.packaged || !portalEnrolled || busy ? 'disabled' : ''}>Verify server copies</button>
           <button type="button" class="sm" id="pruneRawBtn" ${!archVerified || !od.raw_count || busy ? 'disabled' : ''} title="Delete raw/ masters only after live SHA-256 server verification">Prune raw masters</button>
           <button type="button" class="sm danger" id="pruneFullBtn" ${!archVerified || arch.local_pruned_at || busy ? 'disabled' : ''} title="Delete all local book files after live SHA-256 server verification">Clean all local files</button>
+          ${(!isIaPkg || croppedFile || origRawFile) && od.packaged ? `<button type="button" class="sm" id="convertBookLegacyBtn" ${busy ? 'disabled' : ''} title="Convert legacy _preimage/_cropped/_orig_raw ZIPs into IA Standard _jp2.zip + _orig_jp2.tar and reclaim space">Convert legacy → IA JP2</button>` : ''}
           <button type="button" class="sm" id="toggleArchLogBtn">Audit log</button>
         </div>
         <div id="archLogBox" style="margin-top:8px"></div>
@@ -3005,8 +3024,9 @@ function outputTab() {
           <thead><tr><th>Leaf</th><th>JP2 in ZIP</th><th>Type &amp; Side</th><th>Size / Cropped</th><th>Digest</th></tr></thead>
           <tbody>${item.leaves.map(l => {
             const jp2Name = String(l.leaf_number).padStart(4, '0') + '.jp2';
-            const zm = memberByName.get(jp2Name);
-            const cd = chkByName[jp2Name];
+            const iaKey = `${item.identifier}_jp2/${jp2Name}`;
+            const zm = memberByName.get(iaKey) || memberByName.get(jp2Name);
+            const cd = chkByName[iaKey] || chkByName[jp2Name];
             const ci = leafCropInfo(l);
             return `<tr>
               <td><button type="button" class="th" data-outfull="${l.leaf_number}" title="Open full-resolution archival view"><img loading="lazy" src="${smallUrl(l)}" alt=""></button></td>
@@ -3608,10 +3628,23 @@ function bindBook() {
     const pre = $('.out-code'); if (!pre) return;
     await copyText(pre.textContent || '', $('#copyOutDoc'), 'output document');
   };
+  if ($('#convertBookLegacyBtn')) $('#convertBookLegacyBtn').onclick = async () => {
+    if (busy) return;
+    const ep = navEpoch;
+    beginBusy('Converting legacy 3-ZIP package to IA Standard (_jp2.zip + _orig_jp2.tar)…'); render();
+    try {
+      const r = await api('POST', `${base()}/convert-ia-jp2`, {delete_legacy: true}, busyAbort?.signal);
+      if (ep !== navEpoch) return;
+      item = r.item || await api('GET', base());
+      outputData = await api('GET', `${base()}/output`);
+      say(r.converted ? `Converted to IA JP2 — saved ${fmtBytes(r.bytes_saved || 0)} locally ✓` : 'Package is already in IA Standard format.');
+    } catch (err) { if (err.name !== 'AbortError' && ep === navEpoch) say(err.message, true); }
+    finally { if (ep === navEpoch) { endBusy(); render(); } }
+  };
   if ($('#archSyncBtn')) $('#archSyncBtn').onclick = async () => {
     if (busy) return;
     const ep = navEpoch;
-    beginBusy('Uploading packaged archive & _orig_raw.zip to Portal storage…'); render();
+    beginBusy('Uploading packaged archive to Portal storage…'); render();
     try {
       const r = await api('POST', `${base()}/archive-sync`, {}, busyAbort?.signal);
       if (ep !== navEpoch) return;

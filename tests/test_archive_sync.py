@@ -620,6 +620,91 @@ def test_ia_jp2_packaging_tar_zip_sync_and_verified_prune(tmp_path):
         station.close()
 
 
+def test_station_convert_legacy_packages_to_ia_jp2(tmp_path):
+    """Existing legacy 3-ZIP packages on station convert safely to IA Standard (_jp2.zip + _orig_jp2.tar) and remove old ZIPs."""
+    import tarfile
+
+    p_data = tmp_path / "portal"
+    portal = TestClient(portal_app.create_app(data_dir=str(p_data)), headers=H)
+    assert portal.post("/api/auth/setup", json=PORTAL_ADMIN).status_code == 200
+    primary = tmp_path / "srv_primary"
+    assert portal.put("/api/archive/settings", json={"primary_dir": str(primary)}).status_code == 200
+    cid = portal.get("/api/centers").json()[0]["id"]
+    pst = portal.post("/api/stations", json={"name": "conv-station.local", "center_id": cid}).json()
+    assert portal.patch(f"/api/stations/{pst['id']}/settings", json={
+        "archive_format": "legacy_zip",
+        "include_orig_raw_zip": True,
+        "include_cropped_zip": True,
+        "archive_auto_prune": "off",
+    }).status_code == 200
+
+    settings = Settings(
+        data_dir=tmp_path / "station",
+        archive_format="legacy_zip",
+        sim_size=(400, 300),
+        jp2_workers=2,
+        portal_sync_seconds=0,
+        background_jp2=True,
+        background_process=False,
+        include_orig_raw_zip=True,
+        include_cropped_zip=True,
+        archive_auto_prune="off",
+    )
+    station = Station(settings, portal_http=portal)
+    try:
+        station.portal.enroll(URL, pst["enroll_code"])
+        cli = TestClient(create_app(settings=settings, station=station), headers=H)
+        assert cli.post("/api/auth/login", json={"username": "om@sok.in", "password": "portal-pass-1"}).status_code == 200
+
+        item = cli.post("/api/items", json={"identifier": "legacy_conv_book", "title": "Legacy Book"}).json()
+        uid = item["id"]
+        assert cli.post(f"/api/items/{uid}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{uid}/shoot").status_code == 200
+        assert cli.post(f"/api/items/{uid}/finish").status_code == 200
+        assert cli.post(f"/api/items/{uid}/package").status_code == 200
+
+        # Stage locally to scribe_books too so both package/ and scribe_books/<id>/ have legacy 3-ZIPs
+        station._stage_local_book("legacy_conv_book")
+        pkg_dir = station.item_dir(uid) / "package"
+        staged_dir = station.local_books_dir() / "legacy_conv_book"
+        for d in (pkg_dir, staged_dir):
+            assert (d / "legacy_conv_book_preimage.zip").is_file()
+            assert (d / "legacy_conv_book_cropped.zip").is_file()
+            assert (d / "legacy_conv_book_orig_raw.zip").is_file()
+
+        dry = cli.post("/api/archive/convert-legacy", json={"dry_run": True})
+        assert dry.status_code == 200 and dry.json()["books_found"] == 1
+
+        conv = cli.post("/api/archive/convert-legacy", json={"dry_run": False, "delete_legacy": True})
+        assert conv.status_code == 200, conv.text
+        cj = conv.json()
+        assert cj["ok"] is True and cj["converted_books"] == 1
+
+        for d in (pkg_dir, staged_dir):
+            assert (d / "legacy_conv_book_jp2.zip").is_file()
+            assert (d / "legacy_conv_book_orig_jp2.tar").is_file()
+            assert not (d / "legacy_conv_book_preimage.zip").exists()
+            assert not (d / "legacy_conv_book_cropped.zip").exists()
+            assert not (d / "legacy_conv_book_orig_raw.zip").exists()
+
+        with zipfile.ZipFile(pkg_dir / "legacy_conv_book_jp2.zip", "r") as zf:
+            assert {"legacy_conv_book_jp2/0000.jp2", "scandata.json"}.issubset(set(zf.namelist()))
+        with tarfile.open(pkg_dir / "legacy_conv_book_orig_jp2.tar", "r") as tf:
+            names = [m.name for m in tf.getmembers() if m.isfile()]
+            assert len(names) == 4 and names[0] == "legacy_conv_book_orig_jp2/legacy_conv_book_orig_0000.jp2"
+
+        out = cli.get(f"/api/items/{uid}/output").json()
+        assert out["archive_format"] == "ia_jp2"
+        assert cli.get(f"/api/items/{uid}/output/download/orig_jp2_tar").status_code == 200
+
+        sres = station.archive_sync.sync_item(uid)
+        assert sres["ok"] is True and sres["state"] == "verified"
+        assert (primary / f"tt_sok/conv-station.local/{uid}/legacy_conv_book_orig_jp2.tar").is_file()
+    finally:
+        station.close()
+
+
+
 
 
 

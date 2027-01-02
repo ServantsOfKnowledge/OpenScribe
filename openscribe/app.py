@@ -906,6 +906,24 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
             actor=op,
         )
 
+    @app.post("/api/items/{identifier}/convert-ia-jp2")
+    def convert_item_ia_jp2(identifier: str, body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body or {}
+        return station.convert_legacy_package(
+            identifier,
+            delete_legacy=bool(b.get("delete_legacy", True)),
+            actor=op,
+        )
+
+    @app.post("/api/archive/convert-legacy")
+    def convert_all_legacy_ia_jp2(body: dict | None = Body(default=None), op: dict = Depends(current_agent)):
+        b = body or {}
+        return station.convert_all_legacy_packages(
+            dry_run=bool(b.get("dry_run", False)),
+            delete_legacy=bool(b.get("delete_legacy", True)),
+            actor=op,
+        )
+
     @app.get("/api/archive/logs")
     def list_archive_logs(identifier: str = "", limit: int = 100, op: dict = Depends(current_agent)):
         return station.archive_logs(identifier=identifier, limit=limit)

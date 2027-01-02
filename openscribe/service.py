@@ -40,7 +40,7 @@ from . import auth, processor
 from .auth import AuthError
 from .diagnostics import StationLogBuffer
 from .metadata_extract import build_metadata_suggestion, suggestion_signature
-from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_to_jp2, jp2_is_fresh
+from .packager import build_meta_xml, build_package, build_scandata, classify_book_size, convert_legacy_package_dir, convert_to_jp2, jp2_is_fresh
 from .pagination import analyze_page_sequence, extract_printed_page_number, infer_page_number_plan, propagate_page_numbers
 from .portal_link import PortalError, PortalLink
 from .archive_sync import ArchiveSyncError, ArchiveSyncWorker, sha256_file
@@ -6048,6 +6048,171 @@ class Station:
 
     def archive_logs(self, identifier: str = "", limit: int = 100) -> list[dict]:
         iid = ""
+        if identifier:
+            iid = self._item(identifier)["id"]
+        return self.store.list_archive_logs(item_id=iid, limit=limit)
+
+    def _legacy_package_dirs_for(self, item: dict) -> list[Path]:
+        """Return candidate package/staged dirs for `item` containing legacy 3-ZIP files."""
+        ident = item["identifier"]
+        suffixes = (f"{ident}_preimage.zip", f"{ident}_cropped.zip", f"{ident}_orig_raw.zip")
+        found: list[Path] = []
+        for d in self._package_candidate_dirs(item, staged_first=False):
+            if d.is_dir() and any((d / nm).is_file() for nm in suffixes):
+                found.append(d)
+        return found
+
+    def convert_legacy_package(self, identifier: str, *, delete_legacy: bool = True, actor: dict | None = None) -> dict:
+        """Convert one existing packaged book from Legacy 3-ZIPs to IA Standard (_jp2.zip + _orig_jp2.tar)."""
+        item = self._item(identifier)
+        uid = item["id"]
+        ident = item["identifier"]
+        if item["state"] == "packaging":
+            raise WorkflowError("Book is currently packaging; wait until it completes.", 409)
+        self._wait_processing(uid)
+        with self._jobs_lock:
+            pjob = self._pkg_jobs.get(uid) or {}
+            if pjob.get("state") == "running":
+                raise WorkflowError("Background packaging is running for this book.", 409)
+
+        pkg_dirs = self._legacy_package_dirs_for(item)
+        if not pkg_dirs:
+            return {"ok": True, "converted": False, "skipped": True, "identifier": ident,
+                    "bytes_before": 0, "bytes_after": 0, "bytes_saved": 0}
+
+        item_dir = self.item_dir(uid)
+        total_before = 0
+        total_after = 0
+        converted_any = False
+        removed: list[str] = []
+
+        # Convert primary package dir first, then any duplicate staged dir (e.g. scribe_books/<id>)
+        primary_pkg = pkg_dirs[0]
+        raw_fallbacks = (item_dir / "originals", item_dir / "raw")
+        res = convert_legacy_package_dir(
+            pkg_dir=primary_pkg,
+            identifier=ident,
+            jp2_ratio=float(self.s.jp2_ratio),
+            delete_legacy=delete_legacy,
+            max_workers=self.s.worker_count(),
+            raw_dirs=raw_fallbacks,
+        )
+        total_before += int(res.get("bytes_before") or 0)
+        total_after += int(res.get("bytes_after") or 0)
+        converted_any = converted_any or bool(res.get("converted"))
+        removed.extend(res.get("removed_files") or [])
+
+        # Propagate new IA JP2 deliverables to secondary local dir (e.g. scribe_books) and clean legacy ZIPs there too
+        for sec_dir in pkg_dirs[1:]:
+            sec_legacy = [
+                p for p in (
+                    sec_dir / f"{ident}_preimage.zip",
+                    sec_dir / f"{ident}_cropped.zip",
+                    sec_dir / f"{ident}_orig_raw.zip",
+                ) if p.is_file()
+            ]
+            sec_before = sum(p.stat().st_size for p in sec_legacy)
+            total_before += sec_before
+            for nm in (f"{ident}_jp2.zip", f"{ident}_orig_jp2.tar", f"{ident}_checksums.json"):
+                src_p = primary_pkg / nm
+                dst_p = sec_dir / nm
+                if src_p.is_file():
+                    if not dst_p.is_file() or dst_p.stat().st_size != src_p.stat().st_size:
+                        tmp_d = sec_dir / f".{nm}.tmp"
+                        shutil.copy2(src_p, tmp_d)
+                        os.replace(tmp_d, dst_p)
+                    if nm != f"{ident}_checksums.json":
+                        total_after += dst_p.stat().st_size
+            if delete_legacy and sec_legacy and (sec_dir / f"{ident}_jp2.zip").is_file():
+                for lp in sec_legacy:
+                    lp.unlink(missing_ok=True)
+                    removed.append(f"{sec_dir.name}/{lp.name}")
+            converted_any = True
+
+        self._clear_transient_dirs(uid, "upright", "retakes")
+        if item.get("state") in ("packaging_completed", "upload_queued"):
+            self._clear_undo(uid)
+
+        saved = max(0, total_before - total_after)
+        if converted_any:
+            self._event(item, f"legacy_converted_ia_jp2 (saved {saved} B)", actor)
+            self.store.add_archive_log(
+                item_id=uid, identifier=ident, action="legacy_converted_ia_jp2", status="ok",
+                bytes_count=saved, detail={"bytes_before": total_before, "bytes_after": total_after, "removed": removed},
+            )
+            if self.s.archive_sync_enabled and self.portal.enrolled:
+                self.store.set_archive_sync(uid, archive_sync_state="pending", archive_last_error="", archive_verified_at=None)
+                self.archive_sync.wake()
+
+        return {
+            "ok": True,
+            "converted": converted_any,
+            "identifier": ident,
+            "bytes_before": total_before,
+            "bytes_after": total_after,
+            "bytes_saved": saved,
+            "removed_files": removed,
+            "item": self.get_item(uid),
+        }
+
+    def convert_all_legacy_packages(self, *, dry_run: bool = False, delete_legacy: bool = True, actor: dict | None = None) -> dict:
+        """Scan all station books and convert any legacy 3-ZIP packages to IA Standard (_jp2.zip + _orig_jp2.tar)."""
+        items = self.store.list_items()
+        candidates: list[dict] = []
+        total_legacy_bytes = 0
+        for it in items:
+            dirs = self._legacy_package_dirs_for(it)
+            if not dirs:
+                continue
+            ident = it["identifier"]
+            b_bytes = 0
+            b_files: list[str] = []
+            for d in dirs:
+                for nm in (f"{ident}_preimage.zip", f"{ident}_cropped.zip", f"{ident}_orig_raw.zip"):
+                    p = d / nm
+                    if p.is_file():
+                        b_bytes += p.stat().st_size
+                        b_files.append(str(p))
+            total_legacy_bytes += b_bytes
+            candidates.append({"identifier": ident, "state": it.get("state"), "bytes": b_bytes, "files": b_files})
+
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "books_found": len(candidates),
+                "bytes_legacy": total_legacy_bytes,
+                "books": candidates,
+            }
+
+        converted_books = 0
+        total_before = 0
+        total_after = 0
+        errors: list[str] = []
+        details: list[dict] = []
+        for cand in candidates:
+            ident = cand["identifier"]
+            try:
+                res = self.convert_legacy_package(ident, delete_legacy=delete_legacy, actor=actor)
+                if res.get("converted"):
+                    converted_books += 1
+                    total_before += int(res.get("bytes_before") or 0)
+                    total_after += int(res.get("bytes_after") or 0)
+                    details.append({"identifier": ident, "bytes_saved": res.get("bytes_saved", 0)})
+            except Exception as exc:
+                errors.append(f"{ident}: {exc}")
+
+        return {
+            "ok": len(errors) == 0,
+            "dry_run": False,
+            "books_found": len(candidates),
+            "converted_books": converted_books,
+            "bytes_before": total_before,
+            "bytes_after": total_after,
+            "bytes_saved": max(0, total_before - total_after),
+            "details": details,
+            "errors": errors,
+        }
         if identifier:
             iid = self._item(identifier)["id"]
         return self.store.list_archive_logs(item_id=iid, limit=limit)
