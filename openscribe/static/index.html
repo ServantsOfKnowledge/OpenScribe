@@ -604,11 +604,20 @@ tr.inactive td{color:#9a9a98}
 .scan-log-drawer{border:1px solid var(--line);border-radius:8px;background:#fff;padding:8px 12px;max-height:190px;overflow:auto;font-size:12px}
 .scan-log-drawer h4{margin:0 0 6px;font-size:12.5px;color:var(--ink)}
 .scan-log-drawer ol{margin:0;padding-left:18px;display:grid;gap:3px}
-.guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}
 .guide-card{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:#fff;display:grid;gap:6px;align-content:start}
 .guide-card h3{font-size:14px;margin:0;color:var(--ink)}
 .guide-card p,.guide-card li{font-size:12.5px;line-height:1.48;margin:0;color:var(--text)}
 .guide-card ul,.guide-card ol{margin:4px 0 0;padding-left:18px;display:grid;gap:4px}
+.guide-shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px}
+.guide-shot{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff;display:grid;gap:8px;align-content:start}
+.guide-shot h3{font-size:14px;margin:0;color:var(--ink);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.guide-shot p,.guide-shot li{font-size:12.5px;line-height:1.48;margin:0;color:var(--text)}
+.guide-shot ul,.guide-shot ol{margin:0;padding-left:18px;display:grid;gap:3px}
+.guide-img-btn{display:block;width:100%;padding:0;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--soft);cursor:zoom-in;position:relative;text-align:left}
+.guide-img-btn img{display:block;width:100%;height:auto;max-height:240px;object-fit:cover;object-position:top center}
+.guide-img-cap{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 8px;background:var(--soft);border-top:1px solid var(--line);font-size:11.5px;color:var(--text)}
+.guide-step-num{display:inline-grid;place-items:center;width:21px;height:21px;border-radius:50%;background:var(--ink);color:#fff;font-size:11.5px;font-weight:700;flex:0 0 auto}
 .guide-search{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .guide-search input{flex:1;min-width:220px;max-width:420px;padding:7px 11px;font-size:13.5px}
 .guide-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
@@ -7612,29 +7621,39 @@ const GUIDE_QA_ROWS = [
 
 async function showGuide(section) {
   item = null;
-  const secs = ['all', 'diagnosis', 'usage', 'alerts', 'camera', 'shortcuts', 'index'];
+  const secs = ['all', 'quickstart', 'features', 'diagnosis', 'usage', 'alerts', 'camera', 'shortcuts', 'index'];
   guideSec = secs.includes(section) ? section : 'all';
   const showSec = name => guideSec !== 'all' && guideSec !== name ? 'hidden' : '';
   const nav = [
     ['all', 'All topics'],
+    ['quickstart', 'Quick Start (5 simple steps)'],
+    ['features', 'Screen Tour & Full Features'],
     ['diagnosis', 'Live check & diagnosis'],
-    ['usage', 'Daily workflow & usage'],
+    ['usage', 'Daily workflow & tips'],
     ['alerts', 'QA & error fixes'],
     ['camera', 'Cameras, lighting & phones'],
     ['shortcuts', 'Keyboard shortcuts'],
     ['index', 'A–Z Guide Index'],
   ];
+  const gShot = (src, alt, label, zoomTitle) => `<button type="button" class="guide-img-btn" data-guide-zoom="${esc(src)}" data-guide-title="${esc(zoomTitle || label)}" title="Click to view full screen image">
+    <img loading="lazy" src="${esc(src)}" alt="${esc(alt)}">
+    <span class="guide-img-cap"><span>${esc(label)}</span><span>Click to zoom ⤢</span></span>
+  </button>`;
   $('#view').innerHTML = `<div class="station">
     <nav aria-label="Scribe Guide">
       ${nav.map(([k, l]) => `<a href="#/guide/${k}" ${guideSec === k ? 'aria-current="page"' : ''}>${esc(l)}</a>`).join('')}
       <hr style="border:0;border-top:1px solid var(--line);margin:8px 0">
-      <a href="/handbook" target="_blank" rel="noopener">Printable Handbook ↗</a>
+      <a href="/handout" target="_blank" rel="noopener">Printable Handout (PDF) ↗</a>
+      <a href="/handbook" target="_blank" rel="noopener">Complete Handbook ↗</a>
       <a href="/guide#standards" target="_blank" rel="noopener">Archival Standards ↗</a>
       ${me.role === 'admin' ? '<a href="#/station/diagnostics">Admin Diagnostics →</a>' : ''}
     </nav>
     <div>
       <div class="head" style="margin-bottom:10px">
-        <h1>Scribe Guide &amp; Self-Diagnosis</h1>
+        <div>
+          <h1>Scribe Operator Guide &amp; Self-Diagnosis</h1>
+          <p class="small muted" style="margin:2px 0 0">Simple 5-step book scan walkthrough, illustrated station screen tour, live checks &amp; pro features (${esc(releaseMeta?.release || 'v0.4.3 · Takshashila')}). Click any screenshot to zoom.</p>
+        </div>
         <div class="actions">
           <button type="button" class="sm ico" id="guideRunCheck">${ico('refresh')}<span>Re-run live check</span></button>
           <button type="button" class="sm" id="guideOpenKbd">Shortcuts (?)</button>
@@ -7644,6 +7663,99 @@ async function showGuide(section) {
         <input id="guideSearch" placeholder="Search guide or error code (e.g. -53, blur, torn, skew, color card, page #)…">
         <span class="small muted" id="guideMatchCount"></span>
       </div>
+
+      <section id="g-quickstart" ${showSec('quickstart')}>
+        <h2>Simplest Way to Scan a Book (5-Step Quick Start)</h2>
+        <p class="small">Follow these 5 steps for clean, fast everyday scanning. Works identically with USB DSLRs, webcams, and phone cameras.</p>
+        <div class="guide-shots">
+          <div class="guide-shot" data-gsearch>
+            <h3><span class="guide-step-num">1</span> Start Book &amp; Check Title ID (<kbd>N</kbd>)</h3>
+            ${gShot('/assets/handbook/02-books-home.png', 'Books Queue Screen', 'Books Queue · Click + New book (N)', 'Step 1: Books Queue & + New book')}
+            <ol>
+              <li>Click <b>+ New book</b> (or press <kbd>N</kbd>).</li>
+              <li>Type the book <b>Title</b> — OpenScribe generates a unique identifier automatically.</li>
+              <li>Pick the <b>Collection set</b> and click <b>Create book</b>.</li>
+            </ol>
+          </div>
+          <div class="guide-shot" data-gsearch>
+            <h3><span class="guide-step-num">2</span> Shoot Opening Color Card + Cover</h3>
+            ${gShot('/assets/handbook/03-capture-view.png', 'Capture Spread Screen', 'Opening Spread · Color Card Left, Cover Right', 'Step 2: Opening Spread Capture & Crop Bar')}
+            <ol>
+              <li>Place the <b>24-patch Color Card on Left</b> and <b>Front Cover on Right</b> under glass.</li>
+              <li>Press <kbd>Space</kbd> (or press your <b>USB Foot Pedal</b>) to shoot Spread 1.</li>
+              <li>Next spread: drag the red laser crop lines cleanly around pages once and click <b>Apply to book &amp; Lock</b> (or click <b>Auto-detect edges</b>).</li>
+            </ol>
+          </div>
+          <div class="guide-shot" data-gsearch>
+            <h3><span class="guide-step-num">3</span> Turn Pages Fast in Minimal View (<kbd>E</kbd>)</h3>
+            ${gShot('/assets/handbook/03b-capture-minimal.png', 'Minimal Fullscreen Scan View', 'Minimal Scan View · Maximum Book Area', 'Step 3: Distraction-Free Minimal Full-Screen Mode (E)')}
+            <ul>
+              <li>Keep turning spreads and pressing <kbd>Space</kbd> / foot pedal.</li>
+              <li>Press <kbd>3</kbd> on Title page, <kbd>4</kbd> on Technical/Copyright, <kbd>5</kbd> on Index, and <kbd>T</kbd> if a page is torn.</li>
+              <li>End the book with <b>Back Cover + Color Card</b> (press <kbd>6</kbd> on the final Color Card).</li>
+            </ul>
+          </div>
+          <div class="guide-shot" data-gsearch>
+            <h3><span class="guide-step-num">4</span> Review Thumbnails, Page #s &amp; Rights (<kbd>M</kbd>)</h3>
+            ${gShot('/assets/handbook/05-pages-review.png', 'Pages QA Thumbnails Screen', 'Pages QA Grid · Number from p. 1 & Attention Filter', 'Step 4: Pages QA Thumbnail Grid & Page Number Repair')}
+            <ol>
+              <li>Click <b>Finish capture (<kbd>⇧↵</kbd>)</b> when done shooting.</li>
+              <li>Check any highlighted card under <b>Attention</b> or <b>Missed pages</b>; click <b>Number from p. 1...</b> if page numbering drifted.</li>
+              <li>Press <kbd>M</kbd> to confirm OCR/ISBN metadata and pick Copyright status.</li>
+            </ol>
+          </div>
+          <div class="guide-shot" data-gsearch>
+            <h3><span class="guide-step-num">5</span> Package &amp; Auto-Sync to Server</h3>
+            ${gShot('/assets/handbook/06-output-package.png', 'Output Deliverables & Portal Sync Screen', 'Output · _jp2.zip + _orig_jp2.tar & Portal Sync', 'Step 5: Sequential Packaging, IA JP2 Deliverables & Portal Archive Sync')}
+            <ul>
+              <li>Click <b>Package (<kbd>⇧↵</kbd>)</b> or <b>Package &amp; Next book</b> to start the next book right away.</li>
+              <li>Station packs sequentially (<b>1 book at a time</b> in IA Standard <code>_jp2.zip</code> + <code>_orig_jp2.tar</code>), syncs to Portal / Repub, and cleans verified raw files safely.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="g-features" ${showSec('features')}>
+        <h2>Visual Screen Tour &amp; Extensive Feature Guide</h2>
+        <p class="small">Every major workstation view and advanced capability in <b>OpenScribe</b>. Click any image to inspect buttons and readouts full-size.</p>
+        <div class="guide-shots">
+          <div class="guide-shot" data-gsearch>
+            <h3>Cradle Rig, Lighting &amp; Folio Geometry</h3>
+            ${gShot('/assets/handbook/10-scribe-vcradle-setup.png', 'V-Cradle Hardware Diagram', 'Crossed L/R Cameras + 45° Front/Rear LEDs', 'Hardware Layout: Crossed V-Cradle & 45° Diffused LED Lighting')}
+            <ul>
+              <li><b>Crossed optics:</b> Left camera aims across spine at Right page; Right camera aims at Left page.</li>
+              <li><b>45° LEDs front &amp; behind crossbar:</b> Bounces glass glare clear of both lenses (CRI &ge; 95, manual exposure).</li>
+              <li><b>Folio / Insert (2+1 or 1-cam):</b> Dedicated flat platen camera captures foldouts/plates cleanly.</li>
+            </ul>
+          </div>
+          <div class="guide-shot" data-gsearch>
+            <h3>Books Queue, Filters &amp; Batch Tools</h3>
+            ${gShot('/assets/handbook/02-books-home.png', 'Books Home Screen', 'Sort, Date Filter, Page Repair & IA Converter', 'Books Queue: Traceability, Page # Repair & Legacy Converter')}
+            <ul>
+              <li>Track books across <b>Scribing → Ready to package → Packaged → On server → Mantapa ✓</b>.</li>
+              <li><b>Fix existing page #s</b> repairs legacy pagination across all station books in 1 click.</li>
+              <li><b>Convert legacy → IA JP2</b> shrinks old 3-ZIP books on disk into <code>_jp2.zip</code> + <code>_orig_jp2.tar</code>.</li>
+            </ul>
+          </div>
+          <div class="guide-shot" data-gsearch>
+            <h3>Metadata OCR, ISBN Lookup &amp; Rights (<kbd>M</kbd>)</h3>
+            ${gShot('/assets/handbook/04-metadata-confirm.png', 'Metadata and Rights Modal', 'Title/Tech OCR + Open Library / Google Books + Rights', 'Metadata & Rights Modal (M): OCR, ISBN Lookup & License Gate')}
+            <ul>
+              <li>Review <b>Title</b> &amp; <b>Technical</b> thumbnails right inside the popup before choosing fields.</li>
+              <li>Pull bibliographic records by ISBN from <b>Open Library &amp; Google Books</b> (edit-locked identifier requires <b>Edit</b> button to change).</li>
+              <li>Pick <b>Public Domain</b>, <b>Permission</b>, <b>In Copyright</b>, or <b>Not Sure</b> (applies <code>noindex</code> &amp; <code>printdisabled</code> automatically).</li>
+            </ul>
+          </div>
+          <div class="guide-shot" data-gsearch>
+            <h3>Station Setup, Cameras &amp; Phone Captures</h3>
+            ${gShot('/assets/handbook/07-station-cameras.png', 'Station Settings and Cameras', 'DSLR USB Reconnect, Parity, Mobile /camera & Presets', 'Station Admin: Camera Backends, Parity & Diagnostics')}
+            <ul>
+              <li>Mix <b>gphoto2 USB DSLRs</b> (persistent live shell + serial port rebinding via <b>Reconnect USB</b>), <b>PTP</b>, <b>HTTP</b>, <b>v4l2 webcams</b>, or <b>Mobile Phone browsers</b> (<code>https://&lt;ip&gt;:8443/camera</code>).</li>
+              <li>Run <b>Calibrate rig</b> once per book/folio setup so every new book inherits rotation, scale (<code>cm</code>/<code>in</code>), and PPI.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
 
       <section id="g-diagnosis" ${showSec('diagnosis')}>
         <h2>Live Station Check &amp; Self-Diagnosis</h2>
@@ -7849,6 +7961,25 @@ async function showGuide(section) {
       box.innerHTML = `<p class="notice err">${esc(err.message)}</p>`;
     }
   };
+
+  $$('[data-guide-zoom]').forEach(btn => {
+    btn.onclick = () => {
+      const src = btn.getAttribute('data-guide-zoom');
+      const title = btn.getAttribute('data-guide-title') || 'Screen preview';
+      const back = document.createElement('div');
+      back.className = 'modal-back';
+      back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="max-width:min(1120px,96vw);padding:14px 16px">
+        <div class="modal-head"><h2 style="font-size:1rem">${esc(title)}</h2><button type="button" class="icon sm" id="gzClose" aria-label="Close">${ico('close')}</button></div>
+        <img src="${esc(src)}" alt="${esc(title)}" style="width:100%;height:auto;max-height:80vh;object-fit:contain;border-radius:8px;border:1px solid var(--line);display:block;background:var(--soft)">
+      </div>`;
+      document.body.appendChild(back);
+      const close = () => { document.removeEventListener('keydown', onK); back.remove(); };
+      const onK = e => { if (e.key === 'Escape') close(); };
+      document.addEventListener('keydown', onK);
+      back.onclick = e => { if (e.target === back) close(); };
+      $('#gzClose', back).onclick = close;
+    };
+  });
 
   if ($('#guideSearch')) $('#guideSearch').oninput = applyGuideFilter;
   if ($('#guideRunCheck')) $('#guideRunCheck').onclick = loadLiveDiag;
