@@ -53,10 +53,10 @@ header.bar{min-height:49px;display:flex;align-items:center;gap:8px;padding:0 20p
 .rel-pill.has-update::before{background:#d97706}
 .rel-pill.needs-restart{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
 .rel-pill.needs-restart::before{background:var(--bad)}
-.upd-banner{max-width:1500px;margin:10px auto 0;padding:8px 14px;border:1px solid #e3cf74;border-radius:10px;background:var(--warn-soft);color:#5c4a00;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px}
+.upd-banner{max-width:1500px;margin:6px auto 0;padding:5px 12px;border:1px solid #e3cf74;border-radius:8px;background:var(--warn-soft);color:#5c4a00;display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;font-size:12.5px}
 .upd-banner.restart{background:var(--bad-soft);border-color:#eab5af;color:var(--bad)}
 .upd-banner-msg{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.upd-banner-acts{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.upd-banner-acts{display:flex;align-items:center;gap:6px;flex:0 0 auto}
 body.scribe-fs .upd-banner{display:none !important}
 .fs-brand{display:none;align-items:center;gap:7px;text-decoration:none;color:var(--ink);font-weight:600;font-size:14.5px;flex:0 0 auto;margin-right:4px;white-space:nowrap}
 .fs-brand img{width:22px;height:22px;border-radius:50%;display:block}
@@ -146,24 +146,29 @@ form.grid .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 details.more summary{cursor:pointer;color:var(--ink);font-size:14px;margin:2px 0}
 details.more[open] summary{margin-bottom:10px}
 /* book */
-.book-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line2);margin-bottom:6px}
-.book-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:6px}
-.book-top h1{font-size:1.35rem}
-.book-top .ident{font-weight:400;font-size:12.5px}
-.book-head .tabs{border-bottom:0;margin:0}
-.steps{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:6px}
-.step{flex:1;padding:6px 12px;border:0;border-right:1px solid var(--line);border-radius:0;background:#fff;font:inherit;font-size:12.5px;display:flex;gap:8px;align-items:center;min-width:0;text-align:left;color:inherit;cursor:pointer;transition:background .12s ease}
+.book-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line2);margin-bottom:4px;padding-bottom:3px}
+.book-top{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:1 1 0;min-width:0;overflow:hidden;padding-bottom:0}
+.book-top h1{font-size:0.96rem;max-width:24ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+.book-top .ident{font-weight:400;font-size:11.5px;max-width:16ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+.book-head .tabs{border-bottom:0;margin:0;flex:0 0 auto}
+.book-head .tabs a{padding:5px 10px;font-size:13px}
+.steps{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:5px;background:#fff}
+.step{flex:1;padding:4px 10px;border:0;border-right:1px solid var(--line);border-radius:0;background:#fff;font:inherit;font-size:12px;display:flex;gap:7px;align-items:center;min-width:0;text-align:left;color:inherit;cursor:pointer;transition:background .12s ease}
 .step:hover:not(:disabled){background:var(--soft)}
 .step:last-of-type{border-right:0}
-.step b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line2);font-size:11.5px;color:var(--ink);flex:0 0 auto}
+.step b{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--line2);font-size:11px;color:var(--ink);flex:0 0 auto}
 .step.done{background:#eef7f3}
 .step.done b{background:var(--ok);color:#fff;border-color:var(--ok)}
-.step.now{background:var(--mark);box-shadow:inset 0 -3px 0 var(--ink)}
+.step.now{background:var(--mark);box-shadow:inset 0 -2px 0 var(--ink)}
 .step.now b{background:var(--ink);color:#fff;border-color:var(--ink)}
 .step.now:hover:not(:disabled){background:var(--mark)}
-.step span{color:var(--ink);font-weight:500}
-.step small{display:block;color:var(--text);font-weight:400;font-size:11px;line-height:1.2}
-.stage{display:flex;gap:8px;align-items:center;padding:6px 12px;background:var(--soft);flex:0 0 auto}
+.step span{color:var(--ink);font-weight:600;white-space:nowrap}
+.step small{display:inline-block;margin-left:5px;color:var(--text);font-weight:400;font-size:11px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1240px){.step small{display:none}}
+.stage{display:flex;gap:6px;align-items:center;padding:4px 8px;background:var(--soft);flex:0 0 auto;flex-wrap:wrap}
+.fs-stage-pill{display:none;align-items:center;gap:4px;font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line2);background:var(--soft);color:var(--ink);white-space:nowrap;flex:0 0 auto}
+body.scribe-fs .fs-stage-pill{display:inline-flex}
+.fs-stage-pill b{font-weight:600}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line2);margin:10px 0}
 .tabs a{padding:7px 13px;margin-bottom:-1px;border-bottom:2px solid transparent;text-decoration:none;color:var(--ink);font-size:14px}
 .tabs a[aria-selected=true]{border-bottom-color:var(--ink);font-weight:600}
@@ -304,6 +309,21 @@ figcaption .cap-r{display:inline-flex;align-items:center;gap:6px}
 .camcfg .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .camcfg select,.camcfg input{padding:5px 7px;font-size:12.5px}
 .pages-wrap{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:20px;align-items:stretch}
+.pages-wrap.qa-expanded{grid-template-columns:minmax(0,1fr)}
+.pages-wrap.qa-expanded .pv{display:none}
+.qa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:10px;padding:10px;align-content:start}
+.qa-card{border:1px solid var(--line);border-radius:8px;background:#fff;padding:6px;display:flex;flex-direction:column;gap:5px;cursor:pointer;transition:border-color .12s ease,box-shadow .12s ease;min-width:0}
+.qa-card:hover{border-color:var(--ink)}
+.qa-card[aria-selected=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink);background:rgba(255,241,168,.18)}
+.qa-card.qa-warn{border-color:#d97706;background:#fffbeb}
+.qa-card.qa-bad{border-color:var(--bad);background:#fef2f2}
+.qa-card-top{display:flex;align-items:center;gap:5px;font-size:11.5px;min-width:0}
+.qa-card-top .gap{flex:1}
+.qa-card-thumb{position:relative;aspect-ratio:3/4;background:var(--soft);border-radius:5px;overflow:hidden;display:grid;place-items:center}
+.qa-card-thumb img{width:100%;height:100%;object-fit:contain;display:block}
+.qa-card-badges{display:flex;flex-wrap:wrap;gap:3px;min-height:18px;align-items:center}
+.qa-card-acts{display:flex;gap:4px;align-items:center;justify-content:space-between;padding-top:3px;border-top:1px solid var(--line)}
+.qa-card-acts button{padding:2px 6px;font-size:11px;border-radius:5px}
 .pages-list{border:1px solid var(--line);border-radius:8px;background:#fff;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .pages-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--soft);font-size:13px;flex:0 0 auto}
 .pages-bar .gap{flex:1}
@@ -390,6 +410,20 @@ body.scribe-fs .strip{padding:3px 104px 3px 6px}
 body.scribe-fs .tile{width:36px;height:42px}
 body.scribe-fs figcaption{padding:2px;font-size:11.5px}
 body.scribe-fs .archival-bar{padding:2px 6px;margin-top:2px;font-size:10.5px}
+body.scan-minimal main#view{padding:2px 6px}
+body.scan-minimal .book-head{margin-bottom:2px;gap:4px 6px}
+body.scan-minimal .cap-wrap{gap:3px;overflow:hidden}
+body.scan-minimal .tools{display:none}
+body.scan-minimal .hud-row.quiet{display:none}
+body.scan-minimal .archival-bar,body.scan-minimal .scale-x,body.scan-minimal .scale-y,body.scan-minimal .frame-corner{display:none}
+body.scan-minimal .frame .frame-stage{inset:0}
+body.scan-minimal .cond-row.drawer-closed,body.scan-minimal .strip.drawer-closed{display:none}
+body.scan-minimal .viewers{flex:1 1 0;min-height:0;gap:8px}
+body.scan-minimal .viewers figure{min-height:0}
+body.scan-minimal .frame{flex:1 1 0;min-height:0;border-radius:4px}
+body.scan-minimal figcaption{padding:2px 4px;font-size:11px;line-height:1.2}
+body.scan-minimal .controls{margin:0;padding:2px 0;gap:5px;flex:0 0 auto}
+body.scan-minimal .inspector{padding:2px 7px;gap:5px}
 .details{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
 .output-wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:stretch}
 .out-code{margin:0;padding:12px;background:#1b1d21;color:#edf0f5;border-radius:8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;flex:1;min-height:220px;white-space:pre}
@@ -646,10 +680,24 @@ function renderReleasePill() {
   renderUpdateBanner();
 }
 let scribeFullscreen = localStorage.scribeFullscreen !== '0';
+let scanMinimal = localStorage.scanMinimal !== '0';
+let scanToolsOpen = false, scanStripOpen = false, scanNotesOpen = false;
+let pagesViewMode = localStorage.pagesViewMode || 'grid';
+let qaGridExpanded = localStorage.qaGridExpanded === '1';
+let autoOsFs = localStorage.autoOsFs !== '0';
+let osFsOptOutSession = false;
 const scribeFsActive = () => !!(scribeFullscreen && item && location.hash.startsWith('#/book/') && ['capture', 'pages'].includes(tab));
+const scanMinimalActive = () => !!(scribeFsActive() && tab === 'capture' && scanMinimal && !scanToolsOpen && !adjustLaserOpen && !cropDraft && !measureTarget);
+const shouldAutoOsFs = () => !!(me && (me.role === 'operator' || localStorage.autoOsFs === '1') && autoOsFs && !osFsOptOutSession && scribeFsActive() && document.documentElement.requestFullscreen);
+function tryAutoOsFullscreen() {
+  if (!shouldAutoOsFs() || document.fullscreenElement) return;
+  document.documentElement.requestFullscreen().catch(() => {});
+}
 function syncScribeFullscreen(forceOff = false) {
   const on = !forceOff && scribeFsActive();
+  const minOn = !forceOff && scanMinimalActive();
   document.body.classList.toggle('scribe-fs', on);
+  document.body.classList.toggle('scan-minimal', minOn);
   return on;
 }
 let measureTarget = null; // {leaf, realMm, label, points:[]}
@@ -1041,7 +1089,14 @@ const refreshLiveCams = async () => {
 };
 setInterval(refreshLiveCams, 15000);
 window.addEventListener('focus', refreshLiveCams);
-document.addEventListener('fullscreenchange', () => { if (item && ['capture', 'pages'].includes(tab)) render(); });
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && scribeFsActive()) osFsOptOutSession = true;
+  if (item && ['capture', 'pages'].includes(tab)) render();
+});
+document.addEventListener('pointerdown', e => {
+  if (!e.isTrusted) return;
+  if (shouldAutoOsFs() && !document.fullscreenElement && e.target.closest('#view, header.bar')) tryAutoOsFullscreen();
+}, {capture: true, passive: true});
 setInterval(async () => { if (me && cfg && !busy && !captureInFlight && !queuedCapture && !document.hidden) { try { const s = await api('GET', '/api/auth/status'); if (cfg.portal && cfg.portal.enrolled) renderPortal({...cfg.portal, ...s.portal, last_sync: cfg.portal.last_sync}); renderMaintBanner(s.maintenance); renderDiskBanner(s.disk); } catch (e) {} } }, 30000);
 function setNav(page) {
   syncScribeFullscreen(true);
@@ -1393,7 +1448,7 @@ async function showBooks() {
         return `<tr class="row" tabindex="0" data-id="${esc(i.identifier)}"><td class="ident"><span>${esc(i.identifier)}</span> <button type="button" class="icon sm" data-copy-id="${esc(i.identifier)}" title="Copy identifier (${esc(i.identifier)})" aria-label="Copy identifier ${esc(i.identifier)}" style="padding:2px 4px;border:none;background:none;vertical-align:middle;opacity:.7">${ico('copy')}</button> ${rowBadges(i)}</td><td>${esc(i.title)}</td><td><span class="chip ${esc(i.state)}">${esc(stateLabelFor(i))}</span>${i.repub_state ? ` <span class="small muted">(${esc(i.repub_state)})</span>` : ''} ${archiveBadge(i)}</td><td class="num" title="${i.leaf_count} leaves captured (${bookPageCount(i)} book pages starting at Cover; leaf 0 is Color Card)">${bookPageCount(i)}</td><td class="small num" title="${esc(scanTimeTitle(i))}"><div>${esc(fmtScanDur(i.scan_seconds, i.leaf_count))}</div>${i.scan_timing?.pages_per_min ? `<div class="muted" style="font-size:11.5px">${esc(i.scan_timing.pages_per_min)} p/m</div>` : ''}</td><td class="small">${esc(i.collection_set)}</td><td class="small num">${tsCell(i.created_at)}</td><td class="small num">${tsCell(i.updated_at)}</td><td style="text-align:right"><button type="button" class="icon sm danger" data-remove-book="${esc(i.identifier)}" ${isPkgRunning ? 'disabled' : ''} title="${isPkgRunning ? 'Packaging in progress…' : `Remove ${esc(i.identifier)} from queue`}" aria-label="Remove ${esc(i.identifier)} from queue">${ico('trash')}</button></td></tr>`;
       }).join('');
       $$('tr.row', tb).forEach(r => {
-        const go = () => { location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
+        const go = () => { tryAutoOsFullscreen(); location.hash = '#/book/' + encodeURIComponent(r.dataset.id); };
         r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); };
       });
       $$('[data-copy-id]', tb).forEach(btn => btn.onclick = e => {
@@ -2048,16 +2103,30 @@ function render() {
     item.scan_seconds != null && item.leaves.length ? `Scan ${fmtScanDur(item.scan_seconds, item.leaves.length)}${item.scan_timing?.pages_per_min ? ` (${item.scan_timing.pages_per_min} p/m)` : ''}` : '',
     item.book_size ? (item.book_size.format || item.book_size.label) : '',
   ].filter(Boolean).join(' · ');
+  const fsStageIdx = (() => {
+    const i = BOOK_STATES.indexOf(item.state);
+    return item.state === 'upload_queued' || item.state === 'under_correction' ? 4 : item.state.startsWith('packag') && item.state !== 'packaging' ? 3 : i >= 2 ? 2 : 1;
+  })();
+  const fsStageNames = ['Capture', 'Review', 'Package', DEST_SHORT[bookDest()]];
+  const fsQuickStageAct = isOpen()
+    ? (tab === 'capture' ? '' : `<button class="sm primary" id="finish" ${busy || !item.leaves.length ? 'disabled' : ''}>Finish capture</button>`)
+    : item.state === 'ready_for_packaging'
+      ? `<button type="button" class="sm primary ico" id="fsQuickPkg" ${busy ? 'disabled' : ''} title="Package book (Shift+Enter)">${ico('pkg')}<span>Package</span></button>${tab !== 'pages' ? `<button type="button" class="sm" id="fsQuickRev" ${busy ? 'disabled' : ''}>QA</button>` : ''}`
+      : item.state === 'packaging_completed'
+        ? `<button type="button" class="sm primary ico" id="fsQuickPush" ${busy ? 'disabled' : ''}>${ico('upload')}<span>Send to ${esc(DEST_SHORT[bookDest()])}</span></button>`
+        : '';
   $('#view').innerHTML = `<div class="book-shell">
     <div class="book-head">
-      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small">Books</a><span class="muted">/</span><h1 title="${esc(fsInfoParts)}">${esc(item.title)}</h1><span class="chip ${esc(item.state)}">${esc(stateLabelFor(item))}</span><span class="book-meta-chips">${item.scan_seconds != null && item.leaves.length ? `<span class="chip num" title="${esc(scanTimeTitle(item))}">Scan ${esc(fmtScanDur(item.scan_seconds, item.leaves.length))}${item.scan_timing?.pages_per_min ? ` · ${esc(item.scan_timing.pages_per_min)} p/m` : ''}</span>` : ''}${item.book_size ? `<span class="chip num" title="Book size (${esc(item.book_size.source)}) · saved in scandata &amp; metadata">${esc(item.book_size.format ? `${item.book_size.format} (${item.book_size.width_in}×${item.book_size.height_in} in / ${item.book_size.width_cm}×${item.book_size.height_cm} cm)` : item.book_size.label)}</span>` : ''}</span>${reviewing() ? `<button type="button" class="ident muted" id="editIdentBtn" title="Edit book identifier (${esc(item.identifier)})" style="background:none;border:none;padding:2px 4px;cursor:pointer;text-decoration:underline dotted;font:inherit">${esc(item.identifier)} ✎</button>` : `<span class="ident muted" title="${esc(item.identifier)}">${esc(item.identifier)}</span>`}<button type="button" class="icon sm" id="copyHeaderIdentBtn" title="Copy identifier (${esc(item.identifier)})" aria-label="Copy identifier" style="padding:2px 4px;border:none;background:none;opacity:.75">${ico('copy')}</button></div>
+      <div class="book-top"><a href="${fsBadgeHref}" class="fs-brand" title="${esc((fsUpd.update_available || fsUpd.restart_required) ? updateHintText(fsUpd) : 'Servants of Knowledge · SOK OpenScribe')}"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><span class="fs-brand-name">OpenScribe</span><span class="${fsBadgeCls}">${esc(fsBadgeTxt)}</span></a><a href="#/" class="small" style="flex:0 0 auto">Books</a><span class="muted" style="flex:0 0 auto">/</span><h1 title="${esc(fsInfoParts)}">${esc(item.title)}</h1><button type="button" class="ident muted" id="copyHeaderIdentBtn" title="Identifier: ${esc(item.identifier)} (click to copy · edit in Details)" style="background:none;border:none;padding:1px 4px;cursor:pointer;font-size:11.5px">${esc(item.identifier)}</button><span class="chip ${esc(item.state)}" style="flex:0 0 auto">${esc(stateLabelFor(item))}</span><span class="fs-stage-pill" title="Current workflow stage">Stage <b>${fsStageIdx}/4 · ${esc(fsStageNames[fsStageIdx - 1])}</b></span></div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto">
         <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/book/${encodeURIComponent(item.identifier)}/${k}" aria-selected="${tab === k}">${t}</a>`).join('')}</div>
+        ${fsOn ? fsQuickStageAct : ''}
         ${reviewing() ? `<button type="button" class="sm ico" id="quickMetaBtn" ${busy ? 'disabled' : ''} style="${metaBtnStyle}" title="Open Book Metadata, OCR, ISBN Lookup &amp; Copyright Popup (M)">${ico('note')}<span>${metaBtnLabel}</span><kbd>M</kbd></button>` : ''}
         <a class="calib-pill" id="fsPkgJobsBtn" ${fsOn && pkgBadgeData().running.length ? '' : 'hidden'} style="text-decoration:none"></a>
         ${cfg && cfg.disk && cfg.disk.high_usage && fsOn ? `<a class="calib-pill" href="#/" title="${esc(cfg.disk.message)}" style="text-decoration:none;border-color:#d97706;color:#92400e;background:#fef3c7">Disk ${esc(cfg.disk.used_pct)}% full</a>` : ''}
         ${me && me.role === 'admin' && fsOn ? `<a class="sm" href="#/station/settings" title="Open Station Settings (G)" style="text-decoration:none;color:var(--ink);padding:4px 8px;border:1px solid var(--line2);border-radius:6px;white-space:nowrap">Settings</a>` : ''}
-        ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="Toggle OS browser fullscreen">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS' : 'OS'}</span></button>` : ''}` : ''}
+        ${fsOn && tab === 'capture' ? `<button type="button" class="sm" id="scanMinimalToggleBtn" aria-pressed="${!scanMinimal || scanToolsOpen}" title="${scanMinimalActive() ? 'Show full capture toolbar, rulers, strip & condition pills (H)' : 'Switch to bare minimal scan view for maximum book area (H)'}">${scanMinimalActive() ? 'Tools ▾' : 'Minimal view'}</button>` : ''}
+        ${inScribeTabs ? `<button type="button" class="sm ico" id="scribeFsBtn" aria-pressed="${fsOn}" title="${fsOn ? 'Exit full-screen scribing workspace (E)' : 'Maximize Capture & Pages to full screen (E)'}" style="${fsOn ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : ''}">${ico(fsOn ? 'shrink' : 'expand')}<span>${fsOn ? 'Normal view' : 'Full screen'}<kbd>E</kbd></span></button>${fsOn && document.documentElement.requestFullscreen ? `<button type="button" class="sm ico" id="nativeFsBtn" aria-pressed="${!!document.fullscreenElement}" title="${document.fullscreenElement ? 'Exit OS browser fullscreen' : 'Enter OS browser fullscreen (auto-enabled for operators)'}">${ico('expand')}<span>${document.fullscreenElement ? 'Exit OS' : 'OS FS'}</span></button>` : ''}` : ''}
       </div>
     </div>
     ${steps()}
@@ -2277,7 +2346,8 @@ function captureStatusBarHtml(displayLeaves = [], anyCropped = false) {
   const cropTitle = (autoCropOn || autoDeskewOn ? '0% DPI loss 1:1 crop & straighten (raw untouched master saved). ' : '') + (cropDetails || 'Ready to trim unwanted borders 1:1.');
 
   if (!hasLeaves && !laserLockedInline && !autoCropOn && !autoDeskewOn) return '';
-  return `<div class="hud-row">
+  const hasUrgentHud = Boolean(gaps.length || flagged.length || al.status === 'tilted' || (reviewing() && (pendCount > 0 || needRights)));
+  return `<div class="hud-row ${hasUrgentHud ? '' : 'quiet'}">
     ${hasLeaves ? `<span id="alignHud" class="hud-pill ${alCls}" title="${esc(al.hint || '')}">${esc(alLabel)}</span>` : ''}
     ${hasLeaves && al.status === 'tilted' && canEditLeaves() && al.tilted_leaves && al.tilted_leaves.length ? `<button type="button" class="sm ico" data-leaf-proc="auto_deskew" data-n="${al.tilted_leaves[0].leaf_number}" ${busy ? 'disabled' : ''}>${ico('straighten')}<span>Straighten L${al.tilted_leaves[0].leaf_number}</span></button>` : ''}
     ${hasLeaves ? `<span id="pageSeqHud" class="hud-pill ${pcCls}" title="${gaps.length ? esc(gaps[0].message) : 'Observed printed page sequence'}">${esc(pcLabel)}</span>` : ''}
@@ -2402,10 +2472,10 @@ function captureTab() {
     ${captureStatusBarHtml(displayLeaves, anyCropped)}
     ${laserWorkflowBannerHtml()}
     ${viewers}
-    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (U or Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span><kbd>U</kbd></button>` : ''}${l ? inspector(l) : (displayLeaves.length ? inspector(displayLeaves[0], {quick: true, spreadLeaves: displayLeaves}) : '')}${isOpen() ? finishBtnHtml() : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
-    ${item.leaves.length ? conditionPillsHtml(l || leaves[leaves.length - 1] || item.leaves[item.leaves.length - 1], {showLogBtn: true}) : ''}
+    <div class="controls">${controls}${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (U or Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span><kbd>U</kbd></button>` : ''}${l ? inspector(l) : (displayLeaves.length ? inspector(displayLeaves[0], {quick: true, spreadLeaves: displayLeaves}) : '')}${isOpen() ? finishBtnHtml() : ''}${scanMinimalActive() && item.leaves.length ? `<button type="button" class="sm" id="toggleStripBtn" aria-pressed="${scanStripOpen}" title="Show/hide filmstrip">${scanStripOpen ? 'Hide strip' : `Strip (${item.leaves.length})`}</button><button type="button" class="sm" id="toggleNotesDrawerBtn" aria-pressed="${scanNotesOpen}" title="Show/hide condition notes">Notes</button>` : ''}<span class="gap"></span><span class="small" id="jp2">${item.leaves.length ? jp2Text() : ''}</span></div>
+    ${item.leaves.length ? conditionPillsHtml(l || leaves[leaves.length - 1] || item.leaves[item.leaves.length - 1], {showLogBtn: true}).replace('<div class="cond-row"', `<div class="cond-row ${scanMinimalActive() && !scanNotesOpen ? 'drawer-closed' : ''}"`) : ''}
     ${scanLogOpen ? `<div id="scanLogDrawer" class="scan-log-drawer"><h4>Scan Log &amp; Condition Notes</h4>${scanLogRows === null ? '<span class="small muted">Loading log…</span>' : scanLogRows.length ? `<ol>${scanLogRows.slice().reverse().slice(0, 40).map(ev => `<li class="num"><span class="muted">${new Date(ev.ts * 1000).toLocaleTimeString()}</span> <span style="${String(ev.event || '').startsWith('scan_note') ? 'color:#7d2219;font-weight:600' : 'color:var(--ink)'}">${esc(String(ev.event || '').replace(/_/g, ' '))}</span>${ev.operator ? ` <span class="muted">by ${esc(ev.operator)}</span>` : ''}</li>`).join('')}</ol>` : '<span class="small muted">No events logged yet.</span>'}</div>` : ''}
-    <div class="strip" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted small" style="padding:10px">No leaves yet.</span>'}</div>
+    <div class="strip ${scanMinimalActive() && !scanStripOpen ? 'drawer-closed' : ''}" role="group" aria-label="Leaves">${item.leaves.map(tile).join('') || '<span class="muted small" style="padding:10px">No leaves yet.</span>'}</div>
     <div class="legend">${cfg.page_types.map((t, i) => `<span>${sw(t)}${esc(t)}<kbd>${i + 1}</kbd></span>`).join('')}<span class="small muted">←/→ spreads · ↑/↓ leaf · R/⇧R retake · V rotate · T torn note · U undo · Del/⇧Del delete</span></div>
   </div>`;
 }
@@ -2501,6 +2571,41 @@ function pagesTab() {
       </div></td></tr>`;
   }).join('');
 
+  const qaGridCards = pagesViewMode === 'grid' ? visible.map(x => {
+    const m = smap.get(x.leaf_number) || {spread: null, pair: [x.leaf_number]};
+    const pgIssues = leafPaginationIssues(x);
+    const allIssues = leafIssues(x);
+    const qaW = leafQaWarns(x);
+    const xci = leafCropInfo(x);
+    const hasErr = pgIssues.length > 0 || !!(item.state === 'under_correction' && notes[String(x.leaf_number)]);
+    const hasWarn = !hasErr && allIssues.length > 0;
+    const cardCls = `qa-card ${hasErr ? 'qa-bad' : hasWarn ? 'qa-warn' : ''}`;
+    const issueBadges = [];
+    if (pgIssues.length) issueBadges.push(`<span class="qa-pill error" title="${esc(pgIssues.map(g => g.note).join('; '))}">${esc(pgIssues[0].gap?.kind === 'out_of_order' ? 'Out of order' : pgIssues[0].gap?.kind === 'duplicate_page' ? 'Duplicate #' : 'Missing #')}</span>`);
+    if (x.blurry) issueBadges.push(`<span class="qa-pill error">Blurry ${x.blur_score}</span>`);
+    qaW.filter(n => n.code !== 'blurry').slice(0, 2).forEach(n => issueBadges.push(`<span class="qa-pill warn" title="${esc(n.note)}">${esc(n.code.replace(/_/g, ' '))}</span>`));
+    if (notes[String(x.leaf_number)]) issueBadges.push(`<span class="qa-pill error">Repub</span>`);
+    if (xci.cropped && !issueBadges.length) issueBadges.push(`<span class="qa-pill ok">Cropped −${xci.trimPct}%</span>`);
+    if (x.retakes) issueBadges.push(`<span class="qa-pill info">${x.retakes}× retake</span>`);
+    const pBadge = x.printed_page
+      ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed p. ${x.printed_page}">p.${x.printed_page}</button>`
+      : (!['Color Card', 'Delete'].includes(x.page_type) ? `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set page number">p.?</button>` : '');
+    return `<div class="${cardCls}" data-qa-card="${x.leaf_number}" aria-selected="${sel === x.leaf_number}" title="${esc(leafPlaceLabel(x))} · ${esc(x.page_type)}${allIssues.length ? ' · ' + allIssues.map(i => i.note).join('; ') : ''}">
+      <div class="qa-card-top">
+        ${delOk ? `<input type="checkbox" class="leaf-chk" data-chk="${x.leaf_number}" ${selectedLeaves.has(x.leaf_number) ? 'checked' : ''} aria-label="Select leaf ${x.leaf_number}">` : ''}
+        <b class="num">L${x.leaf_number}</b>
+        <span class="muted num">${m.spread ? `S${m.spread}${SIDE[x.side][0]}` : SIDE[x.side][0]}</span>
+        <span class="gap"></span>
+        ${pBadge}
+      </div>
+      <div class="qa-card-thumb"><img loading="lazy" decoding="async" alt="Leaf ${x.leaf_number}" src="${smallUrl(x)}"></div>
+      <div class="qa-card-badges">${sw(x.page_type)}<span class="small muted" style="font-size:11px">${esc(x.page_type === 'Technical' ? 'Tech' : x.page_type)}</span>${issueBadges.join('')}</div>
+      <div class="qa-card-acts">
+        ${can ? `<button type="button" data-leaf-proc="auto_crop" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Auto-crop L${x.leaf_number}">Crop</button><button type="button" data-leaf-proc="auto_deskew" data-n="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Deskew L${x.leaf_number}">Deskew</button><button type="button" data-retake="${x.leaf_number}" ${busy ? 'disabled' : ''} title="Retake L${x.leaf_number}">Retake</button>` : `<button type="button" data-fullview="${x.leaf_number}" title="Open full view">Inspect</button>`}
+      </div>
+    </div>`;
+  }).join('') : '';
+
   const allVisChecked = visible.length > 0 && visible.every(x => selectedLeaves.has(x.leaf_number));
   const hasBlurry = item.leaves.some(x => x.blurry);
   const hasFlagged = item.leaves.some(x => leafIssues(x).length > 0);
@@ -2514,10 +2619,12 @@ function pagesTab() {
       <button type="button" class="sm" id="pagesCheckPgBtn" ${busy ? 'disabled' : ''}>Re-check #s</button>
     </span>
   </div>` : '';
-  return `<div class="pages-wrap">
+  return `<div class="pages-wrap ${pagesViewMode === 'grid' && qaGridExpanded ? 'qa-expanded' : ''}">
       <div class="pages-list">
         <div class="pages-bar">
           <span class="num"><b style="color:var(--ink)">${bookPageCount()}</b> page${bookPageCount() === 1 ? '' : 's'} (<b style="color:var(--ink)">${item.leaves.length}</b> leaves · <b style="color:var(--ink)">${sc}</b> spread${sc === 1 ? '' : 's'})</span>
+          <span class="seg" role="group" aria-label="View mode"><button type="button" id="pagesViewGrid" aria-pressed="${pagesViewMode === 'grid'}" title="Visual thumbnail grid for QA">Thumbnails</button><button type="button" id="pagesViewList" aria-pressed="${pagesViewMode === 'list'}" title="Detailed table list">List</button></span>
+          ${pagesViewMode === 'grid' ? `<button type="button" class="sm" id="qaExpandGridBtn" aria-pressed="${qaGridExpanded}" title="Toggle full-width thumbnail wall">${qaGridExpanded ? 'Split preview' : 'Full grid'}</button>` : ''}
           ${canEditLeaves() && item.undo_label ? `<button type="button" class="sm ico" id="undoBtn" ${busy ? 'disabled' : ''} title="Undo ${esc(item.undo_label)} (U or Ctrl/⌘+Z)">${ico('undo')}<span>Undo · ${esc(item.undo_label)}</span><kbd>U</kbd></button>` : ''}
           ${can && hasFlagged ? `<button type="button" class="sm" id="selFlagged" title="Select all QA-flagged / attention leaves for batch crop, deskew, or delete">Select flagged</button>` : ''}
           ${can && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
@@ -2536,7 +2643,10 @@ function pagesTab() {
         </div>
         ${missedAlertHtml}
         <div class="pages-scroll">
-          ${visible.length ? `<table class="list pages"><thead><tr>${delOk ? `<th class="chk"><input type="checkbox" id="chkAllLeaves" ${allVisChecked ? 'checked' : ''} aria-label="Select all visible leaves"></th>` : ''}<th>Page</th><th>Leaf / Spread</th><th>Type</th><th>Rotate</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`
+          ${visible.length
+            ? (pagesViewMode === 'grid'
+                ? `<div class="qa-grid">${qaGridCards}</div>`
+                : `<table class="list pages"><thead><tr>${delOk ? `<th class="chk"><input type="checkbox" id="chkAllLeaves" ${allVisChecked ? 'checked' : ''} aria-label="Select all visible leaves"></th>` : ''}<th>Page</th><th>Leaf / Spread</th><th>Type</th><th>Rotate</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`)
             : `<p class="empty">${item.leaves.length ? 'No leaves match this filter.' : 'No pages yet. Shoot the first spread on the Capture tab.'}</p>`}
         </div>
       </div>
@@ -3178,6 +3288,21 @@ function bindBook() {
     sel = n; skewDraft = 0; cropDraft = null; shown = jumpPairFor(n); render();
   });
   $$('table.pages tr[data-n]').forEach(r => r.onclick = e => { if (e.target.closest('select,input,[data-retake],[data-del-one],[data-del-spread]')) return; sel = +r.dataset.n; skewDraft = 0; cropDraft = null; render(); });
+  $$('.qa-card[data-qa-card]').forEach(c => {
+    c.onclick = e => {
+      if (e.target.closest('input,button')) return;
+      sel = +c.dataset.qaCard; skewDraft = 0; cropDraft = null;
+      if (qaGridExpanded) qaGridExpanded = false;
+      render();
+    };
+    c.ondblclick = e => {
+      if (e.target.closest('input,button')) return;
+      openFullView(+c.dataset.qaCard);
+    };
+  });
+  if ($('#pagesViewGrid')) $('#pagesViewGrid').onclick = () => { pagesViewMode = 'grid'; localStorage.pagesViewMode = 'grid'; render(); };
+  if ($('#pagesViewList')) $('#pagesViewList').onclick = () => { pagesViewMode = 'list'; localStorage.pagesViewMode = 'list'; qaGridExpanded = false; render(); };
+  if ($('#qaExpandGridBtn')) $('#qaExpandGridBtn').onclick = () => { qaGridExpanded = !qaGridExpanded; localStorage.qaGridExpanded = qaGridExpanded ? '1' : '0'; render(); };
   $$('.leaf-chk').forEach(c => c.onchange = () => {
     const n = +c.dataset.chk;
     if (c.checked) selectedLeaves.add(n); else selectedLeaves.delete(n);
@@ -3502,15 +3627,33 @@ function bindBook() {
       box.innerHTML = rows.length ? `<ul class="small" style="margin:4px 0 0;padding-left:18px;max-height:180px;overflow:auto">${rows.map(r => `<li><b>${esc(r.action)}</b> [${esc(r.status)}] ${r.filename ? `<code>${esc(r.filename)}</code> ` : ''}${r.bytes ? fmtBytes(r.bytes) + ' ' : ''}<span class="muted">${esc(new Date(r.ts * 1000).toLocaleString())}</span></li>`).join('')}</ul>` : '<p class="small muted">No archive events logged yet.</p>';
     } catch (err) { box.innerHTML = `<p class="small" style="color:var(--bad)">${esc(err.message)}</p>`; }
   };
+  if ($('#fsQuickPkg')) $('#fsQuickPkg').onclick = () => handlePackageTrigger(false);
+  if ($('#fsQuickRev')) $('#fsQuickRev').onclick = () => { location.hash = `#/book/${encodeURIComponent(item.identifier)}/pages`; };
+  if ($('#fsQuickPush')) $('#fsQuickPush').onclick = () => run('push', 'push', `Sending to ${DEST_LABEL[bookDest()]}`);
+  if ($('#scanMinimalToggleBtn')) $('#scanMinimalToggleBtn').onclick = () => {
+    if (scanMinimalActive()) { scanMinimal = false; scanToolsOpen = false; }
+    else { scanMinimal = true; scanToolsOpen = false; scanStripOpen = false; scanNotesOpen = false; }
+    localStorage.scanMinimal = scanMinimal ? '1' : '0';
+    render();
+  };
+  if ($('#toggleStripBtn')) $('#toggleStripBtn').onclick = () => { scanStripOpen = !scanStripOpen; render(); syncStripScroll(); };
+  if ($('#toggleNotesDrawerBtn')) $('#toggleNotesDrawerBtn').onclick = () => { scanNotesOpen = !scanNotesOpen; render(); };
   if ($('#scribeFsBtn')) $('#scribeFsBtn').onclick = () => {
     scribeFullscreen = !scribeFullscreen;
     localStorage.scribeFullscreen = scribeFullscreen ? '1' : '0';
-    if (!scribeFullscreen && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    if (scribeFullscreen) { osFsOptOutSession = false; tryAutoOsFullscreen(); }
+    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     render();
   };
   if ($('#nativeFsBtn')) $('#nativeFsBtn').onclick = () => {
-    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-    else document.documentElement.requestFullscreen?.().catch(() => {});
+    if (document.fullscreenElement) {
+      osFsOptOutSession = true;
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      osFsOptOutSession = false;
+      localStorage.autoOsFs = '1';
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
   };
   $$('[data-fullview]').forEach(b => b.onclick = e => { e.stopPropagation(); openFullView(+b.dataset.fullview); });
   if (mag === 'off') $$('.frame[data-n]').forEach(f => f.onclick = e => { if (!e.target.closest('button,.crop-overlay,.measure-overlay')) openFullView(+f.dataset.n); });
@@ -6190,6 +6333,14 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     scribeFullscreen = !scribeFullscreen;
     localStorage.scribeFullscreen = scribeFullscreen ? '1' : '0';
+    if (scribeFullscreen) { osFsOptOutSession = false; tryAutoOsFullscreen(); }
+    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    render();
+  }
+  else if ((key === 'h' || key === 'H') && tab === 'capture') {
+    e.preventDefault();
+    scanMinimal = !scanMinimal; scanToolsOpen = false;
+    localStorage.scanMinimal = scanMinimal ? '1' : '0';
     render();
   }
   else if ((key === 'r' || key === 'R') && canEditLeaves()) {
