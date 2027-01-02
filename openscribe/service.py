@@ -2001,13 +2001,66 @@ class Station:
         """Remove all temporary .undo snapshots for an item (e.g. once finalized/packaged)."""
         shutil.rmtree(self.item_dir(identifier) / ".undo", ignore_errors=True)
 
+    def _clear_transient_dirs(self, identifier: str, *names: str) -> None:
+        """Delete temporary UI/retake working directories once their stage is done."""
+        folder = self.item_dir(identifier)
+        for name in names:
+            shutil.rmtree(folder / name, ignore_errors=True)
+
+    @staticmethod
+    def _trim_dir_files(directory: Path, *, max_files: int, pattern: str = "*.jpg",
+                        exclude_substr: str = "") -> None:
+        """Keep at most `max_files` newest matching files in `directory`, removing older cache entries."""
+        if max_files < 0 or not directory.is_dir():
+            return
+        files = [
+            p for p in directory.glob(pattern)
+            if p.is_file() and (not exclude_substr or exclude_substr not in p.name)
+        ]
+        if len(files) <= max_files:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime)
+        for old in files[: len(files) - max_files]:
+            old.unlink(missing_ok=True)
+
+    @staticmethod
+    def _compact_retake_image(path: Path, *, max_edge: int = 1600, quality: int = 75) -> None:
+        """Shrink superseded retake JPEGs so active retake history stays tiny (~150 KB/shot instead of 6 MB+)."""
+        try:
+            if not path.is_file() or path.stat().st_size <= 250_000:
+                return
+            cv2 = processor.cv2
+            if cv2 is not None:
+                img = cv2.imread(str(path))
+                if img is not None:
+                    h, w = img.shape[:2]
+                    if max(h, w) > max_edge:
+                        sc = max_edge / max(h, w)
+                        img = cv2.resize(img, (max(1, int(w * sc)), max(1, int(h * sc))), interpolation=cv2.INTER_AREA)
+                    tmp = path.with_suffix(".part")
+                    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+                    if ok:
+                        tmp.write_bytes(buf.tobytes())
+                        tmp.replace(path)
+                        return
+            with Image.open(path) as im:
+                rgb = im.convert("RGB")
+                rgb.thumbnail((max_edge, max_edge))
+                tmp = path.with_suffix(".part")
+                rgb.save(tmp, "JPEG", quality=int(quality))
+                tmp.replace(path)
+        except Exception:
+            path.with_suffix(".part").unlink(missing_ok=True)
+
     def _clear_finalized_undo_dirs(self) -> None:
-        """Reclaim legacy .undo directories left on finalized books at station startup."""
+        """Reclaim temporary .undo, upright/, and retakes/ directories left on finalized books at station startup."""
         for it in self.store.list_items():
             if it.get("state") in ("packaging_completed", "upload_queued"):
-                undo_dir = self.item_dir(it["id"]) / ".undo"
-                if undo_dir.exists():
-                    shutil.rmtree(undo_dir, ignore_errors=True)
+                folder = self.item_dir(it["id"])
+                for sub in (".undo", "upright", "retakes"):
+                    target = folder / sub
+                    if target.exists():
+                        shutil.rmtree(target, ignore_errors=True)
 
     def _undo_steps(self, identifier: str) -> list[Path]:
         root = self.item_dir(identifier) / ".undo"
@@ -2857,10 +2910,16 @@ class Station:
         identifier = item["identifier"]
         leaf_number = leaf["leaf_number"]
         folder = self.item_dir(identifier)
-        (folder / "retakes").mkdir(exist_ok=True)
         cap_old = self._capture_path(identifier, leaf_number)
         if cap_old.exists():
-            cap_old.rename(folder / "retakes" / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg")
+            retakes_dir = folder / "retakes"
+            retakes_dir.mkdir(exist_ok=True)
+            for prev_retake in retakes_dir.glob(f"{leaf_number:04d}_r*.jpg"):
+                prev_retake.unlink(missing_ok=True)
+            retake_dst = retakes_dir / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg"
+            cap_old.rename(retake_dst)
+            self._compact_retake_image(retake_dst)
+            self._trim_dir_files(retakes_dir, max_files=20)
         (folder / "originals" / f"{leaf_number:04d}.jpg").unlink(missing_ok=True)
         self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
         for ext in ("pdf", "hocr", "txt"):
@@ -3268,22 +3327,25 @@ class Station:
             out.parent.mkdir(exist_ok=True)
             cv2 = processor.cv2
             rot = int(rotation) % 360
+            wrote = False
             if cv2 is not None and rot in (90, 180, 270):
                 img = cv2.imread(str(src))
                 if img is not None:
                     fwd = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
                     rotated = cv2.rotate(img, fwd[rot])
                     tmp = out.with_suffix(".part")
-                    ok, buf = cv2.imencode(".jpg", rotated, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                    ok, buf = cv2.imencode(".jpg", rotated, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
                     if ok:
                         tmp.write_bytes(buf.tobytes())
                         tmp.replace(out)
-                        return out
-            turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rot]
-            with Image.open(src) as im:
-                tmp = out.with_suffix(".part")
-                im.convert("RGB").transpose(turn).save(tmp, "JPEG", quality=92)
-                tmp.replace(out)
+                        wrote = True
+            if not wrote:
+                turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rot]
+                with Image.open(src) as im:
+                    tmp = out.with_suffix(".part")
+                    im.convert("RGB").transpose(turn).save(tmp, "JPEG", quality=85)
+                    tmp.replace(out)
+            self._trim_dir_files(out.parent, max_files=16, exclude_substr="_raw_p")
         return out
 
     def upright_image(self, identifier: str, leaf_number: int) -> Path:
@@ -5005,6 +5067,8 @@ class Station:
                 pass
         self.store.set_state(item["id"], "ready_for_packaging")
         self._clear_undo(item["id"])
+        self._clear_transient_dirs(item["id"], "upright")
+        self._trim_dir_files(self.item_dir(item["id"]) / "retakes", max_files=10)
         self._event(item, "ready_for_packaging", actor)
         self._notify_mantapa(item["id"], immediate=True)
         if self.s.auto_package_on_finish:
@@ -5095,6 +5159,7 @@ class Station:
         self._event(item, "packaging_completed", actor)
         self.store.set_state(item["id"], "packaging_completed")
         self._clear_undo(item["id"])
+        self._clear_transient_dirs(item["id"], "upright", "retakes")
         self._notify_mantapa(item["id"], immediate=True)
         if self.s.archive_sync_enabled and self.portal.enrolled:
             self.store.set_archive_sync(item["id"], archive_sync_state="pending", archive_last_error="")
@@ -5192,6 +5257,7 @@ class Station:
                 self._event(cur, "packaging_completed", actor)
                 self.store.set_state(uid, "packaging_completed")
                 self._clear_undo(uid)
+                self._clear_transient_dirs(uid, "upright", "retakes")
                 if self.s.archive_sync_enabled and self.portal.enrolled:
                     self.store.set_archive_sync(uid, archive_sync_state="pending", archive_last_error="")
                     self.archive_sync.wake()
@@ -5495,7 +5561,7 @@ class Station:
             self._event(item, "ia_staged", actor)
             self._event(item, "upload_queued", actor)
             self.store.set_state(item["id"], "upload_queued")
-            shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
+            self._clear_transient_dirs(item["id"], "upright", "retakes")
             self._notify_mantapa(item["id"], immediate=True)
             return {
                 "submitted": True, "destination": "ia", "job_id": "", "repub_state": "ia_staged",
@@ -5521,7 +5587,7 @@ class Station:
             self._event(item, "online_task_queued (repub_upload)", actor)
             self._event(item, "upload_queued", actor)
             self.store.set_state(item["id"], "upload_queued")
-            shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
+            self._clear_transient_dirs(item["id"], "upright", "retakes")
             self._notify_mantapa(item["id"], immediate=True)
             return {
                 "submitted": False, "destination": "repub", "job_id": "", "repub_state": "local_queued",
@@ -5547,7 +5613,7 @@ class Station:
             )
         self._event(item, "upload_queued", actor)
         self.store.set_state(item["id"], "upload_queued")
-        shutil.rmtree(self.item_dir(item["id"]) / "upright", ignore_errors=True)
+        self._clear_transient_dirs(item["id"], "upright", "retakes")
         self._notify_mantapa(item["id"], immediate=True)
         return {**result, "destination": "repub"}
 
@@ -5908,7 +5974,10 @@ class Station:
 
         targets: list[Path] = []
         if mode == "raw_only":
-            targets.extend([item_dir / "raw", item_dir / "originals", item_dir / "jp2", item_dir / ".undo", staged_dir / "raw"])
+            targets.extend([
+                item_dir / "raw", item_dir / "originals", item_dir / "jp2",
+                item_dir / "upright", item_dir / "retakes", item_dir / ".undo", staged_dir / "raw",
+            ])
         else:
             targets.extend([
                 item_dir / "raw", item_dir / "originals", item_dir / "jp2",
@@ -6189,7 +6258,7 @@ class Station:
         self._clear_pending_online(item, "repub_corrections")
         self.store.set_state(item["id"], "upload_queued")
         self._event(item, "corrections_submitted", actor)
-        shutil.rmtree(self.item_dir(identifier) / "upright", ignore_errors=True)
+        self._clear_transient_dirs(item["id"], "upright", "retakes")
         self._notify_mantapa(item["id"], immediate=True)
         return {**res, "leaves": corrected}
 

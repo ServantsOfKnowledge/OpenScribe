@@ -4245,6 +4245,66 @@ def test_capture_fast_paths_live_shell_status_raw_preview_and_pending_proc(clien
             station._proc_jobs.pop((uid, 0), None)
 
 
+def test_upright_and_retakes_optimized_and_cleaned_on_finalize(tmp_path):
+    """Active upright/ & retakes/ caches stay bounded and compacted while scanning, and vanish on finalize/boot."""
+    import io
+    from PIL import Image
+    from openscribe.config import Settings
+    from openscribe.service import Station
+
+    client = signed_in_client(tmp_path, sim_size=(2200, 1600))
+    assert client.post("/api/items", json={"identifier": "transient-cleanup-book", "title": "Transient Cleanup"}).status_code == 201
+    base = "/api/items/transient-cleanup-book"
+    for _ in range(10):  # 20 leaves (0..19)
+        assert client.post(f"{base}/shoot").status_code == 200
+    svc = client.app.state.station
+    idir = svc.item_dir("transient-cleanup-book")
+
+    # 1. Opening >16 full-res upright views evicts older cached files down to 16
+    for ln in range(19):
+        assert client.get(f"{base}/leaves/{ln}/image").status_code == 200
+    full_upright = [p for p in (idir / "upright").glob("*.jpg") if "_raw_p" not in p.name]
+    assert len(full_upright) == 16
+
+    # 2. Repeated retakes on the same leaf replace prior retake, and oversized retake JPEGs get compacted <= 1600px
+    assert client.post(f"{base}/leaves/2/retake").status_code == 200
+    assert (idir / "retakes" / "0002_r1.jpg").is_file()
+    # Plant a large realistic capture (>250 KB, >1600px) before 2nd retake to exercise compaction + replacement
+    big_im = Image.new("RGB", (2400, 1800), (235, 228, 210))
+    for y in range(0, 1800, 7):
+        for x in range(0, 2400, 11):
+            big_im.putpixel((x, y), ((x * 13) % 255, (y * 17) % 255, 100))
+    buf = io.BytesIO()
+    big_im.save(buf, "JPEG", quality=98)
+    assert len(buf.getvalue()) > 250_000
+    (idir / "capture" / "0002.jpg").write_bytes(buf.getvalue())
+    assert client.post(f"{base}/leaves/2/retake").status_code == 200
+    assert not (idir / "retakes" / "0002_r1.jpg").exists()
+    r2 = idir / "retakes" / "0002_r2.jpg"
+    assert r2.is_file() and r2.stat().st_size < len(buf.getvalue())
+    with Image.open(r2) as rim:
+        assert max(rim.size) <= 1600
+
+    # 3. Finish clears upright/; Package clears both upright/ and retakes/
+    assert client.post(f"{base}/finish").status_code == 200
+    assert not (idir / "upright").exists()
+    assert client.post(f"{base}/package").status_code == 200
+    assert not (idir / "upright").exists()
+    assert not (idir / "retakes").exists()
+
+    # 4. Leftover upright/ and retakes/ on already-finalized books are reclaimed automatically on Station startup
+    for d in ("upright", "retakes"):
+        (idir / d).mkdir(parents=True, exist_ok=True)
+        (idir / d / "stale.jpg").write_bytes(b"stale")
+    svc2 = Station(Settings(data_dir=svc.root, portal_sync_seconds=0))
+    try:
+        assert not (idir / "upright").exists()
+        assert not (idir / "retakes").exists()
+    finally:
+        svc2.close()
+
+
+
 
 
 

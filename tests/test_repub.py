@@ -128,6 +128,11 @@ def test_submit_to_repub_and_corrections_round_trip(tmp_path):
 
     ident = "sok.repub.0001"
     base = capture_and_package(client, ident)
+    # Packaging immediately reclaims the upright cache
+    assert not (station.item_dir(ident) / "upright").exists()
+
+    # Re-opening a preview before push recreates only that leaf, and push cleans it again
+    assert client.get(f"{base}/leaves/1/image").status_code == 200
     assert (station.item_dir(ident) / "upright").exists()
 
     pushed = client.post(f"{base}/push")
