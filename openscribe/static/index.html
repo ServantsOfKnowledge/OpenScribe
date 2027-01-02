@@ -66,8 +66,11 @@ body.scribe-fs .upd-banner{display:none !important}
 .nav{display:flex;align-items:center;flex:0 0 auto;min-width:0;white-space:nowrap}
 .menu-btn{anchor-name:--station-menu-btn;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;font-size:13px;flex:0 0 auto}
 .nav-menu{display:none;flex-direction:column;gap:2px;padding:8px;margin:0;border:1px solid var(--line2);border-radius:10px;background:#fff;box-shadow:0 14px 36px rgba(0,0,0,.16)}
-.nav-menu[popover]{position:fixed;inset:auto;inset-block-start:54px;inset-block-start:anchor(--station-menu-btn bottom);inset-inline-start:10px;inset-inline-end:auto;
-  inline-size:min(86dvw,22rem);max-inline-size:calc(100dvw - 20px);block-size:fit-content;max-block-size:calc(100dvh - 70px);margin-block-start:6px;overflow:auto;z-index:70}
+.nav-menu[popover]{position:fixed;inset:auto;inset-block-start:54px;inset-block-start:anchor(--station-menu-btn bottom);inset-inline-start:10px;inset-inline-start:anchor(--station-menu-btn left);inset-inline-end:auto;
+  inline-size:min(86dvw,19rem);max-inline-size:calc(100dvw - 20px);block-size:fit-content;max-block-size:calc(100dvh - 70px);margin-block-start:6px;overflow:auto;z-index:70}
+@media (max-width:680px){
+  .nav-menu[popover]{inset-inline:10px;inline-size:auto;max-inline-size:none}
+}
 .nav-menu:is(:popover-open,.\:popover-open,.is-fallback-open){display:flex}
 @supports not selector(:popover-open){.nav-menu[popover]:not(.\:popover-open):not(.is-fallback-open){display:none}}
 .nav-menu a{display:flex;align-items:center;width:100%;padding:8px 10px;font-size:14px;text-decoration:none;color:var(--ink);border-radius:6px;border-inline-start:3px solid transparent;white-space:nowrap}
@@ -535,6 +538,7 @@ tr.inactive td{color:#9a9a98}
   .step{flex:1 1 140px;min-width:0}
   .pv{position:static}
 }
+@media (min-width:681px){.nav-extra{display:none}}
 @media (max-width:680px){
   header.bar{padding:0 8px;gap:4px}
   header .spacer{min-width:2px}
@@ -617,6 +621,10 @@ tr.inactive td{color:#9a9a98}
   <a class="brand" href="#/"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
   <a class="rel-pill" id="releasePill" href="#/guide" hidden title="OpenScribe release"></a>
   <nav class="nav" aria-label="Main" id="mainnav" hidden>
+    <button type="button" class="sm menu-btn" id="stationMenuBtn" popovertarget="stationNavMenu" popovertargetaction="toggle" aria-controls="stationNavMenu" aria-expanded="false" aria-label="Toggle navigation menu">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      <span>Menu</span>
+    </button>
     <div class="nav-menu" id="stationNavMenu">
       <a href="#/" id="nav-books">Books</a>
       <a href="#/guide" id="nav-guide">Scribe Guide</a>
@@ -624,10 +632,6 @@ tr.inactive td{color:#9a9a98}
       <a href="#/station/settings" id="nav-settings">Settings</a>
       <div class="nav-extra" id="stationNavExtra"></div>
     </div>
-    <button type="button" class="sm menu-btn" id="stationMenuBtn" popovertarget="stationNavMenu" popovertargetaction="toggle" aria-controls="stationNavMenu" aria-expanded="false" aria-label="Toggle navigation menu">
-      <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-      <span>Menu</span>
-    </button>
   </nav>
   <span class="spacer"></span>
   <a class="cams" id="cams" href="#/station/cameras" title="Camera status" aria-live="polite"></a>
