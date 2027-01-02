@@ -3508,7 +3508,7 @@ function bindBook() {
         const chunks = chunkLeafBatches(remLeaves, 24);
         for (const chunk of chunks) {
           if (ep !== navEpoch || busyAbort?.signal.aborted) break;
-          busyLabel = `Applying equal spread outline: ${done} / ${allInside.length} leaves…`;
+          busyLabel = `Applying equal spread outline: ${leafChunkRangeLabel(chunk)} · ${done} / ${allInside.length} leaves…`;
           renderEdgeNotices();
           const resN = await api('POST', `${base()}/laser-crop`, {apply: true, apply_leaves: chunk, skip_undo: true}, busyAbort?.signal);
           if (ep !== navEpoch) return;
@@ -3517,10 +3517,10 @@ function bindBook() {
         }
       }
       if (ep !== navEpoch) return;
-      if (busyAbort?.signal.aborted) say(`Outline locked — cropped ${done} / ${allInside.length} leaves before stopping.`);
+      if (busyAbort?.signal.aborted) say(`Outline locked — processed ${done} / ${allInside.length} (${leafChunkRangeLabel(allInside.slice(0, Math.max(1, done)))}) before stopping.`);
       else onFirstDone(res1);
     } catch (err) {
-      if (ep === navEpoch && err.name === 'AbortError') say(`Outline locked — stopped after ${done} / ${allInside.length} leaves.`);
+      if (ep === navEpoch && err.name === 'AbortError') say(`Outline locked — stopped after ${done} / ${allInside.length} (${leafChunkRangeLabel(allInside.slice(0, Math.max(1, done)))}).`);
       else if (ep === navEpoch) say(err.message, true);
     } finally {
       if (ep === navEpoch) { endBusy(); render(); watchJp2(); }
@@ -3818,6 +3818,16 @@ function chunkLeafBatches(nums, targetSize = 12) {
   return chunks;
 }
 
+function leafChunkRangeLabel(nums) {
+  if (!nums || !nums.length) return '';
+  const leafTag = nums.length === 1 ? `L${nums[0]}` : `L${nums[0]}–L${nums[nums.length - 1]}`;
+  const pnums = nums.map(n => leafBy(n)?.printed_page).filter(p => p !== null && p !== undefined && p > 0);
+  if (!pnums.length) return leafTag;
+  const pFirst = pnums[0], pLast = pnums[pnums.length - 1];
+  const pgTag = pFirst === pLast ? `p. ${pFirst}` : `p. ${pFirst}–${pLast}`;
+  return `${pgTag} (${leafTag})`;
+}
+
 async function runBatchProcess(action, leavesList, extra = {}) {
   if (busy) return;
   const nums = [...new Set((leavesList || []).map(Number).filter(n => !Number.isNaN(n) && leafBy(n)))].sort((a, b) => a - b);
@@ -3830,7 +3840,7 @@ async function runBatchProcess(action, leavesList, extra = {}) {
     : 'Re-processing';
   const ep = navEpoch;
   const chunks = chunkLeafBatches(nums, 12);
-  beginBusy(`${verb} ${nums.length} leaf(ves)…`, true);
+  beginBusy(`${verb} ${leafChunkRangeLabel(chunks[0] || nums)} · 0 / ${nums.length}…`, true);
   render();
   let done = 0, lastDetail = '';
   try {
@@ -3838,7 +3848,7 @@ async function runBatchProcess(action, leavesList, extra = {}) {
       if (ep !== navEpoch || busyAbort?.signal.aborted) break;
       const chunk = chunks[i];
       if (chunks.length > 1) {
-        busyLabel = `${verb} ${done} / ${nums.length} leaves…`;
+        busyLabel = `${verb}: ${leafChunkRangeLabel(chunk)} · ${done} / ${nums.length}…`;
         renderEdgeNotices();
       }
       const res = await api('POST', `${base()}/leaves/process`, {leaves: chunk, action, ...extra}, busyAbort?.signal);
@@ -3850,12 +3860,12 @@ async function runBatchProcess(action, leavesList, extra = {}) {
     if (ep !== navEpoch) return;
     if (action === 'skew' || action === 'reset') skewDraft = 0;
     if (action === 'crop' || action === 'auto_crop' || action === 'auto_all' || action === 'reset') cropDraft = null;
-    if (busyAbort?.signal.aborted) say(`Stopped after ${done} / ${nums.length} leaves.`);
-    else say(chunks.length > 1 ? `${verb} finished (${done} leaves updated).` : (lastDetail || `Updated ${nums.length} leaf(ves).`));
+    if (busyAbort?.signal.aborted) say(`Stopped after ${done} / ${nums.length} (${leafChunkRangeLabel(nums.slice(0, Math.max(1, done)))}).`);
+    else say(chunks.length > 1 ? `${verb} finished: ${leafChunkRangeLabel(nums)} (${done} leaves).` : (lastDetail || `Updated ${leafChunkRangeLabel(nums)}.`));
   } catch (err) {
     queuedCapture = null;
     if (ep === navEpoch && err.name !== 'AbortError') say(err.message, true);
-    else if (ep === navEpoch && err.name === 'AbortError') say(`Stopped after ${done} / ${nums.length} leaves.`);
+    else if (ep === navEpoch && err.name === 'AbortError') say(`Stopped after ${done} / ${nums.length} (${leafChunkRangeLabel(nums.slice(0, Math.max(1, done)))}).`);
   } finally {
     captureInFlight = false;
     if (ep === navEpoch) { endBusy(); render(); watchJp2(); }
