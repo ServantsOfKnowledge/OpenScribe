@@ -489,6 +489,14 @@ def create_app(settings: Settings | None = None, station: Station | None = None)
         from .diagnostics import collect_system_info
         return collect_system_info(station)
 
+    @app.get("/api/station/redundant-copies")
+    def station_redundant_copies(op: dict = Depends(current_agent)):
+        return station.audit_redundant_copies()
+
+    @app.post("/api/station/clean-redundant")
+    def station_clean_redundant(op: dict = Depends(current_agent)):
+        return station.clean_redundant_copies(actor=op)
+
     @app.get("/api/station/updates")
     def station_updates_status(op: dict = Depends(admin)):
         from . import updater

@@ -4304,6 +4304,80 @@ def test_upright_and_retakes_optimized_and_cleaned_on_finalize(tmp_path):
         svc2.close()
 
 
+def test_audit_and_clean_redundant_retakes_and_caps_future_retakes(client):
+    """Audit & clear unwanted 4x retakes/undo/upright copies and cap active retakes to 1 file going forward."""
+    svc = client.app.state.station
+
+    # Book A: active scribing with 4x retake on leaf 2 and another retake on leaf 1 -> only 1 file retained in retakes/
+    assert client.post("/api/items", json={"identifier": "retake-active-1", "title": "Retake Active"}).status_code == 201
+    assert client.post("/api/items/retake-active-1/shoot").status_code == 200
+    assert client.post("/api/items/retake-active-1/shoot").status_code == 200
+    for _ in range(4):
+        assert client.post("/api/items/retake-active-1/leaves/2/retake").status_code == 200
+    assert client.post("/api/items/retake-active-1/leaves/1/retake").status_code == 200
+
+    adir = svc.item_dir("retake-active-1")
+    assert len(list((adir / "retakes").glob("*.jpg"))) == 1
+    undo_img_dirs = [s for s in svc._undo_steps("retake-active-1") if any((s / d).is_dir() for d in ("capture", "raw", "originals"))]
+    assert len(undo_img_dirs) == 1
+
+    # Book B: ready_for_packaging with legacy bloated retakes/, .undo/, upright/ from an earlier version
+    assert client.post("/api/items", json={"identifier": "retake-legacy-2", "title": "Retake Legacy"}).status_code == 201
+    assert client.post("/api/items/retake-legacy-2/shoot").status_code == 200
+    assert client.post("/api/items/retake-legacy-2/shoot").status_code == 200
+    assert client.post("/api/items/retake-legacy-2/finish").status_code == 200
+    assert not (svc.item_dir("retake-legacy-2") / "retakes").exists()
+
+    bdir = svc.item_dir("retake-legacy-2")
+    (bdir / "retakes").mkdir(parents=True, exist_ok=True)
+    for r in range(1, 5):
+        (bdir / "retakes" / f"0002_r{r}.jpg").write_bytes(b"X" * 50_000)
+    (bdir / "upright").mkdir(parents=True, exist_ok=True)
+    (bdir / "upright" / "0002.jpg").write_bytes(b"U" * 20_000)
+    u_old = bdir / ".undo" / "0000000000000001_0001"
+    u_old.mkdir(parents=True, exist_ok=True)
+    (u_old / "meta.json").write_text('{"kind":"meta","label":"Old"}')
+    (u_old / "extra.jpg").write_bytes(b"O" * 30_000)
+
+    # Audit detects both the 4x retake page on Book A and 250 KB reclaimable legacy bloat on Book B
+    audit = client.get("/api/station/redundant-copies")
+    assert audit.status_code == 200, audit.text
+    aj = audit.json()
+    assert aj["books_with_high_retakes"] >= 1
+    assert aj["total_retake_files"] >= 5
+    by_id = {b["identifier"]: b for b in aj["books"]}
+    assert by_id["retake-active-1"]["high_retake_leaves"][0]["retakes"] == 4
+    assert by_id["retake-legacy-2"]["reclaimable_bytes"] >= 250_000
+
+    # Clean reclaims legacy bloat + active retakes/ while keeping raw/capture/latest 1 undo on scribing
+    cln = client.post("/api/station/clean-redundant")
+    assert cln.status_code == 200, cln.text
+    cj = cln.json()
+    assert cj["ok"] is True
+    assert cj["files_removed"] >= 7
+    assert cj["bytes_freed"] >= 250_000
+    assert not (bdir / "retakes").exists()
+    assert not (bdir / "upright").exists()
+    assert not (bdir / ".undo").exists()
+    assert not (adir / "retakes").exists()
+    assert len([s for s in svc._undo_steps("retake-active-1") if any((s / d).is_dir() for d in ("capture", "raw", "originals"))]) == 1
+    assert (adir / "capture" / "0002.jpg").is_file()
+    assert (bdir / "capture" / "0002.jpg").is_file()
+
+    # Startup cleanup also clears leftover transient dirs on ready_for_packaging books automatically
+    from openscribe.config import Settings as _Settings
+    from openscribe.service import Station as _Station
+
+    (bdir / "retakes").mkdir(parents=True, exist_ok=True)
+    (bdir / "retakes" / "legacy.jpg").write_bytes(b"Z" * 1000)
+    svc2 = _Station(_Settings(data_dir=svc.root, portal_sync_seconds=0))
+    try:
+        assert not (bdir / "retakes").exists()
+    finally:
+        svc2.close()
+
+
+
 
 
 

@@ -2643,7 +2643,7 @@ function pagesTab() {
     qaW.filter(n => n.code !== 'blurry').slice(0, 2).forEach(n => issueBadges.push(`<span class="qa-pill warn" title="${esc(n.note)}">${esc(n.code.replace(/_/g, ' '))}</span>`));
     if (notes[String(x.leaf_number)]) issueBadges.push(`<span class="qa-pill error">Repub</span>`);
     if (xci.cropped && !issueBadges.length) issueBadges.push(`<span class="qa-pill ok">Cropped −${xci.trimPct}%</span>`);
-    if (x.retakes) issueBadges.push(`<span class="qa-pill info">${x.retakes}× retake</span>`);
+    if (x.retakes) issueBadges.push(`<span class="qa-pill ${x.retakes >= 3 ? 'warn' : 'info'}" title="${x.retakes >= 3 ? 'Repeated retakes on this page — check laser crop / lighting alignment' : 'Page was retaken'}">${x.retakes}× retake</span>`);
     const pBadge = x.printed_page
       ? `<button type="button" class="pnum-chip ok num" data-set-pnum="${x.leaf_number}" title="Observed p. ${x.printed_page}">p.${x.printed_page}</button>`
       : (!['Color Card', 'Delete'].includes(x.page_type) ? `<button type="button" class="pnum-chip num" data-set-pnum="${x.leaf_number}" title="Set page number">p.?</button>` : '');
@@ -4590,6 +4590,24 @@ async function handlePackageTrigger(inBackground = false) {
 }
 async function run(kind, path, working, body = undefined) {
   if (busy) return;
+  if (item && (kind === 'retake' || kind === 'retakeSpread')) {
+    let maxR = 0, label = '';
+    if (kind === 'retake') {
+      const n = Number(String(path).split('/')[1]);
+      const lf = leafBy(n);
+      maxR = lf ? Number(lf.retakes || 0) : 0;
+      label = `Leaf ${n}`;
+    } else {
+      const n = Number(String(path).split('/')[1]);
+      const m = spreadMap().get(n);
+      const pair = m ? m.pair : [n];
+      maxR = Math.max(...pair.map(ln => Number(leafBy(ln)?.retakes || 0)), 0);
+      label = m && m.spread ? `Spread ${m.spread}` : `Leaf ${n}`;
+    }
+    if (maxR >= 2 && !window.confirm(`${label} has already been retaken ${maxR}×.\n\nRepeated retakes create extra delays — usually focus, lighting, or laser crop needs adjusting first.\n\nRetake again?`)) {
+      return;
+    }
+  }
   const ep = navEpoch;
   const forwardShot = (kind === 'shoot' || kind === 'insert') && !(body && body.after_leaf !== undefined && body.after_leaf !== null);
   captureInFlight = forwardShot;
@@ -6830,7 +6848,11 @@ async function loadSystemInfo() {
     return `<span class="qa-pill ${cls}">${txt}</span>`;
   };
   try {
-    const [s, upd] = await Promise.all([api('GET', '/api/station/system-info'), api('GET', '/api/station/updates')]);
+    const [s, upd, red] = await Promise.all([
+      api('GET', '/api/station/system-info'),
+      api('GET', '/api/station/updates'),
+      api('GET', '/api/station/redundant-copies').catch(() => null),
+    ]);
     const h = s.host || {};
     const bld = upd.build || {}, ust = upd.update_state || {};
     const updPill = ust.state === 'restarting' ? '<span class="qa-pill warn">Restarting…</span>' : ust.state === 'updated_restart_required' ? '<span class="qa-pill warn">Restart required</span>' : ust.state === 'up_to_date' ? pill('ok') : ust.update_available ? '<span class="qa-pill warn">Update available</span>' : ust.pending_request ? '<span class="qa-pill">Updating…</span>' : pill('info');
@@ -6857,6 +6879,34 @@ async function loadSystemInfo() {
         <dt>Storage</dt><dd class="small num">${h.disk_free_gb != null ? `${h.disk_free_gb} GB free of ${h.disk_total_gb} GB` : 'unknown'}</dd>
         <dt>Paths</dt><dd class="small"><code>${esc(h.data_dir)}</code> · <code>${esc(h.scribe_books_dir)}</code></dd>
       </dl>
+      ${red ? `<div style="border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--soft);margin-bottom:16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+          <div>
+            <h3 style="margin:0">Retakes &amp; Redundant Copies Cleanup ${red.total_reclaimable_bytes ? `<span class="qa-pill warn">${esc(fmtBytes(red.total_reclaimable_bytes))} reclaimable</span>` : '<span class="qa-pill ok">Clean</span>'}</h3>
+            <p class="small" style="margin:2px 0 0">Identifies unwanted <code>retakes/</code> backups, excess <code>.undo/</code> snapshots, and <code>upright/</code> caches plus pages retaken 2×–4×+. Never deletes raw/capture/JP2/packages.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="sm ${red.total_reclaimable_bytes ? 'primary' : ''}" id="stCleanRedundantBtn" ${red.total_reclaimable_bytes ? '' : 'disabled'}>Clear unwanted copies (${esc(fmtBytes(red.total_reclaimable_bytes))})</button>
+          </div>
+        </div>
+        <div class="small" style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:${(red.books || []).length ? '10px' : '0'}">
+          <span>Books scanned: <b>${red.books_scanned}</b></span>
+          <span>Retake backups: <b>${red.total_retake_files}</b> (${esc(fmtBytes(red.total_retake_bytes))})</span>
+          <span>Undo snapshots: <b>${esc(fmtBytes(red.total_undo_bytes))}</b></span>
+          <span>Preview caches: <b>${esc(fmtBytes(red.total_upright_bytes))}</b></span>
+          <span>Books with ≥2× retakes: <b>${red.books_with_high_retakes}</b></span>
+        </div>
+        <div id="stCleanMsg" class="small" style="margin-bottom:${(red.books || []).length ? '8px' : '0'}"></div>
+        ${(red.books || []).length ? `<table class="list" style="margin:0"><thead><tr><th>Book</th><th>State</th><th>Repeated retakes (≥2×)</th><th>Redundant files</th><th>Reclaimable</th></tr></thead><tbody>
+          ${red.books.slice(0, 20).map(b => `<tr>
+            <td><a href="#/book/${encodeURIComponent(b.identifier)}/pages" style="font-weight:600">${esc(b.identifier)}</a></td>
+            <td class="small">${esc(b.state)}</td>
+            <td class="small">${(b.high_retake_leaves || []).length ? b.high_retake_leaves.slice(0, 6).map(l => `<span class="qa-pill ${l.retakes >= 3 ? 'warn' : 'info'}">L${l.leaf_number} (${l.retakes}×)</span>`).join(' ') : '<span class="muted">—</span>'}</td>
+            <td class="small num">${b.retake_files} retake · ${b.undo_files} undo · ${b.upright_files} cache</td>
+            <td class="small num"><b>${esc(fmtBytes(b.reclaimable_bytes))}</b></td>
+          </tr>`).join('')}
+        </tbody></table>` : ''}
+      </div>` : ''}
       <h3>Underlying Tools &amp; Libraries</h3>
       <table class="list" style="margin:6px 0 16px"><thead><tr><th>Tool / Library</th><th>Category</th><th>Status</th><th>Version</th><th>Details</th></tr></thead><tbody>
         ${(s.tools || []).map(t => `<tr><td><b>${esc(t.name)}</b></td><td class="small">${esc(t.category)}</td><td>${pill(t.status)}</td><td class="small num">${esc(t.version)}</td><td class="small">${esc(t.detail)}${t.path ? ` <code class="muted">${esc(t.path)}</code>` : ''}</td></tr>`).join('')}
@@ -6867,6 +6917,19 @@ async function loadSystemInfo() {
       </tbody></table>`;
   } catch (err) { box.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
   if ($('#sysRefreshBtn')) $('#sysRefreshBtn').onclick = loadSystemInfo;
+  if ($('#stCleanRedundantBtn')) $('#stCleanRedundantBtn').onclick = async () => {
+    const btn = $('#stCleanRedundantBtn'), m = $('#stCleanMsg');
+    if (btn) btn.disabled = true;
+    if (m) { m.textContent = 'Clearing unwanted retake backups, preview caches & stale undo folders…'; m.style.color = ''; }
+    try {
+      const r = await api('POST', '/api/station/clean-redundant', {});
+      say(`Cleared ${r.files_removed} redundant file(s) across ${r.books_cleaned} book(s), freeing ${fmtBytes(r.bytes_freed || 0)} ✓`);
+      await loadSystemInfo();
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      if (m) { m.textContent = err.message; m.style.color = 'var(--bad)'; }
+    }
+  };
   const isNetDrop = err => /networkerror|failed to fetch|load failed|network request failed/i.test(String(err?.message || err || ''));
   const waitStationReady = async (msgEl, statusText) => {
     if (msgEl) { msgEl.textContent = statusText || 'Restarting station service… waiting for it to come back online…'; msgEl.style.color = 'var(--ink)'; }

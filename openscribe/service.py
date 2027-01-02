@@ -2070,14 +2070,190 @@ class Station:
             path.with_suffix(".part").unlink(missing_ok=True)
 
     def _clear_finalized_undo_dirs(self) -> None:
-        """Reclaim temporary .undo, upright/, and retakes/ directories left on finalized books at station startup."""
+        """Reclaim temporary .undo, upright/, and retakes/ directories on startup and compact legacy retake caches."""
         for it in self.store.list_items():
-            if it.get("state") in ("packaging_completed", "upload_queued"):
-                folder = self.item_dir(it["id"])
+            uid = it["id"]
+            st = it.get("state")
+            folder = self.item_dir(uid)
+            if st in ("ready_for_packaging", "packaging_completed", "upload_queued"):
                 for sub in (".undo", "upright", "retakes"):
                     target = folder / sub
                     if target.exists():
                         shutil.rmtree(target, ignore_errors=True)
+            elif st in ("scribing", "under_correction"):
+                self._trim_undo(uid)
+                rdir = folder / "retakes"
+                if rdir.is_dir():
+                    self._trim_dir_files(rdir, max_files=1)
+                    for rf in rdir.glob("*.jpg"):
+                        self._compact_retake_image(rf)
+
+    @staticmethod
+    def _dir_size_and_count(directory: Path) -> tuple[int, int]:
+        if not directory.is_dir():
+            return 0, 0
+        total_b = 0
+        total_n = 0
+        for p in directory.rglob("*"):
+            if p.is_file():
+                try:
+                    total_b += int(p.stat().st_size)
+                    total_n += 1
+                except OSError:
+                    pass
+        return total_b, total_n
+
+    def audit_redundant_copies(self) -> dict:
+        """Identify unwanted multiple retake copies, high-retake leaves (>=2x), and stale .undo/upright caches."""
+        books: list[dict] = []
+        total_retake_files = 0
+        total_retake_bytes = 0
+        total_undo_bytes = 0
+        total_upright_bytes = 0
+        total_reclaim_bytes = 0
+        books_with_high_retakes = 0
+
+        items = self.store.list_items()
+        for it in items:
+            uid = it["id"]
+            ident = it["identifier"]
+            st = str(it.get("state") or "")
+            folder = self.item_dir(uid)
+            leaves = self.store.list_leaves(uid)
+
+            high_leaves = [
+                {
+                    "leaf_number": int(l["leaf_number"]),
+                    "retakes": int(l.get("retakes") or 0),
+                    "page_type": str(l.get("page_type") or "Normal"),
+                }
+                for l in leaves
+                if int(l.get("retakes") or 0) >= 2
+            ]
+            max_retakes = max((int(l.get("retakes") or 0) for l in leaves), default=0)
+            sum_retakes = sum(int(l.get("retakes") or 0) for l in leaves)
+
+            retake_b, retake_n = self._dir_size_and_count(folder / "retakes")
+            undo_b, undo_n = self._dir_size_and_count(folder / ".undo")
+            upright_b, upright_n = self._dir_size_and_count(folder / "upright")
+
+            is_scribing = st in ("scribing", "under_correction")
+            if is_scribing:
+                # Reclaim all retakes/ and upright/, plus any older image-bearing .undo snapshots beyond the newest 1
+                reclaim_b = retake_b + upright_b
+                undo_steps = self._undo_steps(uid)
+                img_steps = [s for s in undo_steps if any((s / sub).is_dir() for sub in ("capture", "raw", "originals"))]
+                for old_img in img_steps[:-1]:
+                    b, _ = self._dir_size_and_count(old_img)
+                    reclaim_b += b
+                rem_steps = [s for s in undo_steps if s not in set(img_steps[:-1])]
+                if len(rem_steps) > self._UNDO_LIMIT:
+                    for old_step in rem_steps[:-self._UNDO_LIMIT]:
+                        b, _ = self._dir_size_and_count(old_step)
+                        reclaim_b += b
+            else:
+                reclaim_b = retake_b + undo_b + upright_b
+
+            total_retake_files += retake_n
+            total_retake_bytes += retake_b
+            total_undo_bytes += undo_b
+            total_upright_bytes += upright_b
+            total_reclaim_bytes += reclaim_b
+            if high_leaves:
+                books_with_high_retakes += 1
+
+            if reclaim_b > 0 or retake_n > 0 or high_leaves:
+                books.append({
+                    "id": uid,
+                    "identifier": ident,
+                    "title": it.get("title") or ident,
+                    "state": st,
+                    "retake_files": retake_n,
+                    "retake_bytes": retake_b,
+                    "undo_files": undo_n,
+                    "undo_bytes": undo_b,
+                    "upright_files": upright_n,
+                    "upright_bytes": upright_b,
+                    "reclaimable_bytes": reclaim_b,
+                    "max_retakes": max_retakes,
+                    "total_retakes": sum_retakes,
+                    "high_retake_leaves": high_leaves[:25],
+                })
+
+        books.sort(key=lambda b: (b["reclaimable_bytes"], b["max_retakes"], b["total_retakes"]), reverse=True)
+        return {
+            "books_scanned": len(items),
+            "books_flagged": len(books),
+            "books_with_high_retakes": books_with_high_retakes,
+            "total_retake_files": total_retake_files,
+            "total_retake_bytes": total_retake_bytes,
+            "total_undo_bytes": total_undo_bytes,
+            "total_upright_bytes": total_upright_bytes,
+            "total_reclaimable_bytes": total_reclaim_bytes,
+            "books": books,
+        }
+
+    def clean_redundant_copies(self, *, actor: dict | None = None) -> dict:
+        """Delete unwanted retake caches and stale .undo/upright folders without touching raw/capture/jp2/package."""
+        books_cleaned = 0
+        files_removed = 0
+        bytes_freed = 0
+        items = self.store.list_items()
+        for it in items:
+            uid = it["id"]
+            if self._is_packaging_active(it):
+                continue
+            st = str(it.get("state") or "")
+            folder = self.item_dir(uid)
+            book_files = 0
+            book_bytes = 0
+
+            # Active .undo step is preserved for active editing; retakes/ and upright/ are safely disposable everywhere.
+            for sub in ("retakes", "upright"):
+                target = folder / sub
+                if target.exists():
+                    b, n = self._dir_size_and_count(target)
+                    shutil.rmtree(target, ignore_errors=True)
+                    book_files += n
+                    book_bytes += b
+
+            if st in ("scribing", "under_correction"):
+                undo_steps = self._undo_steps(uid)
+                img_steps = [s for s in undo_steps if any((s / sub).is_dir() for sub in ("capture", "raw", "originals"))]
+                for old_img in img_steps[:-1]:
+                    b, n = self._dir_size_and_count(old_img)
+                    shutil.rmtree(old_img, ignore_errors=True)
+                    book_files += n
+                    book_bytes += b
+                rem_steps = self._undo_steps(uid)
+                if len(rem_steps) > self._UNDO_LIMIT:
+                    for old_step in rem_steps[:-self._UNDO_LIMIT]:
+                        b, n = self._dir_size_and_count(old_step)
+                        shutil.rmtree(old_step, ignore_errors=True)
+                        book_files += n
+                        book_bytes += b
+            else:
+                undo_dir = folder / ".undo"
+                if undo_dir.exists():
+                    b, n = self._dir_size_and_count(undo_dir)
+                    shutil.rmtree(undo_dir, ignore_errors=True)
+                    book_files += n
+                    book_bytes += b
+
+            if book_files > 0 or book_bytes > 0:
+                books_cleaned += 1
+                files_removed += book_files
+                bytes_freed += book_bytes
+                self._event(it, f"redundant_copies_cleaned ({book_files} files, {book_bytes} bytes)", actor)
+
+        return {
+            "ok": True,
+            "books_scanned": len(items),
+            "books_cleaned": books_cleaned,
+            "files_removed": files_removed,
+            "bytes_freed": bytes_freed,
+            "audit": self.audit_redundant_copies(),
+        }
 
     def _undo_steps(self, identifier: str) -> list[Path]:
         root = self.item_dir(identifier) / ".undo"
@@ -2104,6 +2280,11 @@ class Station:
         return step_dir
 
     def _trim_undo(self, identifier: str) -> None:
+        """Keep at most 1 image-bearing undo snapshot (previous retake/edit copies are removed); keep lightweight append/meta up to _UNDO_LIMIT."""
+        all_steps = self._undo_steps(identifier)
+        img_steps = [s for s in all_steps if any((s / sub).is_dir() for sub in ("capture", "raw", "originals"))]
+        for old_img in img_steps[:-1]:
+            shutil.rmtree(old_img, ignore_errors=True)
         all_steps = self._undo_steps(identifier)
         while len(all_steps) > self._UNDO_LIMIT:
             old = all_steps.pop(0)
@@ -3016,7 +3197,7 @@ class Station:
             retake_dst = retakes_dir / f"{leaf_number:04d}_r{leaf['retakes'] + 1}.jpg"
             cap_old.rename(retake_dst)
             self._compact_retake_image(retake_dst)
-            self._trim_dir_files(retakes_dir, max_files=20)
+            self._trim_dir_files(retakes_dir, max_files=1)
         (folder / "originals" / f"{leaf_number:04d}.jpg").unlink(missing_ok=True)
         self._jp2_path(identifier, leaf_number).unlink(missing_ok=True)
         for ext in ("pdf", "hocr", "txt"):
@@ -5164,8 +5345,7 @@ class Station:
                 pass
         self.store.set_state(item["id"], "ready_for_packaging")
         self._clear_undo(item["id"])
-        self._clear_transient_dirs(item["id"], "upright")
-        self._trim_dir_files(self.item_dir(item["id"]) / "retakes", max_files=10)
+        self._clear_transient_dirs(item["id"], "upright", "retakes")
         self._event(item, "ready_for_packaging", actor)
         self._notify_mantapa(item["id"], immediate=True)
         if self.s.auto_package_on_finish:
