@@ -31,7 +31,8 @@
   --font:InterVariable,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen,Ubuntu,Cantarell,"Fira Sans","Droid Sans","Helvetica Neue",sans-serif;
 }
 *{box-sizing:border-box}
-html,body{margin:0;background:#fff;color:var(--text);font:15px/1.55 var(--font)}
+html{max-width:100%;overflow-x:clip}
+html,body{margin:0;max-width:100%;overflow-x:clip;background:#fff;color:var(--text);font:15px/1.55 var(--font)}
 button,select,input,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--ink);outline-offset:1px}
 h1,h2,h3{margin:0;font-weight:600;color:var(--ink)}
@@ -43,7 +44,8 @@ a{color:var(--ink)}
 .small{font-size:13px}
 [hidden]{display:none !important}
 /* header */
-header.bar{min-height:49px;display:flex;align-items:center;gap:8px;padding:0 20px;background:#fff;border-bottom:1px solid var(--line2);position:sticky;top:0;z-index:5;overflow-x:auto;scrollbar-width:none}
+header.bar{min-height:49px;max-width:100%;display:flex;align-items:center;gap:8px;padding:0 20px;background:#fff;border-bottom:1px solid var(--line2);position:sticky;top:0;z-index:20}
+header.bar.is-measuring *{transition:none !important}
 .brand{display:inline-flex;align-items:center;gap:8px;font-size:17px;font-weight:600;color:var(--ink);text-decoration:none;margin-right:6px;white-space:nowrap;flex:0 0 auto}
 .brand img{width:22px;height:22px;border-radius:50%;display:block;flex:0 0 auto}
 .rel-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--soft);color:var(--text);font-size:11.5px;font-weight:600;letter-spacing:.01em;text-decoration:none;white-space:nowrap;flex:0 0 auto;margin-right:8px}
@@ -61,16 +63,35 @@ body.scribe-fs .upd-banner{display:none !important}
 .fs-brand{display:none;align-items:center;gap:7px;text-decoration:none;color:var(--ink);font-weight:600;font-size:14.5px;flex:0 0 auto;margin-right:4px;white-space:nowrap}
 .fs-brand img{width:22px;height:22px;border-radius:50%;display:block}
 .fs-brand .rel-pill{margin-right:0;font-size:11px;padding:1px 8px}
-.nav{display:flex;align-items:center;flex:0 0 auto;white-space:nowrap}
-.nav a{display:inline-block;padding:13px 10px 12px;font-size:14px;text-decoration:none;color:var(--ink);border-bottom:2px solid transparent;white-space:nowrap}
-.nav a[aria-current=page]{border-bottom-color:var(--ink);font-weight:600}
-header .spacer{flex:1;min-width:8px}
+.nav{display:flex;align-items:center;flex:0 0 auto;min-width:0;white-space:nowrap}
+.menu-btn{anchor-name:--station-menu-btn;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;font-size:13px;flex:0 0 auto}
+.nav-menu{display:none;flex-direction:column;gap:2px;padding:8px;margin:0;border:1px solid var(--line2);border-radius:10px;background:#fff;box-shadow:0 14px 36px rgba(0,0,0,.16)}
+.nav-menu[popover]{position:fixed;inset:auto;inset-block-start:54px;inset-block-start:anchor(--station-menu-btn bottom);inset-inline-start:10px;inset-inline-end:auto;
+  inline-size:min(86dvw,22rem);max-inline-size:calc(100dvw - 20px);block-size:fit-content;max-block-size:calc(100dvh - 70px);margin-block-start:6px;overflow:auto;z-index:70}
+.nav-menu:is(:popover-open,.\:popover-open,.is-fallback-open){display:flex}
+@supports not selector(:popover-open){.nav-menu[popover]:not(.\:popover-open):not(.is-fallback-open){display:none}}
+.nav-menu a{display:flex;align-items:center;width:100%;padding:8px 10px;font-size:14px;text-decoration:none;color:var(--ink);border-radius:6px;border-inline-start:3px solid transparent;white-space:nowrap}
+.nav-menu a:hover{background:var(--soft)}
+.nav-menu a[aria-current=page]{background:var(--mark);border-inline-start-color:var(--ink);font-weight:600}
+.nav-extra{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px;font-size:13px}
+.nav-extra:empty{display:none}
+header.bar.is-wide .menu-btn{display:none}
+header.bar.is-wide .nav-extra{display:none}
+header.bar.is-wide .nav-menu{position:static;inset:auto;display:flex;flex-direction:row;align-items:center;gap:0;inline-size:auto;max-inline-size:none;block-size:auto;max-block-size:none;overflow:visible;margin:0;padding:0;border:0;background:transparent;box-shadow:none}
+header.bar.is-wide .nav-menu::backdrop{display:none}
+header.bar.is-wide .nav-menu a{display:inline-block;width:auto;padding:13px 10px 12px;font-size:14px;border-inline-start:0;border-bottom:2px solid transparent;border-radius:0}
+header.bar.is-wide .nav-menu a:hover{background:var(--soft)}
+header.bar.is-wide .nav-menu a[aria-current=page]{background:transparent;border-bottom-color:var(--ink);font-weight:600}
+header .spacer{flex:1;min-width:6px}
 .cams{display:flex;align-items:center;gap:12px;font-size:13px;text-decoration:none;color:var(--text);white-space:nowrap;flex:0 0 auto}
 .cam{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:0 0 auto}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:0 0 auto}
 .dot.ok{background:var(--ok)}
 .dot.sim{background:#94a3b8}
-main{padding:20px 24px;max-width:1500px;margin:0 auto}
+main{padding:20px 24px;max-width:1500px;width:100%;min-width:0;margin:0 auto}
+main > *{min-width:0;max-width:100%}
+pre,code{max-width:100%;overflow-wrap:anywhere}
+.table-scroll{display:block;width:100%;max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 footer.site{max-width:1500px;margin:36px auto 28px;padding:0 24px;font-size:13px}
 /* controls */
 button{background:#fff;border:1px solid var(--line);padding:8px 14px;border-radius:8px;cursor:pointer;color:var(--ink);white-space:nowrap}
@@ -122,7 +143,7 @@ label.check span small{display:block;color:var(--text);font-size:12.5px}
 .books-head select{max-width:190px}
 .books-tbl th.sort-col{cursor:pointer;user-select:none}
 .books-tbl th.sort-col:hover{color:var(--ink)}
-.books-scroll{overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+.books-scroll{max-width:100%;overflow:auto;overscroll-behavior-x:contain;border:1px solid var(--line);border-radius:8px;background:#fff}
 table.books-tbl th{position:sticky;top:0;z-index:1;background:#fff}
 table.list tr.row[aria-selected=true]{background:rgba(255,241,168,.55);box-shadow:inset 3px 0 0 var(--ink)}
 .modal-back{position:fixed;inset:0;z-index:60;background:rgba(23,23,23,.5);display:grid;place-items:center;padding:20px}
@@ -169,11 +190,12 @@ details.more[open] summary{margin-bottom:10px}
 .fs-stage-pill{display:none;align-items:center;gap:4px;font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line2);background:var(--soft);color:var(--ink);white-space:nowrap;flex:0 0 auto}
 body.scribe-fs .fs-stage-pill{display:inline-flex}
 .fs-stage-pill b{font-weight:600}
-.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line2);margin:10px 0}
-.tabs a{padding:7px 13px;margin-bottom:-1px;border-bottom:2px solid transparent;text-decoration:none;color:var(--ink);font-size:14px}
+.tabs{display:flex;flex-wrap:nowrap;gap:2px;border-bottom:1px solid var(--line2);margin:10px 0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;scroll-snap-type:inline proximity}
+.tabs::-webkit-scrollbar{display:none}
+.tabs a{flex:0 0 auto;white-space:nowrap;scroll-snap-align:start;padding:7px 13px;margin-bottom:-1px;border-bottom:2px solid transparent;text-decoration:none;color:var(--ink);font-size:14px}
 .tabs a[aria-selected=true]{border-bottom-color:var(--ink);font-weight:600}
 .tools{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
-.seg{display:inline-flex}
+.seg{display:inline-flex;flex-wrap:wrap;max-width:100%}
 .seg button{padding:4px 12px;border-radius:0;font-size:13px}
 .seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -290,7 +312,7 @@ figcaption .cap-r{display:inline-flex;align-items:center;gap:6px}
 .pin-loupe-dot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1.5px var(--ink),0 0 5px rgba(0,0,0,.45);background:rgba(255,241,168,.35);pointer-events:none;z-index:3}
 .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 4px}
 .controls .gap{flex:1}
-.strip{display:flex;gap:4px;overflow-x:auto;padding:5px 110px 5px 8px;background:var(--soft);border-radius:8px;scroll-behavior:auto}
+.strip{display:flex;gap:4px;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;padding:5px 8px;background:var(--soft);border-radius:8px;scroll-behavior:auto}
 .tile{flex:0 0 auto;width:42px;height:48px;border:2px solid transparent;border-radius:6px;padding:0;display:grid;grid-template-rows:1fr auto;text-align:center;background:none;cursor:pointer}
 .tile:hover:not(:disabled){background:#e9e9e9}
 .tile.showing{border-color:rgba(23,23,23,.38);background:var(--mark)}
@@ -303,7 +325,7 @@ figcaption .cap-r{display:inline-flex;align-items:center;gap:6px}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;margin:2px 0 0;align-items:center}
 .legend span{display:inline-flex;align-items:center;gap:5px}
 .sw{width:10px;height:10px;border-radius:2px;background:var(--c);display:inline-block;flex:0 0 auto}
-.inspector{border-left:3px solid var(--ink);background:var(--soft);border-radius:0 8px 8px 0;padding:4px 10px;display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.inspector{border-left:3px solid var(--ink);background:var(--soft);border-radius:0 8px 8px 0;padding:4px 10px;display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:100%}
 .inspector select{padding:4px 8px;font-size:12.5px}
 .camcfg{background:var(--soft);border-radius:8px;padding:10px;display:grid;gap:8px;font-size:12.5px}
 .camcfg .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -425,8 +447,9 @@ body.scan-minimal figcaption{padding:2px 4px;font-size:11px;line-height:1.2}
 body.scan-minimal .controls{margin:0;padding:2px 0;gap:5px;flex:0 0 auto}
 body.scan-minimal .inspector{padding:2px 7px;gap:5px}
 .details{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
+.details > *,.output-wrap > *,.pages-wrap > *,.station > *,.panel,.book-shell,.cap-wrap{min-width:0;max-width:100%}
 .output-wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:stretch}
-.out-code{margin:0;padding:12px;background:#1b1d21;color:#edf0f5;border-radius:8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;flex:1;min-height:220px;white-space:pre}
+.out-code{margin:0;padding:12px;background:#1b1d21;color:#edf0f5;border-radius:8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;flex:1;min-height:220px;max-width:100%;white-space:pre-wrap;word-break:break-word}
 .out-viewer{border:1px solid var(--line);border-radius:8px;padding:14px;background:#fff;display:flex;flex-direction:column;gap:10px;min-height:0}
 .qtag{padding:2px 7px !important;font-size:11px !important;border-radius:99px !important;line-height:1.35}
 .qtag[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -467,7 +490,8 @@ ol.hist{margin:8px 0 0;padding-left:22px;font-size:13px;max-height:360px;overflo
 .camcard img{width:100%;border-radius:6px;background:var(--soft);display:block}
 .found{margin-top:12px;font-size:14px}
 .found li{margin:4px 0}
-.savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line2);padding:12px 0;display:flex;gap:14px;align-items:center;margin-top:-10px}
+.savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line2);padding:12px 0;display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;max-width:100%;margin-top:-10px}
+.savebar .small{max-width:100%;overflow-wrap:anywhere}
 /* first run and portal */
 .choices{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:860px;margin:0 auto}
 .choices form{display:grid;gap:12px;align-content:start}
@@ -488,7 +512,7 @@ fieldset.locked{border:0;padding:0;margin:0}
   header.bar{gap:4px;padding:0 12px}
   .brand{font-size:15px;margin-right:2px;gap:6px}
   .rel-pill{margin-right:2px;padding:2px 7px;font-size:11px}
-  .nav a{padding:13px 7px 12px;font-size:13px}
+  header.bar.is-wide .nav-menu a{padding:13px 7px 12px;font-size:13px}
   .cams{gap:6px;font-size:12px}
   .calib-pill{padding:2px 7px;font-size:11.5px}
   .portal-ind,.agent,#rigCalibBtn,#pkgJobsBtn,#installAppBtn,#helpBtn{margin-left:3px !important}
@@ -500,7 +524,36 @@ fieldset.locked{border:0;padding:0;margin:0}
 }
 table.agents td{padding:8px 10px}
 tr.inactive td{color:#9a9a98}
-@media (max-width:980px){.books,.pages-wrap,.details,.station{grid-template-columns:1fr}.viewers{grid-template-columns:1fr}.station nav{position:static;display:flex;flex-wrap:wrap;gap:4px}.steps{flex-wrap:wrap}}
+@media (max-width:980px){
+  header.bar{padding:0 12px}
+  main{padding:14px 12px}
+  .books,.pages-wrap,.details,.station,.output-wrap,.viewers{grid-template-columns:minmax(0,1fr)}
+  .station nav{position:static;display:flex;flex-wrap:wrap;gap:4px}
+  body:not(.scribe-fs) .book-head{flex-wrap:wrap;overflow-x:visible;gap:6px}
+  body:not(.scribe-fs) .book-top{flex:1 1 100%;max-width:100%}
+  .steps{flex-wrap:wrap}
+  .step{flex:1 1 140px;min-width:0}
+  .pv{position:static}
+}
+@media (max-width:680px){
+  header.bar{padding:0 8px;gap:4px}
+  header .spacer{min-width:2px}
+  .brand{font-size:13.5px;margin-right:0;gap:5px}
+  .menu-btn{padding:4px 8px;font-size:12px;gap:4px}
+  .rel-pill,#reconnectUsbBtn,#rigCalibBtn,#pkgJobsBtn,#portalind,#installAppBtn,#helpBtn,#agent,.cam-tag{display:none !important}
+  .cams{gap:5px;font-size:11px;min-width:0}
+  .dot{width:7px;height:7px}
+  .seg button{flex:1 1 auto;border-radius:6px;white-space:normal}
+  .books-head input,.books-head input[type="date"],.books-head select{width:100% !important;max-width:100% !important;flex:1 1 140px}
+  form.grid .two,.rights-grid,.camcfg .grid,.meta-direct-grid{grid-template-columns:minmax(0,1fr) !important}
+  .fields,.camcards,.guide-grid{grid-template-columns:minmax(0,1fr)}
+  .del-cards{flex-direction:column}
+  .tech-review{flex-wrap:wrap}
+  dl.facts{grid-template-columns:minmax(0,1fr);gap:2px 0}
+  dl.facts dt{font-size:12px;margin-top:6px}
+  .modal-back{padding:10px}
+  .modal{padding:14px}
+}
 /* floating edge notices & startup calibration */
 .edge-stack{position:fixed;right:16px;bottom:16px;z-index:48;width:min(380px,calc(100vw - 32px));display:grid;gap:8px;justify-items:end;pointer-events:none}
 .edge-stack:empty{display:none}
@@ -560,14 +613,21 @@ tr.inactive td{color:#9a9a98}
 </style>
 </head>
 <body>
-<header class="bar">
+<header class="bar is-wide" id="stationHeader">
   <a class="brand" href="#/"><img src="/assets/sok-logo.png" alt="">SOK OpenScribe</a>
   <a class="rel-pill" id="releasePill" href="#/guide" hidden title="OpenScribe release"></a>
   <nav class="nav" aria-label="Main" id="mainnav" hidden>
-    <a href="#/" id="nav-books">Books</a>
-    <a href="#/guide" id="nav-guide">Scribe Guide</a>
-    <a href="#/station" id="nav-station">Station</a>
-    <a href="#/station/settings" id="nav-settings">Settings</a>
+    <div class="nav-menu" id="stationNavMenu">
+      <a href="#/" id="nav-books">Books</a>
+      <a href="#/guide" id="nav-guide">Scribe Guide</a>
+      <a href="#/station" id="nav-station">Station</a>
+      <a href="#/station/settings" id="nav-settings">Settings</a>
+      <div class="nav-extra" id="stationNavExtra"></div>
+    </div>
+    <button type="button" class="sm menu-btn" id="stationMenuBtn" popovertarget="stationNavMenu" popovertargetaction="toggle" aria-controls="stationNavMenu" aria-expanded="false" aria-label="Toggle navigation menu">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      <span>Menu</span>
+    </button>
   </nav>
   <span class="spacer"></span>
   <a class="cams" id="cams" href="#/station/cameras" title="Camera status" aria-live="polite"></a>
@@ -955,7 +1015,7 @@ function renderCams(status) {
     const title = isCamSim(c)
       ? `${label}: Simulated camera — no physical camera connected`
       : `${c.model || label} ${c.port || ''}${c.serial ? ` (SN ${c.serial})` : ''} — ${c.detail || (isCamConnected(c) ? 'Connected' : 'Not connected')}`.trim();
-    return `<span class="cam" title="${esc(title)}"><i class="dot ${camDotClass(c)}"></i>${esc(label)}${simTag}</span>`;
+    return `<span class="cam" title="${esc(title)}"><i class="dot ${camDotClass(c)}"></i>${esc(label)}${simTag ? `<span class="cam-tag">${simTag}</span>` : ''}</span>`;
   }).join('');
   const rbtn = $('#reconnectUsbBtn');
   if (rbtn) {
@@ -2984,7 +3044,7 @@ function outputTab() {
 
       <div class="panel">
         <h3 style="margin-bottom:8px">Deliverable Files</h3>
-        <table class="list">
+        <div class="table-scroll"><table class="list">
           <thead><tr><th>File</th><th>Contents</th><th>Size</th><th>Actions</th></tr></thead>
           <tbody>
             <tr>
@@ -3048,7 +3108,7 @@ function outputTab() {
               <td style="display:flex;gap:6px">${txtFile ? `<button type="button" class="sm" data-outdoc="djvu_txt">View</button><a class="sm" href="${dl('txt')}" download style="padding:4px 8px;border:1px solid var(--line2);border-radius:6px;text-decoration:none;color:var(--ink);font-size:12px">Download</a>` : '<span class="small muted">Not generated</span>'}</td>
             </tr>
           </tbody>
-        </table>
+        </table></div>
         <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <label class="f" style="width:120px">OCR lang<input id="ocrLangInput" value="${esc(ocrLang)}" placeholder="eng"></label>
           <button type="button" class="primary sm ico" id="genOcrPdfBtn" ${!ocrReady || !item.leaves.length || busy ? 'disabled' : ''}>${ico('pkg')}<span>${pdfFile ? 'Regenerate PDF & OCR' : 'Generate PDF & OCR'}</span></button>
@@ -3081,7 +3141,7 @@ function outputTab() {
 
       <div class="panel">
         <h3 style="margin-bottom:8px">Final Archival Page Sequence (${bookPageCount()} pages · ${item.leaves.length} JP2s)</h3>
-        ${item.leaves.length ? `<table class="list">
+        ${item.leaves.length ? `<div class="table-scroll"><table class="list">
           <thead><tr><th>Leaf</th><th>JP2 in ZIP</th><th>Type &amp; Side</th><th>Size / Cropped</th><th>Digest</th></tr></thead>
           <tbody>${item.leaves.map(l => {
             const jp2Name = String(l.leaf_number).padStart(4, '0') + '.jp2';
@@ -3097,7 +3157,7 @@ function outputTab() {
               <td class="num small muted">${cd && cd.sha256 ? esc(cd.sha256.slice(0, 12)) + '…' : 'on package'}</td>
             </tr>`;
           }).join('')}</tbody>
-        </table>` : '<p class="small">No leaves captured yet.</p>'}
+        </table></div>` : '<p class="small">No leaves captured yet.</p>'}
       </div>
     </div>
 
@@ -4358,7 +4418,7 @@ function openMetadataConfirmModal({beforePackage = false, onAfterConfirm = null,
         ['language', 'Language'], ['isbn', 'ISBN / ISSN'], ['volume', 'Volume'], ['notes', 'Notes'],
       ].filter(([f]) => !propSet.has(f));
       const identField = `<label class="f" style="margin:6px 0">Identifier<div style="display:flex;gap:6px"><input type="text" data-mdirect="identifier" data-orig="${esc(item.identifier || '')}" value="${esc(item.identifier || '')}" minlength="5" maxlength="80" pattern="${IDENT_PATTERN_ATTR}" autocomplete="off" style="flex:1"><button type="button" class="sm ico" id="metaCopyIdentBtn" title="Copy book identifier">${ico('copy')}<span>Copy</span></button><button type="button" class="sm" id="metaEditIdentBtn" title="Focus &amp; edit book identifier">Edit</button><button type="button" class="sm ico" id="metaGenIdentBtn" title="Generate unique transliterated identifier from Title">${ico('refresh')}<span>From title</span></button></div><span class="hint"><span id="metaIdentLen">${(item.identifier || '').length}</span> / 80 chars · Saved on Confirm and synced across Book, Details &amp; Portal.</span></label>`;
-      const gridHtml = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+      const gridHtml = `<div class="meta-direct-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
         ${directSpecs.map(([f, lbl]) => `<label class="f">${esc(lbl)}<input type="text" data-mdirect="${f}" data-orig="${esc(item[f] || '')}" value="${esc(item[f] || '')}"></label>`).join('')}
         <label class="f">Page progression<select data-mdirect="page_progression" data-orig="${esc(item.page_progression || 'lr')}">${options(cfg.page_progressions, item.page_progression, v => v === 'lr' ? 'Left to right' : 'Right to left')}</select></label>
       </div>`;
@@ -5891,14 +5951,14 @@ async function openScaleCalib(leafNum, opts = {}) {
         box.innerHTML = plans.map(p => {
           const tel = p.telemetry ? `<span class="num muted">Leaf ${p.telemetry.leaf_number}: ${p.telemetry.width}×${p.telemetry.height} px${p.telemetry.blur_score >= 0 ? ` · sharp ${p.telemetry.blur_score}` : ''}${p.telemetry.mean_luma >= 0 ? ` · luma ${Math.round(p.telemetry.mean_luma)}` : ''}</span>` : '';
           const hints = (p.hints || []).map(h => `<div class="small" style="color:#5c4a00">• ${esc(h)}</div>`).join('');
-          const recs = (p.recommendations || []).length ? `<table class="list" style="margin-top:4px;font-size:12px"><thead><tr><th>Setting</th><th>Current</th><th>Target</th><th>Reason</th></tr></thead><tbody>${p.recommendations.map(r => `<tr>
+          const recs = (p.recommendations || []).length ? `<div class="table-scroll"><table class="list" style="margin-top:4px;font-size:12px"><thead><tr><th>Setting</th><th>Current</th><th>Target</th><th>Reason</th></tr></thead><tbody>${p.recommendations.map(r => `<tr>
             <td><b>${esc(r.label)}</b></td>
             <td class="num muted">${esc(r.current || '—')}</td>
             <td>${!r.readonly && (r.choices || []).length
               ? `<select data-optrole="${esc(p.role)}" data-optkey="${esc(r.key)}" style="padding:2px 6px;font-size:12px">${r.choices.map(c => `<option value="${esc(c)}" ${c === r.recommended ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`
               : `<span class="num">${esc(r.recommended || '—')}</span>${r.readonly ? ' <span class="muted">(dial locked)</span>' : ''}`}</td>
             <td class="small muted">${esc(r.reason)}</td>
-          </tr>`).join('')}</tbody></table>` : '';
+          </tr>`).join('')}</tbody></table></div>` : '';
           const err = p.error ? `<div class="small" style="color:var(--bad)">${esc(p.error)}</div>` : '';
           return `<div style="border-top:1px solid var(--line);padding-top:6px;margin-top:6px">
             <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>${esc(SIDE[p.role] || p.role)} (${esc(p.backend)})</strong>${tel}</div>
@@ -6848,13 +6908,13 @@ function renderStation(res) {
             <span class="small" id="csRulesMsg"></span>
           </div>`}
         </div>
-        <table class="list"><thead><tr><th>Name</th><th>Collections</th><th>Contributor</th><th>Sponsor</th><th>Status</th></tr></thead><tbody>
+        <div class="table-scroll"><table class="list"><thead><tr><th>Name</th><th>Collections</th><th>Contributor</th><th>Sponsor</th><th>Status</th></tr></thead><tbody>
         ${allSets.map(c => {
           const isAllowed = !allowedList.length || allowedList.includes(c.name);
           const isDef = d.collection_set === c.name;
           return `<tr class="${isAllowed ? '' : 'inactive'}"><td class="ident">${esc(c.name)}</td><td class="small">${esc(c.collections.join(', '))}</td><td class="small">${esc(c.contributor)}</td><td class="small">${esc(c.sponsor)}</td><td class="small">${isDef ? '<span class="qa-pill ok">Default</span> ' : ''}${isAllowed ? (c.never_index ? 'Allowed · Never index' : 'Allowed') : '<span class="muted">Hidden here</span>'}</td></tr>`;
         }).join('')}
-        </tbody></table>
+        </tbody></table></div>
         ${stManaged ? '' : `<details class="more" style="margin-top:12px"><summary>Add collection set</summary><div class="fields" style="margin-top:8px">
           <label class="f">Name<input id="cs-name" placeholder="vijaya-evening-college"></label>
           <label class="f">Collections<input id="cs-cols" placeholder="vijaya-evening-college; JaiGyan"><span class="hint">Semicolon-separated</span></label>
@@ -6939,7 +6999,7 @@ async function loadSystemInfo() {
           <span>Books with ≥2× retakes: <b>${red.books_with_high_retakes}</b></span>
         </div>
         <div id="stCleanMsg" class="small" style="margin-bottom:${(red.books || []).length ? '8px' : '0'}"></div>
-        ${(red.books || []).length ? `<table class="list" style="margin:0"><thead><tr><th>Book</th><th>State</th><th>Repeated retakes (≥2×)</th><th>Redundant files</th><th>Reclaimable</th></tr></thead><tbody>
+        ${(red.books || []).length ? `<div class="table-scroll"><table class="list" style="margin:0"><thead><tr><th>Book</th><th>State</th><th>Repeated retakes (≥2×)</th><th>Redundant files</th><th>Reclaimable</th></tr></thead><tbody>
           ${red.books.slice(0, 20).map(b => `<tr>
             <td><a href="#/book/${encodeURIComponent(b.identifier)}/pages" style="font-weight:600">${esc(b.identifier)}</a></td>
             <td class="small">${esc(b.state)}</td>
@@ -6947,16 +7007,16 @@ async function loadSystemInfo() {
             <td class="small num">${b.retake_files} retake · ${b.undo_files} undo · ${b.upright_files} cache</td>
             <td class="small num"><b>${esc(fmtBytes(b.reclaimable_bytes))}</b></td>
           </tr>`).join('')}
-        </tbody></table>` : ''}
+        </tbody></table></div>` : ''}
       </div>` : ''}
       <h3>Underlying Tools &amp; Libraries</h3>
-      <table class="list" style="margin:6px 0 16px"><thead><tr><th>Tool / Library</th><th>Category</th><th>Status</th><th>Version</th><th>Details</th></tr></thead><tbody>
+      <div class="table-scroll"><table class="list" style="margin:6px 0 16px"><thead><tr><th>Tool / Library</th><th>Category</th><th>Status</th><th>Version</th><th>Details</th></tr></thead><tbody>
         ${(s.tools || []).map(t => `<tr><td><b>${esc(t.name)}</b></td><td class="small">${esc(t.category)}</td><td>${pill(t.status)}</td><td class="small num">${esc(t.version)}</td><td class="small">${esc(t.detail)}${t.path ? ` <code class="muted">${esc(t.path)}</code>` : ''}</td></tr>`).join('')}
-      </tbody></table>
+      </tbody></table></div>
       <h3>Station Services &amp; Subsystems</h3>
-      <table class="list" style="margin:6px 0 0"><thead><tr><th>Service</th><th>Status</th><th>Details</th></tr></thead><tbody>
+      <div class="table-scroll"><table class="list" style="margin:6px 0 0"><thead><tr><th>Service</th><th>Status</th><th>Details</th></tr></thead><tbody>
         ${(s.services || []).map(sv => `<tr><td><b>${esc(sv.name)}</b></td><td>${pill(sv.status)}</td><td class="small">${esc(sv.detail)}</td></tr>`).join('')}
-      </tbody></table>`;
+      </tbody></table></div>`;
   } catch (err) { box.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
   if ($('#sysRefreshBtn')) $('#sysRefreshBtn').onclick = loadSystemInfo;
   if ($('#stCleanRedundantBtn')) $('#stCleanRedundantBtn').onclick = async () => {
@@ -7486,16 +7546,16 @@ async function loadAgents() {
   const when = ts => ts ? new Date(ts * 1000).toLocaleString() : 'never';
   if (stManaged || (stPortal && stPortal.enrolled)) {
     box.innerHTML = `<p class="managed-note">Agents come from the central portal (${esc(stPortal.url)}). Add people, reset passwords and deactivate accounts there; the station picks up changes on the next sync.</p>
-      <table class="list agents"><thead><tr><th>Name</th><th>Username</th><th>Role here</th><th>Last sign-in here</th></tr></thead><tbody>
-      ${list.map(a => `<tr class="${a.active ? '' : 'inactive'}"><td class="ident">${esc(a.name)}${a.id === me.id ? ' <span class="muted small">(you)</span>' : ''}</td><td class="small">${esc(a.username)}</td><td class="small">${a.role === 'admin' ? 'Station admin' : 'Agent'}</td><td class="small num">${a.active ? when(a.last_login) : 'Deactivated'}</td></tr>`).join('')}</tbody></table>`;
+      <div class="table-scroll"><table class="list agents"><thead><tr><th>Name</th><th>Username</th><th>Role here</th><th>Last sign-in here</th></tr></thead><tbody>
+      ${list.map(a => `<tr class="${a.active ? '' : 'inactive'}"><td class="ident">${esc(a.name)}${a.id === me.id ? ' <span class="muted small">(you)</span>' : ''}</td><td class="small">${esc(a.username)}</td><td class="small">${a.role === 'admin' ? 'Station admin' : 'Agent'}</td><td class="small num">${a.active ? when(a.last_login) : 'Deactivated'}</td></tr>`).join('')}</tbody></table></div>`;
     return;
   }
-  box.innerHTML = `<table class="list agents"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+  box.innerHTML = `<div class="table-scroll"><table class="list agents"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
     ${list.map(a => `<tr class="${a.active ? '' : 'inactive'}" data-agent="${a.id}"><td class="ident">${esc(a.name)}${a.id === me.id ? ' <span class="muted small">(you)</span>' : ''}</td><td class="small">${esc(a.username)}</td>
       <td><select data-agentrole="${a.id}" aria-label="Role for ${esc(a.name)}">${options(['agent', 'admin'], a.role)}</select></td>
       <td class="small num">${a.active ? when(a.last_login) : 'Deactivated'}</td>
       <td style="white-space:nowrap"><button type="button" data-reset="${a.id}">Reset password</button> <button type="button" data-active="${a.id}" data-to="${a.active ? 0 : 1}" ${a.id === me.id ? 'disabled' : ''}>${a.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}
-    </tbody></table>
+    </tbody></table></div>
     <form id="newagent" class="panel" style="margin-top:14px;display:grid;gap:12px;max-width:900px"><h3>Add an agent</h3>
       <div class="fields"><label class="f">Name<input name="name" required></label><label class="f">Username<input name="username" required placeholder="name or email" autocomplete="off"></label>
         <label class="f">Role<select name="role"><option value="agent">Agent: scans books</option><option value="admin">Admin: also manages the station</option></select></label>
@@ -7634,7 +7694,7 @@ async function showGuide(section) {
 
       <section id="g-alerts" ${showSec('alerts')}>
         <h2>QA Alerts &amp; Error Diagnosis Playbook</h2>
-        <div class="panel" style="padding:0;overflow:hidden">
+        <div class="panel table-scroll" style="padding:0">
           <table class="guide-tbl" id="guideQaTable">
             <thead><tr><th>Alert / Error</th><th>Area</th><th>What Happened</th><th>What To Do</th></tr></thead>
             <tbody>
@@ -7675,7 +7735,7 @@ async function showGuide(section) {
 
       <section id="g-shortcuts" ${showSec('shortcuts')}>
         <h2>Operator Keyboard Shortcuts</h2>
-        <div class="panel">
+        <div class="panel table-scroll">
           <table class="guide-tbl">
             <thead><tr><th>Shortcut</th><th>Where</th><th>Action</th></tr></thead>
             <tbody>
@@ -7695,7 +7755,7 @@ async function showGuide(section) {
 
       <section id="g-index" ${showSec('index')}>
         <h2>A–Z Guide Index</h2>
-        <div class="panel">
+        <div class="panel table-scroll">
           <table class="guide-tbl">
             <thead><tr><th>Topic</th><th>Open Section</th><th>What It Covers</th></tr></thead>
             <tbody>
@@ -7792,6 +7852,99 @@ async function showGuide(section) {
   await loadLiveDiag();
 }
 
+/* ---------- responsive station nav ---------- */
+const supportsNativePopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+function closeStationMenu() {
+  const menu = $('#stationNavMenu'), btn = $('#stationMenuBtn');
+  if (!menu) return;
+  if (supportsNativePopover) {
+    try { if (menu.matches(':popover-open')) menu.hidePopover(); } catch (_) {}
+  } else {
+    menu.classList.remove('is-fallback-open');
+  }
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+function renderStationNavExtra() {
+  const box = $('#stationNavExtra');
+  if (!box) return;
+  if (!me) { box.innerHTML = ''; return; }
+  const relText = ($('#releasePill') && !$('#releasePill').hidden) ? $('#releasePill').textContent : '';
+  const rigBtn = $('#rigCalibBtn'), usbBtn = $('#reconnectUsbBtn'), pInd = $('#portalind'), instBtn = $('#installAppBtn');
+  const mBadge = me.source === 'sok_mantapa' ? '<span class="qa-pill ok">Mantapa</span>' : '';
+  box.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span><a href="#/account" style="display:inline;padding:0;border:0;background:transparent"><b>${esc(me.name)}</b></a> ${mBadge} <span class="role">${esc(me.role)}</span></span>
+      <button type="button" class="sm" id="stNavSwitchBtn">Switch agent</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      ${rigBtn && !rigBtn.hidden ? `<button type="button" class="sm" id="stNavCalibBtn">${esc(rigBtn.textContent || 'Calibrate rig')}</button>` : ''}
+      ${usbBtn && !usbBtn.hidden ? '<button type="button" class="sm" id="stNavUsbBtn">Reconnect USB</button>' : ''}
+      ${pInd && !pInd.hidden ? `<a href="#/station/portal" style="display:inline-flex;padding:4px 8px;border:1px solid var(--line);border-radius:6px;width:auto;font-size:12px">${esc(pInd.textContent || 'Portal')}</a>` : ''}
+      <button type="button" class="sm" id="stNavHelpBtn">Shortcuts (?)</button>
+      ${instBtn && !instBtn.hidden ? '<button type="button" class="sm" id="stNavInstBtn">Install app</button>' : ''}
+    </div>
+    ${relText ? `<div class="small muted">${esc(relText)}</div>` : ''}`;
+  if ($('#stNavSwitchBtn', box)) $('#stNavSwitchBtn', box).onclick = () => { closeStationMenu(); $('#switch')?.click(); };
+  if ($('#stNavCalibBtn', box)) $('#stNavCalibBtn', box).onclick = () => { closeStationMenu(); $('#rigCalibBtn')?.click(); };
+  if ($('#stNavUsbBtn', box)) $('#stNavUsbBtn', box).onclick = () => { closeStationMenu(); $('#reconnectUsbBtn')?.click(); };
+  if ($('#stNavHelpBtn', box)) $('#stNavHelpBtn', box).onclick = () => { closeStationMenu(); $('#helpBtn')?.click(); };
+  if ($('#stNavInstBtn', box)) $('#stNavInstBtn', box).onclick = () => { closeStationMenu(); $('#installAppBtn')?.click(); };
+  $$('a', box).forEach(a => a.onclick = () => closeStationMenu());
+}
+let stHeaderRaf = 0, stLastWidth = 0;
+function syncStationHeaderLayout(force = false) {
+  const hdr = $('#stationHeader'), nav = $('#mainnav'), menu = $('#stationNavMenu'), btn = $('#stationMenuBtn');
+  if (!hdr || !nav || !menu) return;
+  if (!me || nav.hidden) { hdr.classList.add('is-wide'); menu.removeAttribute('popover'); return; }
+  const w = hdr.clientWidth;
+  if (!force && !hdr.classList.contains('is-wide') && w <= stLastWidth && w > 0) return;
+  stLastWidth = w;
+  const wasOpen = supportsNativePopover ? (() => { try { return menu.matches(':popover-open'); } catch (_) { return false; } })() : menu.classList.contains('is-fallback-open');
+  hdr.classList.add('is-measuring', 'is-wide');
+  menu.removeAttribute('popover');
+  menu.classList.remove('is-fallback-open');
+  const fits = hdr.scrollWidth <= hdr.clientWidth + 1;
+  hdr.classList.toggle('is-wide', fits);
+  if (!fits) {
+    menu.setAttribute('popover', 'auto');
+    if (wasOpen) {
+      if (supportsNativePopover) { try { menu.showPopover(); } catch (_) {} }
+      else menu.classList.add('is-fallback-open');
+    }
+    if (btn) btn.setAttribute('aria-expanded', wasOpen ? 'true' : 'false');
+  } else {
+    menu.removeAttribute('popover');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+  cancelAnimationFrame(stHeaderRaf);
+  stHeaderRaf = requestAnimationFrame(() => hdr.classList.remove('is-measuring'));
+}
+(() => {
+  const hdr = $('#stationHeader'), menu = $('#stationNavMenu'), btn = $('#stationMenuBtn');
+  if (!hdr || !menu) return;
+  if (!supportsNativePopover && btn) {
+    btn.addEventListener('click', () => {
+      const open = menu.classList.toggle('is-fallback-open');
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    document.addEventListener('click', e => {
+      if (menu.classList.contains('is-fallback-open') && !menu.contains(e.target) && !btn.contains(e.target)) closeStationMenu();
+    });
+  } else if (menu && btn) {
+    menu.addEventListener('toggle', e => {
+      btn.setAttribute('aria-expanded', e.newState === 'open' ? 'true' : 'false');
+    });
+  }
+  $$('#stationNavMenu > a').forEach(a => a.addEventListener('click', () => closeStationMenu()));
+  window.addEventListener('hashchange', () => closeStationMenu());
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => syncStationHeaderLayout(true));
+    ro.observe(hdr);
+    ro.observe(menu);
+  } else {
+    window.addEventListener('resize', () => syncStationHeaderLayout(true));
+  }
+})();
+
 /* ---------- sign-in ---------- */
 function signedIn(agent) {
   me = agent;
@@ -7812,6 +7965,8 @@ function signedIn(agent) {
     history.replaceState(null, '', '#/');  // the next agent starts at Books, not inside someone else's book
     showSignIn('Signed out. The next agent can sign in.', false, null, sokCfg);
   };
+  renderStationNavExtra();
+  syncStationHeaderLayout(true);
 }
 function showFirstRun(station, opts = {}) {
   me = null; item = null; clearInterval(pkgJobTimer); pkgJobTimer = null; message = {text:'', err:false}; edgeToastAction = null;
@@ -7821,6 +7976,7 @@ function showFirstRun(station, opts = {}) {
   if ($('#pkgJobsBtn')) $('#pkgJobsBtn').hidden = true;
   if ($('#rigCalibBtn')) $('#rigCalibBtn').hidden = true;
   if ($('#helpBtn')) $('#helpBtn').hidden = true;
+  closeStationMenu(); renderStationNavExtra(); syncStationHeaderLayout(true);
   renderEdgeNotices();
   $('#view').innerHTML = `<div class="signin" style="max-width:${approvedOnly ? '460px' : '860px'}"><div class="hero"><img src="/assets/sok-logo.png" alt="Servants of Knowledge"><div><h1>Set up this station</h1><p>${esc(station ? station.scanner : '')}</p></div></div></div>
     <div class="choices" ${approvedOnly ? 'style="grid-template-columns:1fr;max-width:460px"' : ''}>
@@ -7857,6 +8013,7 @@ function showSignIn(note = '', setup = false, station = null, sokPortal = null, 
   if ($('#pkgJobsBtn')) $('#pkgJobsBtn').hidden = true;
   if ($('#rigCalibBtn')) $('#rigCalibBtn').hidden = true;
   if ($('#helpBtn')) $('#helpBtn').hidden = true;
+  closeStationMenu(); renderStationNavExtra(); syncStationHeaderLayout(true);
   renderEdgeNotices();
   const name = station ? station.scanner : (cfg && cfg.station.scanner) || '';
   const sokCfg = sokPortal || (cfg && cfg.sok_portal) || {};
@@ -7894,6 +8051,7 @@ function showSignIn(note = '', setup = false, station = null, sokPortal = null, 
 async function enter(agent) {
   signedIn(agent);
   cfg = await api('GET', '/api/config'); renderCams(); renderReleasePill(); renderMaintBanner(cfg && cfg.portal ? cfg.portal.maintenance : null); renderDiskBanner(cfg && cfg.disk);
+  renderStationNavExtra(); syncStationHeaderLayout(true);
   if (cfg && cfg.sok_portal && cfg.sok_portal.enabled && me && me.source === 'sok_mantapa') {
     ensureMantapaOptions(false);
   }
