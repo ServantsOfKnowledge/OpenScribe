@@ -2410,6 +2410,7 @@ function captureStatusBarHtml(displayLeaves = [], anyCropped = false) {
     ${hasLeaves ? `<span id="pageSeqHud" class="hud-pill ${pcCls}" title="${gaps.length ? esc(gaps[0].message) : 'Observed printed page sequence'}">${esc(pcLabel)}</span>` : ''}
     ${g0 && isOpen() && g0.after_leaf !== undefined ? `<button type="button" class="sm primary" data-insert-gap="${g0.after_leaf}" ${busy ? 'disabled' : ''}>${mode === 'folio' ? `Insert after L${g0.after_leaf}` : `Insert spread after L${g0.after_leaf}`}</button>` : ''}
     ${g0 ? `<button type="button" class="sm" data-set-pnum="${g0.before_leaf}" ${busy ? 'disabled' : ''}>Fix L${g0.before_leaf} #</button>` : ''}
+    ${gaps.length && canEditLeaves() ? `<button type="button" class="sm" id="hudFixPageStartBtn" ${busy ? 'disabled' : ''} title="Reset and renumber pages cleanly from the beginning (Cover / first body page / any leaf)">Fix from p. 1…</button>` : ''}
     ${hasLeaves ? `<button type="button" class="sm" id="checkPageBtn" ${busy ? 'disabled' : ''} title="Scan margins to verify page sequence">Check #s</button>` : ''}
     ${flagged.length ? `<button type="button" class="hud-pill warn" data-jump-leaf="${flagged[0].leaf_number}" title="${esc(flagged.slice(0, 4).map(x => leafPlaceLabel(x)).join(', '))} — click to jump to first flagged leaf" style="cursor:pointer">⚠ ${flagged.length} QA</button>` : ''}
     ${item.metadata_extracting ? '<span class="hud-pill idle">OCR metadata…</span>' : ((pendCount > 0 || needRights) && reviewing() ? `<button type="button" class="sm primary" id="reviewMetaBtn">${needRights ? 'Review Technical &amp; Rights' : `Review metadata (${pendCount})`}</button>` : '')}
@@ -2683,6 +2684,7 @@ function pagesTab() {
     <span class="qa-acts">
       ${isOpen() && pgGaps[0].after_leaf !== undefined ? `<button type="button" class="sm primary" data-insert-gap="${pgGaps[0].after_leaf}" ${busy ? 'disabled' : ''}>${bookMode() === 'folio' ? `Insert after L${pgGaps[0].after_leaf}` : `Insert spread after L${pgGaps[0].after_leaf}`}</button>` : ''}
       ${pgGaps[0].before_leaf !== undefined ? `<button type="button" class="sm" data-set-pnum="${pgGaps[0].before_leaf}" ${busy ? 'disabled' : ''}>Fix L${pgGaps[0].before_leaf} #</button>` : ''}
+      ${can ? `<button type="button" class="sm" id="pagesStartOneBtn" ${busy ? 'disabled' : ''} title="Choose where p. 1 starts (Cover, first Normal page, or selected leaf) and clear earlier mismatched numbers">Start p. 1 from beginning…</button>` : ''}
       ${can ? `<button type="button" class="sm primary" id="pagesFixAllPgBtn" ${busy ? 'disabled' : ''} title="Automatically fix mismatched OCR numbers and fill sequential page #s across this book">Fix all #s (auto)</button>` : ''}
       <button type="button" class="sm" id="pagesCheckPgBtn" ${busy ? 'disabled' : ''}>Re-check #s</button>
     </span>
@@ -2706,7 +2708,7 @@ function pagesTab() {
           ${can && hasBlurry ? `<button type="button" class="sm" id="selBlurry" title="Select all blurry leaves for batch fix/delete">Select blurry</button>` : ''}
           ${can && missedCount ? `<button type="button" class="sm" id="selMissed" title="Select all leaves flagged with missing or mismatched page numbers">Select missed (${missedCount})</button>` : ''}
           ${can && item.leaves.some(x => x.page_type !== 'Color Card') ? `<button type="button" class="sm ico" id="pagesAutoCropAllBtn" ${busy ? 'disabled' : ''} title="Auto-detect and trim black background borders across all pages (chunked with live progress)">${ico('autoCrop')}<span>Auto-crop book</span></button>` : ''}
-          ${can && !pgGaps.length && item.leaves.some(x => !['Color Card', 'Delete'].includes(x.page_type) && !x.printed_page) ? `<button type="button" class="sm" id="pagesAutoNumBtn" ${busy ? 'disabled' : ''} title="Auto-number pages sequentially across this book">Auto-number #s</button>` : ''}
+          ${can && item.leaves.some(x => !['Color Card', 'Delete'].includes(x.page_type)) ? `<button type="button" class="sm" id="pagesAutoNumBtn" ${busy ? 'disabled' : ''} title="Start p. 1 from beginning (Cover / first body page / any leaf) or fix sequential page numbers during review">Number from p. 1…</button>` : ''}
           ${can && selectedLeaves.size ? `
             <button type="button" class="sm ico" data-batch-proc="auto_crop" ${busy ? 'disabled' : ''} title="Re-run Auto-crop on ${selectedLeaves.size} selected leaf(ves)">${ico('autoCrop')}<span>Auto-crop (${selectedLeaves.size})</span></button>
             <button type="button" class="sm ico" data-batch-proc="auto_deskew" ${busy ? 'disabled' : ''} title="Re-run Auto-deskew on ${selectedLeaves.size} selected leaf(ves)">${ico('straighten')}<span>Deskew</span></button>
@@ -3417,9 +3419,11 @@ function bindBook() {
     item.leaves.filter(x => leafPaginationIssues(x).length > 0).forEach(x => selectedLeaves.add(x.leaf_number));
     render();
   };
+  if ($('#hudFixPageStartBtn')) $('#hudFixPageStartBtn').onclick = () => openResolvePagesModal();
   if ($('#pagesCheckPgBtn')) $('#pagesCheckPgBtn').onclick = runCheckPageNumbers;
+  if ($('#pagesStartOneBtn')) $('#pagesStartOneBtn').onclick = () => openResolvePagesModal();
   if ($('#pagesFixAllPgBtn')) $('#pagesFixAllPgBtn').onclick = () => runResolveBookPages(false);
-  if ($('#pagesAutoNumBtn')) $('#pagesAutoNumBtn').onclick = () => runResolveBookPages(true);
+  if ($('#pagesAutoNumBtn')) $('#pagesAutoNumBtn').onclick = () => openResolvePagesModal();
   if ($('#pagesAutoCropAllBtn')) $('#pagesAutoCropAllBtn').onclick = () => {
     const targets = item.leaves.filter(x => x.page_type !== 'Color Card').map(x => x.leaf_number);
     runBatchProcess('auto_crop', targets);
@@ -4828,17 +4832,21 @@ function openResolvePagesModal() {
   const coverLeaf = nonCards.find(x => x.page_type === 'Cover') || nonCards[0];
   const firstBody = nonCards.find(x => x.page_type === 'Normal' || x.page_type === 'Index') || nonCards[0];
   if (!coverLeaf) return;
+  const selLeaf = (sel !== null ? leafBy(sel) : null);
+  const selUsable = selLeaf && !['Color Card', 'Delete'].includes(selLeaf.page_type) ? selLeaf : null;
   const el = document.createElement('div');
   el.className = 'modal-back';
-  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Fix book page numbers" style="max-width:440px">
-    <div class="modal-head"><h2>Auto-number Existing Book</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
-    <p class="small muted" style="margin:0 0 10px">Not enough consistent OCR page numbers were detected automatically. Choose where <b>p. 1</b> begins (or pick any anchor leaf):</p>
+  el.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Fix book page numbers" style="max-width:460px">
+    <div class="modal-head"><h2>Fix / Number Book Pages</h2><button type="button" class="icon sm" id="m-close" aria-label="Close">${ico('close')}</button></div>
+    <p class="small muted" style="margin:0 0 10px">Fix books where <b>p. 1</b> was detected in the middle or numbers drifted. Earlier mismatched numbers before your chosen start leaf are cleared automatically.</p>
     <div class="del-opts">
       ${coverLeaf && firstBody && coverLeaf.leaf_number !== firstBody.leaf_number ? `<button type="button" class="primary" id="rpStartCover">Start p. 1 on Cover (Leaf ${coverLeaf.leaf_number})</button>` : ''}
       ${firstBody ? `<button type="button" class="${coverLeaf && firstBody.leaf_number !== coverLeaf.leaf_number ? '' : 'primary'}" id="rpStartBody">Start p. 1 on first Normal page (Leaf ${firstBody.leaf_number})</button>` : ''}
+      ${selUsable && selUsable.leaf_number !== firstBody?.leaf_number && selUsable.leaf_number !== coverLeaf?.leaf_number ? `<button type="button" id="rpStartSel">Start p. 1 on selected Leaf ${selUsable.leaf_number}</button>` : ''}
+      <button type="button" id="rpAutoConsensus">Auto-detect from OCR consensus</button>
     </div>
     <form id="rpCustomForm" style="display:flex;gap:8px;align-items:end;margin-top:10px">
-      <label class="f" style="flex:1">Anchor Leaf #<input id="rp-leaf" type="number" min="0" value="${esc(firstBody ? firstBody.leaf_number : coverLeaf.leaf_number)}"></label>
+      <label class="f" style="flex:1">Anchor Leaf #<input id="rp-leaf" type="number" min="0" value="${esc(selUsable ? selUsable.leaf_number : (firstBody ? firstBody.leaf_number : coverLeaf.leaf_number))}"></label>
       <label class="f" style="flex:1">Page #<input id="rp-page" type="number" min="1" value="1"></label>
       <button type="submit">Apply</button>
     </form>
@@ -4860,6 +4868,8 @@ function openResolvePagesModal() {
   el.onclick = e => { if (e.target === el) closeModal(); };
   if ($('#rpStartCover', el)) $('#rpStartCover', el).onclick = () => applyAnchor(coverLeaf.leaf_number, 1);
   if ($('#rpStartBody', el)) $('#rpStartBody', el).onclick = () => applyAnchor(firstBody.leaf_number, 1);
+  if ($('#rpStartSel', el)) $('#rpStartSel', el).onclick = () => applyAnchor(selUsable.leaf_number, 1);
+  if ($('#rpAutoConsensus', el)) $('#rpAutoConsensus', el).onclick = () => { closeModal(); runResolveBookPages(false); };
   $('#rpCustomForm', el).onsubmit = e => {
     e.preventDefault();
     const ln = +$('#rp-leaf', el).value;
@@ -4906,7 +4916,8 @@ function openPrintedPageModal(leafNum) {
     <form id="pnumForm" style="display:grid;gap:10px">
       <label class="f">Observed / Printed Page #<input id="pn-val" type="number" min="1" max="9999" value="${leaf.printed_page ? esc(leaf.printed_page) : esc(suggestedNext)}" placeholder="e.g. 1 (works on Cover or body pages)"></label>
       <label class="check" style="font-size:13px"><input type="checkbox" id="pn-prop" ${defaultAuto ? 'checked' : ''}><span>Auto-number following pages sequentially (+1 per page)</span></label>
-      <p class="small muted" style="margin:0">Tip: Set <b>1</b> on the Cover (or first page) and <b>2</b> on the next page — subsequent pages auto-number automatically. Page numbers never block moving to Packaging.</p>
+      <label class="check" style="font-size:13px"><input type="checkbox" id="pn-clear-before" ${((item.pagination_check && item.pagination_check.gaps && item.pagination_check.gaps.length) || leaf.printed_page === 1) ? 'checked' : ''}><span>Clear mismatched/earlier page numbers before Leaf ${leafNum}</span></label>
+      <p class="small muted" style="margin:0">Tip: Set <b>1</b> on the Cover (or first page) to number cleanly from the beginning, or use <button type="button" class="link-btn" id="pn-open-all" style="padding:0;font-size:inherit;text-decoration:underline;background:none;border:0;color:var(--accent);cursor:pointer">Start p. 1 from beginning…</button>.</p>
       <div style="display:flex;gap:8px;justify-content:flex-end">
         ${leaf.printed_page ? `<button type="button" class="danger" id="pn-clear">Clear</button>` : ''}
         <button type="button" id="pn-cancel">Cancel</button>
@@ -4925,17 +4936,25 @@ function openPrintedPageModal(leafNum) {
     try { await api('PATCH', `${base()}/leaves/${leafNum}`, {clear_printed_page: true}); await reload(); say(`Cleared printed page on Leaf ${leafNum}.`); }
     catch (err) { say(err.message, true); }
   };
+  if ($('#pn-open-all', el)) $('#pn-open-all', el).onclick = () => { closeModal(); openResolvePagesModal(); };
   $('#pnumForm', el).onsubmit = async e => {
     e.preventDefault();
     const raw = $('#pn-val', el).value.trim();
     if (!raw) return;
     const propagate = $('#pn-prop', el) ? $('#pn-prop', el).checked : false;
+    const clearBefore = $('#pn-clear-before', el) ? $('#pn-clear-before', el).checked : false;
     closeModal();
     try {
-      const r = await api('PATCH', `${base()}/leaves/${leafNum}`, {printed_page: +raw, propagate_forward: propagate});
-      await reload();
-      const extra = r.auto_numbered_count ? ` and auto-numbered ${r.auto_numbered_count} following page(s)` : '';
-      say(`Set Leaf ${leafNum} printed page to p. ${+raw}${extra}.`);
+      if (clearBefore && propagate) {
+        const r = await api('POST', `${base()}/resolve-page-numbers`, {anchor_leaf: leafNum, start_page: +raw, include_packaged: false});
+        if (r.item) item = r.item; else await reload();
+        say(`Renumbered book cleanly from Leaf ${leafNum} = p. ${+raw} (${r.updated_count} updated, ${r.gaps_after} gap(s)).`);
+      } else {
+        const r = await api('PATCH', `${base()}/leaves/${leafNum}`, {printed_page: +raw, propagate_forward: propagate});
+        await reload();
+        const extra = r.auto_numbered_count ? ` and auto-numbered ${r.auto_numbered_count} following page(s)` : '';
+        say(`Set Leaf ${leafNum} printed page to p. ${+raw}${extra}.`);
+      }
     } catch (err) { say(err.message, true); }
   };
 }

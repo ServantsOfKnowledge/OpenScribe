@@ -292,7 +292,17 @@ def infer_page_number_plan(
             return None
     else:
         if votes:
-            ranked = sorted(votes.items(), key=lambda kv: (-len(kv[1]), kv[0] < 0, abs(kv[0])))
+            # Prefer offsets that start cleanly near the beginning of the book (Cover / first body leaves)
+            # over spurious deep-middle offsets unless the middle offset clearly dominates with >=3 matching leaves.
+            ranked = sorted(
+                votes.items(),
+                key=lambda kv: (
+                    0 if (len(kv[1]) >= 3 or kv[0] >= -3) else 1,
+                    -len(kv[1]),
+                    kv[0] < 0,
+                    abs(kv[0]),
+                ),
+            )
             best_off, best_lns = ranked[0]
             best_votes = len(best_lns)
             second_votes = len(ranked[1][1]) if len(ranked) > 1 else 0

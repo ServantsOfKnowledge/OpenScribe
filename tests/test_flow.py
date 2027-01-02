@@ -4407,6 +4407,35 @@ def test_get_item_no_redundant_writes_and_thumb_cache_fallback(client, monkeypat
     assert "immutable" in th.headers.get("cache-control", "")
 
 
+def test_page_number_repair_avoids_mid_book_one_and_fixes_from_beginning_in_review(client):
+    """Spurious p. 1 in the middle does not override beginning offsets, and Review can explicitly start p. 1 from Cover or Leaf 2."""
+    assert client.post("/api/items", json={"identifier": "mid-one-book", "title": "Mid One"}).status_code == 201
+    for _ in range(5):
+        assert client.post("/api/items/mid-one-book/shoot").status_code == 200
+    # Finish capture -> now in Review (ready_for_packaging), 10 leaves (0=Color Card, 1=Cover, 2..7=Normal, 8=Cover, 9=Color Card)
+    assert client.post("/api/items/mid-one-book/finish").status_code == 200
+
+    # Simulate tied/noisy OCR: early leaves match Cover=1 offset (L2=2, L3=3) while L6=1, L7=2 look like a tied mid-book p. 1
+    assert client.patch("/api/items/mid-one-book/leaves/2", json={"printed_page": 2, "propagate_forward": False}).status_code == 200
+    assert client.patch("/api/items/mid-one-book/leaves/3", json={"printed_page": 3, "propagate_forward": False}).status_code == 200
+    assert client.patch("/api/items/mid-one-book/leaves/6", json={"printed_page": 1, "propagate_forward": False}).status_code == 200
+    assert client.patch("/api/items/mid-one-book/leaves/7", json={"printed_page": 2, "propagate_forward": False}).status_code == 200
+
+    auto = client.post("/api/items/mid-one-book/resolve-page-numbers", json={"fallback_start_first": False})
+    assert auto.status_code == 200, auto.text
+    aj = auto.json()
+    assert aj["repaired"] is True and aj["gaps_after"] == 0
+    assert aj["anchor_leaf"] == 1 and aj["start_page"] == 1
+
+    # Explicit operator override during Review: start p. 1 on first Normal page (Leaf 2) clears Cover & fixes sequence cleanly
+    ov = client.post("/api/items/mid-one-book/resolve-page-numbers", json={"anchor_leaf": 2, "start_page": 1})
+    assert ov.status_code == 200 and ov.json()["gaps_after"] == 0
+    leaves = {l["leaf_number"]: l for l in ov.json()["item"]["leaves"]}
+    assert leaves[1]["printed_page"] is None
+    assert [leaves[n]["printed_page"] for n in range(2, 8)] == [1, 2, 3, 4, 5, 6]
+
+
+
 
 
 
